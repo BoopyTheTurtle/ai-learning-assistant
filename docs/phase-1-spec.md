@@ -380,8 +380,55 @@ open; maths and philosophy reviewers are needed by mid-December 2026. The associ
 must exist and its privacy paperwork must be complete before the first student signs
 up.
 
-**Facts to re-check against the BO before encoding.** The modern-language programme and
-whether it applies to Terminale this year; the HGGSP 2027 themes; the SES exclusions.
+**Fact check, 23 November 2026.** The claims below were checked on the web. Secondary
+sources (revision sites, académie pages) carried most of them, because
+education.gouv.fr refuses automated readers; a reviewer still confirms each rule against
+the BO text before it is encoded.
+
+Confirmed:
+
+- Coefficients for session 2027: 16 per spécialité, 8 for philosophy, 8 for the Grand
+  oral (down from 10, offsetting the new maths épreuve anticipée in Première, coefficient
+  2). Histoire-géographie and enseignement scientifique count 6 each in continuous
+  assessment.
+- Calendar: philosophy on 14 June 2027; spécialité papers on 16, 17, and 18 June; Grand
+  oral from 21 June to 2 July; results on 6 July.
+- HGGSP 2027 examines themes 2, 4, 5, and 6. Themes 2 and 5 recur every year; 4 and 6
+  fall in odd sessions.
+- SES: the list of examinable questions for 2027 holds nine.
+- The new maths spécialité programme appeared in the BO of 2 April 2026 and reaches
+  Terminale in September 2027, so session 2027 keeps the 2019 text. Maths expertes stays
+  on its 2019 programme.
+- Spécialité shares at the start of the 2025 school year: maths 44.8%, SES 34.9% (DEPP).
+- Every written paper reserves at least 2 points for command of the language from
+  session 2027 (note de service of 11 September 2026).
+- Grand oral: 20 minutes of preparation, a 10-minute talk, and a 10-minute exchange.
+- Physique-chimie: a 3 h 30 written part weighted 0.8 and a 1-hour practical weighted
+  0.2.
+- The Ministry published its framework for AI in education in June 2025.
+
+Changed by the check:
+
+- **Modern languages: settled.** The new programme (BO n° 22 of 29 May 2025) applies to
+  Première and Terminale from September 2026. The English deck follows the new text.
+- **EU AI Act: the date is law.** Regulation (EU) 2026/1744 moved the obligations for
+  stand-alone high-risk systems to 2 December 2027. Whether mastery tracking is
+  high-risk remains a question for a lawyer.
+- **Session 2027 exam definitions are new.** The BO spécial n° 4 of 17 September 2026
+  redefines the written papers for the spécialités and the Grand oral. Every exam spec
+  record is encoded from those notes, not from earlier descriptions.
+- **Content licences are unconfirmed.** The search did not confirm CC BY-SA for Sésamath
+  (older manuals carry the GNU FDL) or the non-commercial clause for Lelivrescolaire.fr
+  (sources report CC BY-SA). Each resource's own licence notice decides its pool.
+
+Still unverified: the EMC coefficient of 2; the SVT paper's duration and two-exercise
+split; the detail of the maths paper (four exercises, calculator rule) in the September
+2026 note; the Etalab licence on Eduscol resources; the wording of the nine SES
+questions and of HGGSP themes 4 and 6.
+
+**Access to official texts.** Because education.gouv.fr blocks automated readers, the
+programme loader takes its text from Eduscol or Légifrance where they serve it, or from
+a PDF the operator downloads.
 
 **Open questions that block build decisions.**
 
@@ -392,7 +439,7 @@ whether it applies to Terminale this year; the HGGSP 2027 themes; the SES exclus
   invitation.
 
 **Legal points awaiting a lawyer.** Whether mastery tracking counts as high-risk under
-the EU AI Act; the use of CC BY-NC-SA material; quotation from past exam papers. The
+the EU AI Act; the use of any non-commercial material; quotation from past exam papers. The
 logging and human-review features are built regardless.
 
 **Slicing.** This spec covers all of Phase 1 and is too large for one issue. Build
