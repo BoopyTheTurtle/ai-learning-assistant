@@ -19,6 +19,14 @@ Use npm. Node 24 runs the TypeScript scripts directly.
 Docker is not required; the tests start a real Postgres themselves. Set
 `TEST_DATABASE_URL` to use an existing server.
 
+## Maths checker
+
+`maths-checker/` is a separate Python 3.11 service (FastAPI and SymPy) with one endpoint,
+`POST /check`, that says whether two expressions are equivalent. It has its own
+virtualenv, tests, Dockerfile, and README; run its tests with
+`maths-checker/.venv/Scripts/python -m pytest` from inside that directory. Student
+input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser handles it.
+
 ## Architecture
 
 - `src/server/app.ts` is the application's server interface. Pages and server actions
