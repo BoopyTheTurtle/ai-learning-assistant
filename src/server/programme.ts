@@ -1,9 +1,11 @@
-import type { TransactionSql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { accountForSession } from "./accounts.ts";
 import type {
   App,
   AppDeps,
   NodeType,
+  Profile,
+  Programme,
   ProgrammeNode,
   ProgrammeStatus,
 } from "./app.ts";
@@ -14,6 +16,7 @@ type ProgrammeOperations = Pick<
   | "loadProgramme"
   | "listProgrammes"
   | "getProgramme"
+  | "programmeMap"
   | "signOffProgramme"
   | "closeProgramme"
 >;
@@ -28,6 +31,9 @@ const MAX_PAGE = 10_000;
 
 const isSchoolYear = (value: unknown): value is number =>
   Number.isInteger(value) && (value as number) >= 1990 && (value as number) <= 2100;
+
+const LEVELS = ["premiere", "terminale"];
+const TRACKS = ["generale"];
 
 /** A prerequisite on a node of another loaded programme: `key#code`. */
 const isExternal = (code: string) => code.includes("#");
@@ -124,6 +130,12 @@ function checkDocument(input: unknown): Document | string[] {
     sourceUrl: text("sourceUrl"),
   };
 
+  if (head.level && !LEVELS.includes(head.level)) {
+    problems.push(`level: one of ${LEVELS.join(", ")} is required.`);
+  }
+  if (head.track && !TRACKS.includes(head.track)) {
+    problems.push(`track: one of ${TRACKS.join(", ")} is required.`);
+  }
   if (head.key && !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(head.key)) {
     problems.push("key: use lower-case letters, digits, and hyphens only.");
   }
@@ -273,6 +285,89 @@ function hasCycle(links: { node: string; requires: string }[]): boolean {
   return [...requires.keys()].some(visit);
 }
 
+/** The programme subjects a student follows, from their declared choices. */
+function subjectsOf(profile: Profile): string[] {
+  return [
+    ...profile.specialities.map((code) => `${code}-specialite`),
+    ...profile.options,
+  ];
+}
+
+/** One version with its tree and its prerequisite links. */
+async function readProgramme(
+  sql: Sql,
+  version: VersionRow,
+  now: Date,
+): Promise<Programme> {
+  const rows = await sql<
+    {
+      id: string;
+      parent_id: string | null;
+      type: NodeType;
+      code: string;
+      wording: string;
+      page: number | null;
+      transcribed: boolean;
+    }[]
+  >`
+    select id, parent_id, type, code, wording, page, transcribed
+    from node where programme_version_id = ${version.id}
+    order by position
+  `;
+  const byId = new Map<string, ProgrammeNode>();
+  for (const row of rows) {
+    byId.set(row.id, {
+      code: row.code,
+      type: row.type,
+      wording: row.wording,
+      page: row.page,
+      transcribed: row.transcribed,
+      children: [],
+    });
+  }
+  const roots: ProgrammeNode[] = [];
+  for (const row of rows) {
+    const siblings = row.parent_id ? byId.get(row.parent_id)!.children : roots;
+    siblings.push(byId.get(row.id)!);
+  }
+
+  const prerequisites = await sql<Programme["prerequisites"]>`
+    select node.code as node,
+      case
+        when required.programme_version_id = node.programme_version_id
+          then required.code
+        else other.key || '#' || required.code
+      end as requires,
+      required.wording as "requiresWording",
+      other.level as "requiresLevel"
+    from prerequisite
+    join node on node.id = prerequisite.node_id
+    join node required on required.id = prerequisite.requires_node_id
+    join programme_version other on other.id = required.programme_version_id
+    where node.programme_version_id = ${version.id}
+    order by 1, 2
+  `;
+
+  return {
+    id: version.id,
+    key: version.key,
+    subject: version.subject,
+    track: version.track,
+    level: version.level,
+    title: version.title,
+    boReference: version.bo_reference,
+    nor: version.nor,
+    sourceUrl: version.source_url,
+    firstSchoolYear: version.first_school_year,
+    lastSchoolYear: version.last_school_year,
+    status: statusOf(version, now),
+    signedOffBy: version.signed_off_by_email,
+    signedOffAt: version.signed_off_at,
+    nodes: roots,
+    prerequisites: [...prerequisites],
+  };
+}
+
 async function insertNodes(
   tx: TransactionSql,
   versionId: string,
@@ -418,83 +513,39 @@ export function programmeOperations({
         select * from programme_version version where version.id = ${id}
       `;
       if (!version) return { ok: false, reason: "not-found" };
-      const status = statusOf(version, clock.now());
       // A draft exists only for the staff who check it.
-      if (status === "draft" && account.role === "student") {
+      if (version.signed_off_at === null && account.role === "student") {
         return { ok: false, reason: "not-found" };
       }
+      return { ok: true, programme: await readProgramme(sql, version, clock.now()) };
+    },
 
-      const rows = await sql<
-        {
-          id: string;
-          parent_id: string | null;
-          type: NodeType;
-          code: string;
-          wording: string;
-          page: number | null;
-          transcribed: boolean;
-        }[]
-      >`
-        select id, parent_id, type, code, wording, page, transcribed
-        from node where programme_version_id = ${id}
-        order by position
-      `;
-      const byId = new Map<string, ProgrammeNode>();
-      for (const row of rows) {
-        byId.set(row.id, {
-          code: row.code,
-          type: row.type,
-          wording: row.wording,
-          page: row.page,
-          transcribed: row.transcribed,
-          children: [],
-        });
+    async programmeMap(sessionToken) {
+      const account = await accountForSession(sql, clock, sessionToken);
+      if (!account) return { ok: false, reason: "not-signed-in" };
+      if (account.status !== "active" || !account.profile) {
+        return { ok: false, reason: "not-active" };
       }
-      const roots: ProgrammeNode[] = [];
-      for (const row of rows) {
-        const siblings = row.parent_id
-          ? byId.get(row.parent_id)!.children
-          : roots;
-        siblings.push(byId.get(row.id)!);
-      }
-
-      const prerequisites = await sql<{ node: string; requires: string }[]>`
-        select node.code as node,
-          case
-            when required.programme_version_id = node.programme_version_id
-              then required.code
-            else other.key || '#' || required.code
-          end as requires
-        from prerequisite
-        join node on node.id = prerequisite.node_id
-        join node required on required.id = prerequisite.requires_node_id
-        join programme_version other
-          on other.id = required.programme_version_id
-        where node.programme_version_id = ${id}
-        order by 1, 2
+      const now = clock.now();
+      // A student is in Terminale during the school year before the session.
+      // Until that year starts, they see the text in force today.
+      const year = Math.min(account.profile.sessionYear - 1, schoolYearOf(now));
+      const versions = await sql<VersionRow[]>`
+        select * from programme_version
+        where signed_off_at is not null
+          and level = 'terminale'
+          and subject in ${sql(subjectsOf(account.profile))}
+          and first_school_year <= ${year}
+          and (last_school_year is null or last_school_year >= ${year})
+        order by subject, first_school_year desc, key
       `;
-
-      return {
-        ok: true,
-        programme: {
-          id: version.id,
-          key: version.key,
-          subject: version.subject,
-          track: version.track,
-          level: version.level,
-          title: version.title,
-          boReference: version.bo_reference,
-          nor: version.nor,
-          sourceUrl: version.source_url,
-          firstSchoolYear: version.first_school_year,
-          lastSchoolYear: version.last_school_year,
-          status,
-          signedOffBy: version.signed_off_by_email,
-          signedOffAt: version.signed_off_at,
-          nodes: roots,
-          prerequisites: [...prerequisites],
-        },
-      };
+      const subjects: Programme[] = [];
+      for (const version of versions) {
+        // Should two texts overlap, the more recent one wins.
+        if (subjects.some((seen) => seen.subject === version.subject)) continue;
+        subjects.push(await readProgramme(sql, version, now));
+      }
+      return { ok: true, subjects };
     },
 
     async signOffProgramme(sessionToken, id) {
@@ -510,6 +561,22 @@ export function programmeOperations({
         if (!version) return { ok: false, reason: "not-found" } as const;
         if (version.signed_off_at) {
           return { ok: false, reason: "already-signed-off" } as const;
+        }
+        // A signed-off text may lean only on signed-off texts, or a draft's
+        // wording would reach students through the link.
+        const [onDraft] = await tx`
+          select 1 from prerequisite
+          join node on node.id = prerequisite.node_id
+          join node required on required.id = prerequisite.requires_node_id
+          join programme_version other
+            on other.id = required.programme_version_id
+          where node.programme_version_id = ${id}
+            and other.id <> ${id}
+            and other.signed_off_at is null
+          limit 1
+        `;
+        if (onDraft) {
+          return { ok: false, reason: "prerequisite-on-draft" } as const;
         }
         // The check must come from a second pair of eyes.
         if (version.loaded_by === reviewer.id) {

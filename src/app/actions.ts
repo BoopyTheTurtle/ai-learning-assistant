@@ -121,7 +121,9 @@ export async function signOffProgramme(form: FormData): Promise<void> {
     redirect(`/review/programmes/${encodeURIComponent(id)}`);
   }
   redirect(
-    result.reason === "unreadable-wording" || result.reason === "loaded-by-you"
+    result.reason === "unreadable-wording" ||
+      result.reason === "loaded-by-you" ||
+      result.reason === "prerequisite-on-draft"
       ? `/review/programmes/${encodeURIComponent(id)}?error=${result.reason}`
       : "/review/programmes",
   );

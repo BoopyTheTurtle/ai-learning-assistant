@@ -136,3 +136,12 @@ li.transcribed {
   outline: 1px solid #b26a00;
   padding: 0.25rem 0.5rem;
 }
+
+summary {
+  cursor: pointer;
+  padding: 0.5rem 0;
+}
+
+li.node {
+  overflow-wrap: anywhere;
+}

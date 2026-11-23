@@ -195,3 +195,22 @@ test("an admin loads a programme and a reviewer signs it off", async ({
     teacherPage.getByRole("button", { name: "Valider le programme" }),
   ).toHaveCount(0);
 });
+
+test("a student with the maths spécialité sees the signed-off programme on a phone", async ({
+  page,
+}) => {
+  // Relies on the programme signed off by the test above.
+  await page.setViewportSize({ width: 375, height: 800 });
+  await signIn(page, `carte-${Date.now()}@example.test`);
+  await fillProfile(page, 17);
+  await page.getByRole("button", { name: "Créer mon profil" }).click();
+  await page.getByRole("link", { name: "Mon programme" }).click();
+
+  await expect(page.getByRole("heading", { name: "Mon programme" })).toBeVisible();
+  await expect(page.getByText("Analyse", { exact: true })).toBeVisible();
+  await expect(page.getByText("Limite de $u_n$.")).toBeVisible();
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+  expect(overflow).toBe(false);
+});

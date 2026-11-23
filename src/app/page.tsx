@@ -21,9 +21,16 @@ export default async function Home() {
     <>
       <h1>Bonjour {account.profile?.displayName ?? account.email}</h1>
       <p className="muted">Connecté avec l&apos;adresse {account.email}.</p>
-      <p>
-        <Link href="/settings">Réglages</Link>
-      </p>
+      {account.profile && (
+        <>
+          <p>
+            <Link href="/programme">Mon programme</Link>
+          </p>
+          <p>
+            <Link href="/settings">Réglages</Link>
+          </p>
+        </>
+      )}
       {account.role !== "student" && (
         <p>
           <Link href="/review/programmes">Programmes officiels</Link>

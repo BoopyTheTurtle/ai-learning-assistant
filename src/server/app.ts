@@ -98,6 +98,16 @@ export type App = {
     | { ok: false; reason: "not-signed-in" | "not-found" }
   >;
   /**
+   * The official programmes an active student follows: one signed-off
+   * version per subject, chosen by bac session and declared choices.
+   */
+  programmeMap(
+    sessionToken: string | undefined,
+  ): Promise<
+    | { ok: true; subjects: Programme[] }
+    | { ok: false; reason: "not-signed-in" | "not-active" }
+  >;
+  /**
    * Reviewer or admin. Declares the tree checked against the official text;
    * the version leaves draft and its wording is fixed from then on.
    */
@@ -181,7 +191,17 @@ export type Programme = {
   signedOffBy: string | null;
   signedOffAt: Date | null;
   nodes: ProgrammeNode[];
-  prerequisites: { node: string; requires: string }[];
+  /**
+   * `requires` is a node code, or `key#code` for a node of another
+   * programme, such as Première.
+   */
+  prerequisites: {
+    node: string;
+    requires: string;
+    requiresWording: string;
+    /** The level of the programme the required node belongs to. */
+    requiresLevel: string;
+  }[];
 };
 
 export type LoadProgrammeResult =
@@ -199,6 +219,7 @@ export type SignOffResult =
         | "not-found"
         | "already-signed-off"
         | "unreadable-wording"
+        | "prerequisite-on-draft"
         | "loaded-by-you";
     };
 

@@ -10,6 +10,8 @@ type Refusal = Extract<SignOffResult, { ok: false }>["reason"];
 
 const errors: Partial<Record<Refusal, string>> = {
   "already-signed-off": "Ce programme est déjà validé.",
+  "prerequisite-on-draft":
+    "Ce programme s'appuie sur un autre programme encore en brouillon. Valide d'abord celui-là.",
   "loaded-by-you":
     "Tu as chargé ce programme : la validation doit venir d'une autre personne.",
   "unreadable-wording":
