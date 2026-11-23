@@ -25,7 +25,9 @@ Docker is not required; the tests start a real Postgres themselves. Set
   call its operations, and so do the tests. New behaviour goes behind this interface.
 - `src/server/ports.ts` declares what the app needs from outside: the email sender and
   the clock. Tests fake both; `src/server/runtime.ts` wires the real ones from
-  environment variables (`DATABASE_URL`, `BASE_URL`, `EMAIL_TRANSPORT`).
+  environment variables (`DATABASE_URL`, `BASE_URL`, `EMAIL_TRANSPORT`,
+  `FIRST_ADMIN_EMAIL`). The address in `FIRST_ADMIN_EMAIL` becomes admin when it signs
+  in while no admin exists.
 - `src/app/` holds the Next.js pages. They stay thin: read the session cookie, call the
   server interface, render.
 - `migrations/` holds plain SQL files, applied in filename order.

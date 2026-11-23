@@ -221,7 +221,8 @@ export function profileOperations({
     async changeStudyChoices(sessionToken, input) {
       const account = await accountForSession(sql, clock, sessionToken);
       if (!account) return { ok: false, reason: "not-signed-in" };
-      if (account.status !== "active") {
+      // Staff are active without a profile; only a student has choices.
+      if (account.status !== "active" || !account.profile) {
         return { ok: false, reason: "not-active" };
       }
       const choices = checkChoices(input.specialities, input.options);

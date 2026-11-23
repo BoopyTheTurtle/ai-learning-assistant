@@ -101,3 +101,27 @@ test("a student under 15 stays locked until a parent confirms", async ({
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Bonjour Léa" })).toBeVisible();
 });
+
+test("an admin grants the reviewer role; a student cannot open the admin page", async ({
+  page,
+  browser,
+}) => {
+  const teacher = `prof-${Date.now()}@example.test`;
+  const teacherPage = await (await browser.newContext()).newPage();
+  await signIn(teacherPage, teacher);
+  await expect(teacherPage.getByRole("heading", { name: "Ton profil" })).toBeVisible();
+  await teacherPage.goto("/admin");
+  await expect(teacherPage).not.toHaveURL(/\/admin/);
+
+  await signIn(page, "admin-e2e@example.test");
+  await page.getByRole("link", { name: "Administration" }).click();
+  await page.getByLabel("Adresse e-mail du compte").fill(teacher);
+  await page.getByLabel("Rôle").selectOption("reviewer");
+  await page.getByRole("button", { name: "Enregistrer" }).click();
+  await expect(page.getByText("Le rôle est enregistré")).toBeVisible();
+  await expect(page.getByText(`${teacher} : Relecteur`)).toBeVisible();
+
+  // A reviewer needs no student profile.
+  await teacherPage.goto("/");
+  await expect(teacherPage.getByRole("heading", { name: `Bonjour ${teacher}` })).toBeVisible();
+});

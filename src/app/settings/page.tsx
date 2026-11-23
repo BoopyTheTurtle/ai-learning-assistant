@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import type { ChangeStudyChoicesResult } from "../../server/app.ts";
 import { changeStudyChoices } from "../actions.ts";
 import { ChoicesFields, choiceErrors } from "../choices-fields.tsx";
@@ -14,6 +15,8 @@ export default async function Settings({
   searchParams: Promise<{ error?: string; saved?: string }>;
 }) {
   const account = await requireAccount("active");
+  // Staff have no student profile to edit.
+  if (!account.profile) redirect("/");
   const { error, saved } = await searchParams;
   const message = error ? errors[error as Refusal] : undefined;
 

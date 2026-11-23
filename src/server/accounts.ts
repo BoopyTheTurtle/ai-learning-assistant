@@ -1,5 +1,5 @@
 import type { Sql } from "postgres";
-import type { Account, AccountStatus } from "./app.ts";
+import type { Account, AccountStatus, Role } from "./app.ts";
 import type { Option, Speciality } from "./catalogue.ts";
 import type { Clock } from "./ports.ts";
 import { hashOf } from "./tokens.ts";
@@ -25,6 +25,7 @@ export function consentsAlone(
 type AccountRow = {
   id: string;
   email: string;
+  role: Role;
   display_name: string | null;
   birth_year: number | null;
   birth_month: number | null;
@@ -36,6 +37,7 @@ type AccountRow = {
 };
 
 function statusOf(row: AccountRow, now: Date): AccountStatus {
+  if (row.role !== "student") return "active";
   if (row.display_name === null) return "needs-profile";
   const awaitsParent =
     row.parent_email !== null &&
@@ -54,7 +56,7 @@ export async function accountForSession(
   if (!sessionToken) return null;
   const now = clock.now();
   const [row] = await sql<AccountRow[]>`
-    select account.id, account.email, account.display_name,
+    select account.id, account.email, account.role, account.display_name,
       account.birth_year, account.birth_month,
       account.session_year, account.specialities, account.options,
       account.parent_email, account.parent_confirmed_at
@@ -67,6 +69,7 @@ export async function accountForSession(
   return {
     id: row.id,
     email: row.email,
+    role: row.role,
     status: statusOf(row, now),
     profile:
       row.display_name === null

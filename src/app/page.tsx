@@ -19,11 +19,16 @@ export default async function Home() {
   const account = await requireAccount("active");
   return (
     <>
-      <h1>Bonjour {account.profile?.displayName}</h1>
+      <h1>Bonjour {account.profile?.displayName ?? account.email}</h1>
       <p className="muted">Connecté avec l&apos;adresse {account.email}.</p>
       <p>
         <Link href="/settings">Réglages</Link>
       </p>
+      {account.role === "admin" && (
+        <p>
+          <Link href="/admin">Administration</Link>
+        </p>
+      )}
       <form action={signOut}>
         <button type="submit">Se déconnecter</button>
       </form>

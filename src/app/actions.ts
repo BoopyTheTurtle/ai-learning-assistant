@@ -73,3 +73,17 @@ export async function changeStudyChoices(form: FormData): Promise<void> {
   });
   redirect(result.ok ? "/settings?saved=1" : `/settings?error=${result.reason}`);
 }
+
+export async function setRole(form: FormData): Promise<void> {
+  const result = await getApp().setRole(
+    await readSessionToken(),
+    String(form.get("email") ?? ""),
+    String(form.get("role") ?? ""),
+  );
+  if (result.ok) redirect("/admin?done=1");
+  redirect(
+    result.reason === "forbidden" || result.reason === "not-signed-in"
+      ? "/"
+      : `/admin?error=${result.reason}`,
+  );
+}

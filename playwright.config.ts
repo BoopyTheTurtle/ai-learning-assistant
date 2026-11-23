@@ -18,6 +18,7 @@ export default defineConfig({
       DEV_PG_DIR: ".data/e2e-pg",
       DEV_PG_PORT: "54330",
       EMAIL_TRANSPORT: "file",
+      FIRST_ADMIN_EMAIL: "admin-e2e@example.test",
       EMAIL_OUTBOX_DIR: ".outbox/e2e",
     },
   },

@@ -2,6 +2,7 @@ import type { Sql } from "postgres";
 import type { Option, Speciality } from "./catalogue.ts";
 import type { Clock, EmailSender } from "./ports.ts";
 import { profileOperations } from "./profile.ts";
+import { roleOperations } from "./roles.ts";
 import { signInOperations } from "./sign-in.ts";
 
 export type AppDeps = {
@@ -10,6 +11,11 @@ export type AppDeps = {
   clock: Clock;
   /** Origin of the site, used to build links in emails. */
   baseUrl: string;
+  /**
+   * The address that becomes admin when it signs in while no admin exists.
+   * Set at deployment.
+   */
+  firstAdminEmail?: string;
 };
 
 /**
@@ -52,18 +58,60 @@ export type App = {
     sessionToken: string | undefined,
     choices: { specialities: string[]; options: string[] },
   ): Promise<ChangeStudyChoicesResult>;
+
+  /** Admin only. Grants or revokes a role on an existing account. */
+  setRole(
+    sessionToken: string | undefined,
+    email: string,
+    role: string,
+  ): Promise<SetRoleResult>;
+  /** Admin only. Every reviewer and admin. */
+  listStaff(
+    sessionToken: string | undefined,
+  ): Promise<
+    { ok: true; staff: { email: string; role: Role }[] } | AdminRefusal
+  >;
+  /** Admin only. Every role change, newest first. */
+  roleHistory(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; changes: RoleChange[] } | AdminRefusal>;
+};
+
+/** An admin may also do everything a reviewer does. */
+export type Role = "student" | "reviewer" | "admin";
+
+export type AdminRefusal = {
+  ok: false;
+  reason: "not-signed-in" | "forbidden";
+};
+
+export type SetRoleResult =
+  | { ok: true }
+  | AdminRefusal
+  | { ok: false; reason: "invalid-role" | "unknown-account" | "last-admin" };
+
+export type RoleChange = {
+  email: string;
+  role: Role;
+  /** `configuration` for the first admin, seeded at deployment. */
+  source: "admin" | "configuration";
+  /** The admin who made the change; null for configuration or a deleted admin. */
+  changedBy: string | null;
+  at: Date;
 };
 
 /**
  * - `needs-profile`: signed in, sign-up profile not yet given.
  * - `awaiting-parent`: under 15 at sign-up; locked until a parent confirms.
- * - `active`: may use the app.
+ * - `active`: may use the app. Reviewers and admins are always active:
+ *   they need no student profile.
  */
 export type AccountStatus = "needs-profile" | "awaiting-parent" | "active";
 
 export type Account = {
   id: string;
   email: string;
+  role: Role;
   status: AccountStatus;
   profile: Profile | null;
 };
@@ -142,5 +190,6 @@ export function createApp(deps: AppDeps): App {
   return {
     ...signInOperations(deps),
     ...profileOperations(deps),
+    ...roleOperations(deps),
   };
 }

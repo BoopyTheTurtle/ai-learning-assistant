@@ -1,5 +1,6 @@
 import { accountForSession } from "./accounts.ts";
 import type { App, AppDeps, SignInResult } from "./app.ts";
+import { recordRole } from "./roles.ts";
 import { hashOf, newToken, normaliseEmail } from "./tokens.ts";
 
 export const LINK_LIFETIME_MINUTES = 15;
@@ -16,7 +17,10 @@ export function signInOperations({
   email,
   clock,
   baseUrl,
+  firstAdminEmail,
 }: AppDeps): SignInOperations {
+  const firstAdmin = firstAdminEmail ? normaliseEmail(firstAdminEmail) : null;
+
   return {
     async requestSignInLink(input) {
       const address = normaliseEmail(input);
@@ -65,6 +69,21 @@ export function signInOperations({
           on conflict (email) do update set email = excluded.email
           returning id
         `;
+        if (link.email === firstAdmin) {
+          // The upsert above holds this account's row lock, so two sign-ins
+          // by the configured address cannot both see "no admin".
+          const [existing] = await tx`
+            select 1 from account where role = 'admin' limit 1
+          `;
+          if (!existing) {
+            await recordRole(tx, {
+              accountId: account!.id,
+              role: "admin",
+              changedBy: null,
+              at: now,
+            });
+          }
+        }
         const sessionToken = newToken();
         await tx`
           insert into session (token_hash, account_id, expires_at)

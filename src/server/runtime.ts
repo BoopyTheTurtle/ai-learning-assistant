@@ -33,6 +33,7 @@ export function getApp(): App {
     email: emailFromEnv(),
     clock: { now: () => new Date() },
     baseUrl: required("BASE_URL").replace(/\/$/, ""),
+    firstAdminEmail: process.env.FIRST_ADMIN_EMAIL || undefined,
   });
   return holder.__app;
 }

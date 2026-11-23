@@ -21,7 +21,9 @@ export const days = (n: number) => n * 24 * 60 * 60_000;
  * Builds the application on a fresh, migrated database in the real Postgres
  * server, with the email sender and the clock faked.
  */
-export async function createTestApp(): Promise<TestApp> {
+export async function createTestApp(
+  options: { firstAdminEmail?: string } = {},
+): Promise<TestApp> {
   const adminUrl = inject("postgresUrl");
   const name = `t_${randomBytes(8).toString("hex")}`;
 
@@ -46,6 +48,7 @@ export async function createTestApp(): Promise<TestApp> {
     },
     clock: { now: () => new Date(now) },
     baseUrl: "https://app.test",
+    firstAdminEmail: options.firstAdminEmail,
   });
 
   return {
