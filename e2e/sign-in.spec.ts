@@ -24,6 +24,8 @@ async function signIn(page: Page, address: string): Promise<string> {
   const link = await linkSentTo(address);
   await page.goto(link);
   await page.getByRole("button", { name: "Continuer" }).click();
+  // The session cookie is set by the time the confirmation page is left.
+  await page.waitForURL((url) => !url.pathname.startsWith("/sign-in"));
   return link;
 }
 
@@ -124,4 +126,72 @@ test("an admin grants the reviewer role; a student cannot open the admin page", 
   // A reviewer needs no student profile.
   await teacherPage.goto("/");
   await expect(teacherPage.getByRole("heading", { name: `Bonjour ${teacher}` })).toBeVisible();
+});
+
+test("an admin loads a programme and a reviewer signs it off", async ({
+  page,
+  browser,
+}) => {
+  const teacher = `relecteur-${Date.now()}@example.test`;
+  const teacherPage = await (await browser.newContext()).newPage();
+  await signIn(teacherPage, teacher);
+
+  const key = `essai-${Date.now()}`;
+  const document = {
+    key,
+    subject: "maths-specialite",
+    track: "generale",
+    level: "terminale",
+    title: `Programme ${key}`,
+    boReference: "BO d'essai",
+    nor: "ESSAI0000000A",
+    sourceUrl: "https://example.test/programme.pdf",
+    firstSchoolYear: 2020,
+    lastSchoolYear: null,
+    nodes: [
+      {
+        code: "AN",
+        type: "theme",
+        wording: "Analyse",
+        page: 9,
+        transcribed: false,
+        children: [
+          { code: "AN.C1", type: "notion", wording: "Limite de $u_n$.", page: 9, transcribed: true },
+        ],
+      },
+    ],
+  };
+
+  await signIn(page, "admin-e2e@example.test");
+  await page.goto("/admin");
+  await page.getByLabel("Adresse e-mail du compte").fill(teacher);
+  await page.getByRole("button", { name: "Enregistrer" }).click();
+  await expect(page.getByText("Le rôle est enregistré")).toBeVisible();
+  await page.goto("/");
+  await page.getByRole("link", { name: "Programmes officiels" }).click();
+  await page.getByLabel("Fichier du programme").setInputFiles({
+    name: "programme.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(document)),
+  });
+  await page.getByRole("button", { name: "Charger en brouillon" }).click();
+
+  await expect(page.getByRole("heading", { name: `Programme ${key}` })).toBeVisible();
+  await expect(page.getByText("brouillon")).toBeVisible();
+  await expect(page.getByText("Limite de $u_n$.")).toBeVisible();
+  await expect(page.getByText("formule transcrite à la main")).toBeVisible();
+
+  // The admin who loaded it cannot sign it off.
+  await page.getByLabel(/J'ai comparé/).check();
+  await page.getByRole("button", { name: "Valider le programme" }).click();
+  await expect(page.getByText("la validation doit venir d'une autre personne")).toBeVisible();
+
+  await teacherPage.goto(page.url().split("?")[0]!);
+  await teacherPage.getByLabel(/J'ai comparé/).check();
+  await teacherPage.getByRole("button", { name: "Valider le programme" }).click();
+  await expect(teacherPage.getByText("en vigueur")).toBeVisible();
+  await expect(teacherPage.getByText(`Validé par ${teacher}`)).toBeVisible();
+  await expect(
+    teacherPage.getByRole("button", { name: "Valider le programme" }),
+  ).toHaveCount(0);
 });

@@ -87,3 +87,42 @@ export async function setRole(form: FormData): Promise<void> {
       : `/admin?error=${result.reason}`,
   );
 }
+
+/** Uploads are small JSON files; anything larger is not a programme. */
+const MAX_PROGRAMME_BYTES = 2_000_000;
+
+export async function loadProgramme(form: FormData): Promise<void> {
+  const file = form.get("document");
+  let document: unknown = null;
+  if (file instanceof File && file.size <= MAX_PROGRAMME_BYTES) {
+    try {
+      document = JSON.parse(await file.text());
+    } catch {
+      document = null;
+    }
+  }
+  const result = await getApp().loadProgramme(await readSessionToken(), document);
+  if (result.ok) redirect(`/review/programmes/${result.id}`);
+  if (result.reason === "invalid-document") {
+    const problems = encodeURIComponent(result.problems.slice(0, 10).join("\n"));
+    redirect(`/review/programmes?error=invalid-document&problems=${problems}`);
+  }
+  redirect(
+    result.reason === "already-signed-off"
+      ? "/review/programmes?error=already-signed-off"
+      : "/",
+  );
+}
+
+export async function signOffProgramme(form: FormData): Promise<void> {
+  const id = String(form.get("id") ?? "");
+  const result = await getApp().signOffProgramme(await readSessionToken(), id);
+  if (result.ok || result.reason === "already-signed-off") {
+    redirect(`/review/programmes/${encodeURIComponent(id)}`);
+  }
+  redirect(
+    result.reason === "unreadable-wording" || result.reason === "loaded-by-you"
+      ? `/review/programmes/${encodeURIComponent(id)}?error=${result.reason}`
+      : "/review/programmes",
+  );
+}

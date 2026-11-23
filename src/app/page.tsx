@@ -24,6 +24,11 @@ export default async function Home() {
       <p>
         <Link href="/settings">Réglages</Link>
       </p>
+      {account.role !== "student" && (
+        <p>
+          <Link href="/review/programmes">Programmes officiels</Link>
+        </p>
+      )}
       {account.role === "admin" && (
         <p>
           <Link href="/admin">Administration</Link>

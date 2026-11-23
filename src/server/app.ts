@@ -2,6 +2,7 @@ import type { Sql } from "postgres";
 import type { Option, Speciality } from "./catalogue.ts";
 import type { Clock, EmailSender } from "./ports.ts";
 import { profileOperations } from "./profile.ts";
+import { programmeOperations } from "./programme.ts";
 import { roleOperations } from "./roles.ts";
 import { signInOperations } from "./sign-in.ts";
 
@@ -75,7 +76,131 @@ export type App = {
   roleHistory(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; changes: RoleChange[] } | AdminRefusal>;
+
+  /**
+   * Admin only. Loads a parsed official programme as a draft, replacing an
+   * earlier draft with the same key. A signed-off version cannot be replaced.
+   */
+  loadProgramme(
+    sessionToken: string | undefined,
+    document: unknown,
+  ): Promise<LoadProgrammeResult>;
+  /** Reviewer or admin. Every programme version, drafts included. */
+  listProgrammes(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; programmes: ProgrammeSummary[] } | AdminRefusal>;
+  /** One version with its tree. Students cannot see a draft. */
+  getProgramme(
+    sessionToken: string | undefined,
+    id: string,
+  ): Promise<
+    | { ok: true; programme: Programme }
+    | { ok: false; reason: "not-signed-in" | "not-found" }
+  >;
+  /**
+   * Reviewer or admin. Declares the tree checked against the official text;
+   * the version leaves draft and its wording is fixed from then on.
+   */
+  signOffProgramme(
+    sessionToken: string | undefined,
+    id: string,
+  ): Promise<SignOffResult>;
+  /**
+   * Admin only. Names the last school year a programme applies to, once a
+   * newer text replaces it; it is retired when that year ends.
+   */
+  closeProgramme(
+    sessionToken: string | undefined,
+    id: string,
+    lastSchoolYear: number,
+  ): Promise<
+    | { ok: true }
+    | AdminRefusal
+    | { ok: false; reason: "not-found" | "invalid-year" }
+  >;
 };
+
+export type NodeType =
+  | "theme"
+  | "chapter"
+  | "introduction"
+  | "notion"
+  | "expected-skill"
+  | "demonstration"
+  | "algorithm-example"
+  | "extension"
+  | "repere"
+  | "author";
+
+/** One node of the official programme tree. */
+export type ProgrammeNode = {
+  /** Stable within its programme version, e.g. `AN.1.C3`. */
+  code: string;
+  type: NodeType;
+  /** The official text, verbatim. Formulas are LaTeX between dollar signs. */
+  wording: string;
+  /** Page of the source document, when known. */
+  page: number | null;
+  /** True when a formula in the wording was transcribed by eye. */
+  transcribed: boolean;
+  children: ProgrammeNode[];
+};
+
+/**
+ * - `draft`: loaded, not yet checked against the source by a reviewer.
+ * - `scheduled`: signed off, for a school year that has not started.
+ * - `in-force`: signed off and applying this school year.
+ * - `retired`: its last school year has ended.
+ */
+export type ProgrammeStatus = "draft" | "scheduled" | "in-force" | "retired";
+
+export type ProgrammeSummary = {
+  id: string;
+  key: string;
+  title: string;
+  status: ProgrammeStatus;
+  nodeCount: number;
+  transcribedCount: number;
+};
+
+export type Programme = {
+  id: string;
+  key: string;
+  subject: string;
+  track: string;
+  level: string;
+  title: string;
+  boReference: string;
+  nor: string;
+  sourceUrl: string;
+  /** School years are named by the calendar year they start in. */
+  firstSchoolYear: number;
+  lastSchoolYear: number | null;
+  status: ProgrammeStatus;
+  /** The reviewer who checked the tree against the source. */
+  signedOffBy: string | null;
+  signedOffAt: Date | null;
+  nodes: ProgrammeNode[];
+  prerequisites: { node: string; requires: string }[];
+};
+
+export type LoadProgrammeResult =
+  | { ok: true; id: string }
+  | AdminRefusal
+  | { ok: false; reason: "already-signed-off" }
+  | { ok: false; reason: "invalid-document"; problems: string[] };
+
+export type SignOffResult =
+  | { ok: true; status: Exclude<ProgrammeStatus, "draft"> }
+  | AdminRefusal
+  | {
+      ok: false;
+      reason:
+        | "not-found"
+        | "already-signed-off"
+        | "unreadable-wording"
+        | "loaded-by-you";
+    };
 
 /** An admin may also do everything a reviewer does. */
 export type Role = "student" | "reviewer" | "admin";
@@ -191,5 +316,6 @@ export function createApp(deps: AppDeps): App {
     ...signInOperations(deps),
     ...profileOperations(deps),
     ...roleOperations(deps),
+    ...programmeOperations(deps),
   };
 }

@@ -115,3 +115,24 @@ button.secondary {
   background: transparent;
   border: 1px solid var(--accent);
 }
+
+input[type="file"] {
+  display: block;
+  font: inherit;
+}
+
+ul.tree {
+  list-style: none;
+  padding-left: 1rem;
+  border-left: 1px solid #ccc;
+}
+
+li.node {
+  margin: 0.75rem 0;
+}
+
+li.transcribed {
+  background: #fff8e1;
+  outline: 1px solid #b26a00;
+  padding: 0.25rem 0.5rem;
+}
