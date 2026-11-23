@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
 import type { TestProject } from "vitest/node";
+import { createTemplate, dropTestDatabases } from "./template.ts";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -24,15 +25,17 @@ function freePort(): Promise<number> {
 }
 
 /**
- * Starts one real Postgres server for the whole test run. Each test creates
- * its own database on it and drops it afterwards (see harness.ts). Set
+ * Starts one real Postgres server for the whole test run. Each test file gets
+ * its own database on it, emptied before every test (see harness.ts). Set
  * TEST_DATABASE_URL to use an existing server instead.
  */
 export default async function setup(project: TestProject) {
   const external = process.env.TEST_DATABASE_URL;
   if (external) {
+    await dropTestDatabases(external);
+    await createTemplate(external);
     project.provide("postgresUrl", external);
-    return;
+    return () => dropTestDatabases(external);
   }
 
   const databaseDir = await mkdtemp(path.join(os.tmpdir(), "ala-pg-"));
@@ -43,10 +46,18 @@ export default async function setup(project: TestProject) {
     password: "postgres",
     port,
     persistent: false,
+    // Throwaway data: skipping disk syncs makes database creation fast.
+    postgresFlags: [
+      "-c", "fsync=off",
+      "-c", "synchronous_commit=off",
+      "-c", "full_page_writes=off",
+    ],
     onLog: () => {},
   });
   await pg.initialise();
   await pg.start();
+  const adminUrl = `postgres://postgres:postgres@127.0.0.1:${port}/postgres`;
+  await createTemplate(adminUrl);
   project.provide(
     "postgresUrl",
     `postgres://postgres:postgres@127.0.0.1:${port}/postgres`,

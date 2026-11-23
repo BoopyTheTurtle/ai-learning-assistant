@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import postgres from "postgres";
 import { inject } from "vitest";
 import { createApp, type App } from "../src/server/app.ts";
-import { migrate } from "../src/server/migrate.ts";
+import { TEMPLATE_DATABASE } from "./template.ts";
 import type { EmailMessage } from "../src/server/ports.ts";
 
 export type TestApp = {
@@ -17,24 +17,40 @@ export type TestApp = {
 export const minutes = (n: number) => n * 60_000;
 export const days = (n: number) => n * 24 * 60 * 60_000;
 
+type Database = { sql: postgres.Sql; tables: string };
+
+// One database per test file, copied from the migrated template and emptied
+// before each test. Creating a database per test cost most of the run time.
+let database: Promise<Database> | undefined;
+
+async function openDatabase(): Promise<Database> {
+  const adminUrl = inject("postgresUrl");
+  const name = `t_${randomBytes(8).toString("hex")}`;
+  const admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
+  await admin.unsafe(`create database ${name} template ${TEMPLATE_DATABASE}`);
+  await admin.end();
+
+  const url = new URL(adminUrl);
+  url.pathname = `/${name}`;
+  const sql = postgres(url.toString(), { max: 4, onnotice: () => {} });
+  const rows = await sql<{ tablename: string }[]>`
+    select tablename from pg_tables
+    where schemaname = 'public' and tablename <> 'schema_migration'
+  `;
+  const tables = rows.map((row) => `"${row.tablename}"`).join(", ");
+  return { sql, tables };
+}
+
 /**
- * Builds the application on a fresh, migrated database in the real Postgres
+ * Builds the application on an empty, migrated database in the real Postgres
  * server, with the email sender and the clock faked.
  */
 export async function createTestApp(
   options: { firstAdminEmail?: string } = {},
 ): Promise<TestApp> {
-  const adminUrl = inject("postgresUrl");
-  const name = `t_${randomBytes(8).toString("hex")}`;
-
-  const admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
-  await admin.unsafe(`create database ${name}`);
-  await admin.end();
-
-  const url = new URL(adminUrl);
-  url.pathname = `/${name}`;
-  const sql = postgres(url.toString(), { onnotice: () => {} });
-  await migrate(sql);
+  database ??= openDatabase();
+  const { sql, tables } = await database;
+  await sql.unsafe(`truncate table ${tables} restart identity cascade`);
 
   const emails: EmailMessage[] = [];
   let now = new Date("2027-01-18T08:00:00Z").getTime();
@@ -57,12 +73,9 @@ export async function createTestApp(
     advance(ms) {
       now += ms;
     },
-    async close() {
-      await sql.end();
-      const admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
-      await admin.unsafe(`drop database ${name}`);
-      await admin.end();
-    },
+    // The file's database stays open for its next test; global setup
+    // drops every test database when the run ends.
+    async close() {},
   };
 }
 

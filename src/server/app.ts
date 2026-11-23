@@ -1,5 +1,6 @@
 import type { Sql } from "postgres";
 import type { Option, Speciality } from "./catalogue.ts";
+import { contentOperations } from "./content.ts";
 import type { Clock, EmailSender } from "./ports.ts";
 import { profileOperations } from "./profile.ts";
 import { programmeOperations } from "./programme.ts";
@@ -128,6 +129,300 @@ export type App = {
     | AdminRefusal
     | { ok: false; reason: "not-found" | "invalid-year" }
   >;
+  /**
+   * Admin only. Imports a batch of drafted items for one signed-off
+   * programme. All or nothing. A new ref becomes an item at version 1,
+   * pending; a known ref whose content matches none of its versions gains a
+   * pending version; one that matches any of them is left alone.
+   */
+  importItems(
+    sessionToken: string | undefined,
+    document: unknown,
+  ): Promise<ImportItemsResult>;
+  /**
+   * Reviewer or admin. The items of one programme version with their latest
+   * version and the official wording of their nodes.
+   */
+  listItems(
+    sessionToken: string | undefined,
+    filter: ItemFilter,
+  ): Promise<{ ok: true; items: ReviewItem[] } | AdminRefusal>;
+  /**
+   * Reviewer or admin. Approves or rejects the latest version when it is
+   * pending, or edits the item: an edit adds a version approved by its
+   * author. The decision names the version the reviewer read; it is refused
+   * when a newer one has arrived since. Approving or editing reinstates a
+   * withdrawn item.
+   */
+  reviewItem(
+    sessionToken: string | undefined,
+    itemId: string,
+    decision: ReviewDecision,
+  ): Promise<ReviewItemResult>;
+  /**
+   * Reviewer or admin. Pulls an item that has an approved version: it is
+   * served to no one until reinstated.
+   */
+  withdrawItem(
+    sessionToken: string | undefined,
+    itemId: string,
+    reason: string,
+  ): Promise<
+    | { ok: true }
+    | AdminRefusal
+    | {
+        ok: false;
+        reason:
+          | "not-found"
+          | "reason-required"
+          | "not-approved"
+          | "already-withdrawn";
+      }
+  >;
+  /** Reviewer or admin. Puts a withdrawn item back in circulation. */
+  reinstateItem(
+    sessionToken: string | undefined,
+    itemId: string,
+  ): Promise<
+    | { ok: true }
+    | AdminRefusal
+    | { ok: false; reason: "not-found" | "not-withdrawn" }
+  >;
+  /** Reviewer or admin. Every version of an item, oldest first. */
+  itemHistory(
+    sessionToken: string | undefined,
+    itemId: string,
+  ): Promise<
+    | {
+        ok: true;
+        ref: string;
+        type: ItemType;
+        withdrawn: Withdrawal | null;
+        versions: ItemVersion[];
+      }
+    | AdminRefusal
+    | { ok: false; reason: "not-found" }
+  >;
+  /**
+   * The approved items an active student may practise on a node of their
+   * programme, or on any node beneath it, without the answers.
+   */
+  practiceItems(
+    sessionToken: string | undefined,
+    nodeCode: string,
+  ): Promise<
+    | { ok: true; items: PracticeItem[] }
+    | { ok: false; reason: "not-signed-in" | "not-active" | "unknown-node" }
+  >;
+  /**
+   * Admin only. Opens or closes the non-commercial pool to students. Opening
+   * it requires the statement that a lawyer has cleared it.
+   */
+  setNonCommercialPool(
+    sessionToken: string | undefined,
+    change: { enabled: boolean; clearedByLawyer?: boolean },
+  ): Promise<
+    { ok: true } | AdminRefusal | { ok: false; reason: "clearance-required" }
+  >;
+  /**
+   * Reviewer or admin. Whether the non-commercial pool is served, and who
+   * last switched it.
+   */
+  nonCommercialPool(
+    sessionToken: string | undefined,
+  ): Promise<
+    | {
+        ok: true;
+        enabled: boolean;
+        /** Null while the switch has never been touched. */
+        changedBy: string | null;
+        changedAt: Date | null;
+      }
+    | AdminRefusal
+  >;
+};
+
+export type ItemType =
+  | "recall"
+  | "short-answer"
+  | "qcm"
+  | "chain"
+  | "exam-task"
+  | "summary";
+
+/** Licence pools are kept apart; the non-commercial one is served only once switched on. */
+export type Pool = "open" | "share-alike" | "non-commercial";
+
+/** `superseded`: still pending when a newer version of the item arrived. */
+export type ItemStatus = "pending" | "approved" | "rejected" | "superseded";
+
+export type ChainStageKind = "worked" | "half" | "solo";
+
+/** Text fields may hold LaTeX between dollar signs, stored as given. */
+export type ItemBody =
+  | { prompt: string; answer: string }
+  | {
+      prompt: string;
+      answer: string;
+      accept:
+        | { kind: "maths"; expected: string }
+        | { kind: "text"; answers: string[] };
+      explanation?: string;
+    }
+  | { prompt: string; choices: string[]; correct: number; explanation?: string }
+  | {
+      title: string;
+      stages: {
+        kind: ChainStageKind;
+        statement: string;
+        /**
+         * `given` marks a step shown to the student in the half-worked
+         * stage, which needs at least one given and one left to complete.
+         */
+        steps: { text: string; expected?: string; given?: boolean }[];
+      }[];
+    }
+  | {
+      statement: string;
+      durationMinutes: number;
+      grid: { criterion: string; points: number }[];
+    }
+  | { text: string };
+
+export type ItemFilter = {
+  programmeId: string;
+  /** Status of the item's latest version. */
+  status?: ItemStatus;
+  /** A node code: keeps the items tagged to it or to a node beneath it. */
+  node?: string;
+  /** Keeps only the withdrawn items, or only those in circulation. */
+  withdrawn?: boolean;
+};
+
+/** Who pulled an item, when, and why. `by` is null for an automatic pull. */
+export type Withdrawal = { by: string | null; at: Date; reason: string };
+
+export type ReviewItem = {
+  id: string;
+  ref: string;
+  type: ItemType;
+  /** As stated by the item's latest version. */
+  source: string;
+  licence: string;
+  attribution: string;
+  pool: Pool;
+  latest: {
+    version: number;
+    status: ItemStatus;
+    body: ItemBody;
+    rejectReason: string | null;
+  };
+  /** The version students receive, unless the item is withdrawn. */
+  approvedVersion: number | null;
+  withdrawn: Withdrawal | null;
+  nodes: { code: string; type: NodeType; wording: string }[];
+};
+
+export type ItemVersion = {
+  version: number;
+  status: ItemStatus;
+  body: ItemBody;
+  source: string;
+  licence: string;
+  attribution: string;
+  pool: Pool;
+  rejectReason: string | null;
+  /** The reviewer's address, kept even after the account is deleted. */
+  reviewedBy: string | null;
+  reviewedAt: Date | null;
+  createdAt: Date;
+};
+
+/**
+ * `version` is the version the reviewer was looking at. An edit names only
+ * what changes, and must change something; the rest carries over.
+ */
+export type ReviewDecision = { version: number } & (
+  | { action: "approve" }
+  | { action: "reject"; reason: string }
+  | {
+      action: "edit";
+      body?: unknown;
+      source?: string;
+      licence?: string;
+      attribution?: string;
+      pool?: string;
+    }
+);
+
+export type ImportItemsResult =
+  | {
+      ok: true;
+      programmeId: string;
+      created: number;
+      /** Known items that gained a pending version, or new node tags. */
+      revised: number;
+      unchanged: number;
+    }
+  | AdminRefusal
+  | { ok: false; reason: "unknown-programme" | "programme-not-signed-off" }
+  | { ok: false; reason: "invalid-document"; problems: string[] };
+
+export type ReviewItemResult =
+  | { ok: true; version: number; status: "approved" | "rejected" }
+  | AdminRefusal
+  | {
+      ok: false;
+      reason:
+        | "not-found"
+        | "invalid-decision"
+        | "stale-version"
+        | "nothing-pending"
+        | "reason-required"
+        | "unchanged"
+        | "missing-attribution";
+    }
+  | { ok: false; reason: "invalid-item"; problems: string[] };
+
+/** A step the student sees, or the place of one they must find. */
+export type PracticeStep = { text: string; expected?: string } | { blank: true };
+
+/** What a student sees of an item: never the answer. */
+export type PracticeBody =
+  | { prompt: string }
+  | {
+      prompt: string;
+      /**
+       * In an order of the student's own. `key` names a choice when
+       * answering; it says nothing of the stored order.
+       */
+      choices: { key: string; text: string }[];
+    }
+  | {
+      title: string;
+      stages: {
+        kind: ChainStageKind;
+        statement: string;
+        /**
+         * Worked: every step. Half: the given steps, and a blank for each
+         * step to complete. Solo: null.
+         */
+        steps: PracticeStep[] | null;
+      }[];
+    }
+  | { statement: string; durationMinutes: number; totalPoints: number }
+  | { text: string };
+
+export type PracticeItem = {
+  id: string;
+  version: number;
+  type: ItemType;
+  body: PracticeBody;
+  /** Every served item has been approved by a reviewer. */
+  teacherChecked: true;
+  source: string;
+  licence: string;
+  attribution: string;
 };
 
 export type NodeType =
@@ -338,5 +633,6 @@ export function createApp(deps: AppDeps): App {
     ...profileOperations(deps),
     ...roleOperations(deps),
     ...programmeOperations(deps),
+    ...contentOperations(deps),
   };
 }

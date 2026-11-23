@@ -35,6 +35,10 @@ const isSchoolYear = (value: unknown): value is number =>
 const LEVELS = ["premiere", "terminale"];
 const TRACKS = ["generale"];
 
+/** What a node code may be: letters, digits, dots, underscores, hyphens. */
+export const isNodeCode = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(value);
+
 /** A prerequisite on a node of another loaded programme: `key#code`. */
 const isExternal = (code: string) => code.includes("#");
 
@@ -95,7 +99,7 @@ type Document = {
   prerequisites: { node: string; requires: string }[];
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
@@ -172,7 +176,7 @@ function checkDocument(input: unknown): Document | string[] {
       if (
         !isRecord(raw) ||
         typeof raw.code !== "string" ||
-        !/^[A-Za-z0-9._-]{1,64}$/.test(raw.code)
+        !isNodeCode(raw.code)
       ) {
         problems.push(
           `${where}[${index}]: a node needs a code of letters, digits, dots, and hyphens.`,
@@ -388,7 +392,37 @@ async function insertNodes(
   }
 }
 
-type VersionRow = {
+/**
+ * The programme versions a student follows: one signed-off Terminale text per
+ * subject, chosen by bac session and declared choices.
+ */
+export async function versionsFollowed(
+  sql: Sql,
+  profile: Profile,
+  now: Date,
+): Promise<VersionRow[]> {
+  const subjects = subjectsOf(profile);
+  if (subjects.length === 0) return [];
+  // A student is in Terminale during the school year before the session.
+  // Until that year starts, they see the text in force today.
+  const year = Math.min(profile.sessionYear - 1, schoolYearOf(now));
+  const versions = await sql<VersionRow[]>`
+    select * from programme_version
+    where signed_off_at is not null
+      and level = 'terminale'
+      and subject in ${sql(subjects)}
+      and first_school_year <= ${year}
+      and (last_school_year is null or last_school_year >= ${year})
+    order by subject, first_school_year desc, key
+  `;
+  // Should two texts overlap, the more recent one wins.
+  return versions.filter(
+    (version, index) =>
+      versions.findIndex((other) => other.subject === version.subject) === index,
+  );
+}
+
+export type VersionRow = {
   id: string;
   key: string;
   subject: string;
@@ -527,22 +561,8 @@ export function programmeOperations({
         return { ok: false, reason: "not-active" };
       }
       const now = clock.now();
-      // A student is in Terminale during the school year before the session.
-      // Until that year starts, they see the text in force today.
-      const year = Math.min(account.profile.sessionYear - 1, schoolYearOf(now));
-      const versions = await sql<VersionRow[]>`
-        select * from programme_version
-        where signed_off_at is not null
-          and level = 'terminale'
-          and subject in ${sql(subjectsOf(account.profile))}
-          and first_school_year <= ${year}
-          and (last_school_year is null or last_school_year >= ${year})
-        order by subject, first_school_year desc, key
-      `;
       const subjects: Programme[] = [];
-      for (const version of versions) {
-        // Should two texts overlap, the more recent one wins.
-        if (subjects.some((seen) => seen.subject === version.subject)) continue;
+      for (const version of await versionsFollowed(sql, account.profile, now)) {
         subjects.push(await readProgramme(sql, version, now));
       }
       return { ok: true, subjects };
@@ -626,5 +646,5 @@ export function programmeOperations({
   };
 }
 
-const isUuid = (value: string) =>
+export const isUuid = (value: string) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);

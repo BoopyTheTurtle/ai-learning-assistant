@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import type { LoadProgrammeResult } from "../../../server/app.ts";
 import { getApp } from "../../../server/runtime.ts";
 import { loadProgramme } from "../../actions.ts";
+import { readProblems } from "../../flash.ts";
+import { Problems } from "../problems.tsx";
 import { currentAccount, readSessionToken } from "../../session.ts";
 import { statusLabels } from "./labels.ts";
 
@@ -17,13 +19,14 @@ const errors: Partial<Record<Refusal, string>> = {
 export default async function Programmes({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; problems?: string }>;
+  searchParams: Promise<{ error?: string }>;
 }) {
   const listed = await getApp().listProgrammes(await readSessionToken());
   if (!listed.ok) redirect("/");
   const account = await currentAccount();
-  const { error, problems } = await searchParams;
+  const { error } = await searchParams;
   const message = error ? errors[error as Refusal] : undefined;
+  const flash = error === "invalid-document" ? await readProblems() : null;
 
   return (
     <>
@@ -31,13 +34,7 @@ export default async function Programmes({
       {message && (
         <div className="error" role="alert">
           <p>{message}</p>
-          {problems && (
-            <ul>
-              {problems.split("\n").map((problem) => (
-                <li key={problem}>{problem}</li>
-              ))}
-            </ul>
-          )}
+          <Problems flash={flash} />
         </div>
       )}
       {listed.programmes.length === 0 ? (

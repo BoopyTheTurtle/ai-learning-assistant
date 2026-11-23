@@ -32,9 +32,14 @@ export default async function Home() {
         </>
       )}
       {account.role !== "student" && (
-        <p>
-          <Link href="/review/programmes">Programmes officiels</Link>
-        </p>
+        <>
+          <p>
+            <Link href="/review/programmes">Programmes officiels</Link>
+          </p>
+          <p>
+            <Link href="/review/items">Relecture des contenus</Link>
+          </p>
+        </>
       )}
       {account.role === "admin" && (
         <p>

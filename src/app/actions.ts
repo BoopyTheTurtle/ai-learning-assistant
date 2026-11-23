@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { getApp } from "../server/runtime.ts";
+import { writeProblems } from "./flash.ts";
 import {
   clearSessionToken,
   readSessionToken,
@@ -104,8 +105,9 @@ export async function loadProgramme(form: FormData): Promise<void> {
   const result = await getApp().loadProgramme(await readSessionToken(), document);
   if (result.ok) redirect(`/review/programmes/${result.id}`);
   if (result.reason === "invalid-document") {
-    const problems = encodeURIComponent(result.problems.slice(0, 10).join("\n"));
-    redirect(`/review/programmes?error=invalid-document&problems=${problems}`);
+    // The problems go by cookie: the page prints nothing from its address.
+    await writeProblems(result.problems);
+    redirect("/review/programmes?error=invalid-document");
   }
   redirect(
     result.reason === "already-signed-off"
@@ -127,4 +129,170 @@ export async function signOffProgramme(form: FormData): Promise<void> {
       ? `/review/programmes/${encodeURIComponent(id)}?error=${result.reason}`
       : "/review/programmes",
   );
+}
+
+export async function importItems(form: FormData): Promise<void> {
+  const file = form.get("document");
+  let document: unknown = null;
+  if (file instanceof File && file.size <= MAX_PROGRAMME_BYTES) {
+    try {
+      document = JSON.parse(await file.text());
+    } catch {
+      document = null;
+    }
+  }
+  const result = await getApp().importItems(await readSessionToken(), document);
+  if (result.ok) {
+    const query = new URLSearchParams({
+      programme: result.programmeId,
+      imported: [result.created, result.revised, result.unchanged].join("-"),
+    });
+    redirect(`/review/items?${query}`);
+  }
+  if (result.reason === "invalid-document") {
+    await writeProblems(result.problems);
+  }
+  redirect(
+    result.reason === "forbidden" || result.reason === "not-signed-in"
+      ? "/"
+      : `/review/items?error=${result.reason}`,
+  );
+}
+
+export async function setNonCommercialPool(form: FormData): Promise<void> {
+  const result = await getApp().setNonCommercialPool(await readSessionToken(), {
+    enabled: form.get("enabled") === "true",
+    clearedByLawyer: form.get("cleared") !== null,
+  });
+  if (result.ok) redirect("/review/items?pool=1");
+  redirect(
+    result.reason === "clearance-required"
+      ? "/review/items?error=clearance-required"
+      : "/",
+  );
+}
+
+/** A textarea submits CRLF line ends; stored text keeps plain newlines. */
+const field = (form: FormData, name: string) =>
+  String(form.get(name) ?? "").replace(/\r\n/g, "\n");
+
+const lines = (form: FormData, name: string) =>
+  field(form, name)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+/** The body an edit form describes. The server checks it against the item. */
+function bodyFromForm(form: FormData): unknown {
+  const explanation =
+    field(form, "explanation").trim() === ""
+      ? {}
+      : { explanation: field(form, "explanation") };
+  switch (form.get("type")) {
+    case "recall":
+      return { prompt: field(form, "prompt"), answer: field(form, "answer") };
+    case "short-answer":
+      return {
+        prompt: field(form, "prompt"),
+        answer: field(form, "answer"),
+        accept:
+          form.get("acceptKind") === "maths"
+            ? { kind: "maths", expected: field(form, "expected").trim() }
+            : { kind: "text", answers: lines(form, "answers") },
+        ...explanation,
+      };
+    case "qcm":
+      return {
+        prompt: field(form, "prompt"),
+        choices: lines(form, "choices"),
+        // The form numbers the choices from 1.
+        correct: Number(field(form, "correct")) - 1,
+        ...explanation,
+      };
+    case "summary":
+      return { text: field(form, "text") };
+    default:
+      try {
+        return JSON.parse(field(form, "json"));
+      } catch {
+        return null;
+      }
+  }
+}
+
+/**
+ * Back to the list of items as it was filtered, with the outcome of a
+ * decision: a confirmation, or the reason it was refused and on which item.
+ */
+function backToItems(
+  form: FormData,
+  outcome: { done: string } | { error: string },
+): never {
+  const query = new URLSearchParams();
+  for (const name of ["programme", "status", "node"]) {
+    const value = String(form.get(name) ?? "");
+    if (value) query.set(name, value);
+  }
+  if ("done" in outcome) {
+    query.set("done", outcome.done);
+  } else {
+    query.set("error", outcome.error);
+    query.set("item", String(form.get("id") ?? ""));
+  }
+  redirect(`/review/items?${query}`);
+}
+
+const refused = (reason: string) =>
+  reason === "forbidden" || reason === "not-signed-in";
+
+export async function reviewItem(form: FormData): Promise<void> {
+  const id = String(form.get("id") ?? "");
+  const action = String(form.get("decision") ?? "");
+  // The version the reviewer had on screen.
+  const version = Number(form.get("version"));
+  const result = await getApp().reviewItem(
+    await readSessionToken(),
+    id,
+    action === "edit"
+      ? {
+          action,
+          version,
+          body: bodyFromForm(form),
+          source: field(form, "source"),
+          licence: field(form, "licence"),
+          attribution: field(form, "attribution"),
+          pool: field(form, "pool"),
+        }
+      : action === "reject"
+        ? { action, version, reason: field(form, "reason") }
+        : // Anything else is for the server to refuse.
+          ({ action, version } as { action: "approve"; version: number }),
+  );
+  if (result.ok) {
+    backToItems(form, { done: action === "edit" ? "edited" : result.status });
+  }
+  if (refused(result.reason)) redirect("/");
+  if (result.reason === "invalid-item") await writeProblems(result.problems);
+  backToItems(form, { error: result.reason });
+}
+
+export async function withdrawItem(form: FormData): Promise<void> {
+  const result = await getApp().withdrawItem(
+    await readSessionToken(),
+    String(form.get("id") ?? ""),
+    field(form, "reason"),
+  );
+  if (result.ok) backToItems(form, { done: "withdrawn" });
+  if (refused(result.reason)) redirect("/");
+  backToItems(form, { error: result.reason });
+}
+
+export async function reinstateItem(form: FormData): Promise<void> {
+  const result = await getApp().reinstateItem(
+    await readSessionToken(),
+    String(form.get("id") ?? ""),
+  );
+  if (result.ok) backToItems(form, { done: "reinstated" });
+  if (refused(result.reason)) redirect("/");
+  backToItems(form, { error: result.reason });
 }

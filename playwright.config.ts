@@ -4,6 +4,9 @@ const port = 3100;
 
 export default defineConfig({
   testDir: "e2e",
+  // The spec files share one database, one outbox, and the admin account:
+  // run them one after the other.
+  workers: 1,
   use: { baseURL: `http://localhost:${port}` },
   webServer: {
     command: "npm run dev",

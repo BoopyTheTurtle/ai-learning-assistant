@@ -83,9 +83,9 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
 
 Work test-first: one failing test, then the code that passes it.
 
-- Server tests call the server interface against a real Postgres database; each test
-  gets a fresh database from `createTestApp` in `test/harness.ts`, with the email sender
-  and clock faked (`t.emails`, `t.advance(ms)`; the fake clock starts on 18 January
+- Server tests call the server interface against a real Postgres database. Each test
+  file has its own database, and `createTestApp` in `test/harness.ts` empties it before
+  every test, so a test starts from nothing; the email sender and clock are faked (`t.emails`, `t.advance(ms)`; the fake clock starts on 18 January
   2027). `signIn(t, email)` returns a session token.
 - Assert on what a student, reviewer, or admin can observe through the interface. Do
   not query tables from a test, and do not test private functions.

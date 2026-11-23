@@ -1,0 +1,531 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import type {
+  ImportItemsResult,
+  ItemStatus,
+  ReviewItem,
+  ReviewItemResult,
+} from "../../../server/app.ts";
+import { getApp } from "../../../server/runtime.ts";
+import {
+  importItems,
+  reinstateItem,
+  reviewItem,
+  setNonCommercialPool,
+  withdrawItem,
+} from "../../actions.ts";
+import { readProblems, type Flash } from "../../flash.ts";
+import { Problems } from "../problems.tsx";
+import { currentAccount, readSessionToken } from "../../session.ts";
+import { typeLabels } from "../programmes/labels.ts";
+import { Body, bodyAs } from "./body.tsx";
+import { dateTime, itemStatusLabels, itemTypeLabels, poolLabels } from "./labels.ts";
+
+type Refusal =
+  | Extract<ReviewItemResult, { ok: false }>["reason"]
+  | Extract<ImportItemsResult, { ok: false }>["reason"]
+  | "not-approved"
+  | "already-withdrawn"
+  | "not-withdrawn"
+  | "clearance-required";
+
+const errors: Partial<Record<Refusal, string>> = {
+  "not-found": "Ce contenu n'existe pas.",
+  "invalid-decision": "Cette décision n'existe pas.",
+  "stale-version":
+    "Une version plus récente de ce contenu est arrivée entre-temps. Relisez-la avant de décider.",
+  unchanged:
+    "La modification ne change rien : pour valider le contenu tel quel, approuvez-le.",
+  "not-approved": "Ce contenu n'a aucune version approuvée à retirer.",
+  "already-withdrawn": "Ce contenu est déjà retiré.",
+  "not-withdrawn": "Ce contenu n'est pas retiré.",
+  "clearance-required":
+    "Le lot non commercial reste fermé : cochez la case attestant l'accord d'un juriste.",
+  "nothing-pending":
+    "Ce contenu a déjà été relu : il n'y a plus de version en attente.",
+  "reason-required": "Indiquez le motif du rejet.",
+  "missing-attribution":
+    "Impossible d'approuver : la source, la licence et l'attribution doivent toutes être renseignées.",
+  "invalid-item": "La modification n'est pas valide.",
+  "invalid-document": "Le fichier n'est pas un lot de contenus valide.",
+  "unknown-programme": "Le lot désigne un programme qui n'est pas chargé.",
+  "programme-not-signed-off":
+    "Le programme de ce lot est encore en brouillon : validez-le d'abord.",
+};
+
+const done: Record<string, string> = {
+  approved: "Le contenu est approuvé.",
+  rejected: "Le contenu est rejeté.",
+  edited: "La modification est enregistrée et approuvée sous votre nom.",
+  withdrawn: "Le contenu est retiré de la circulation.",
+  reinstated: "Le contenu est remis en circulation.",
+};
+
+const statuses: ItemStatus[] = ["pending", "approved", "rejected"];
+
+type Filter = { programme: string; status: string; node: string };
+
+/** Carries the current filter through a decision, back to the same list. */
+function FilterFields({ filter }: { filter: Filter }) {
+  return (
+    <>
+      <input type="hidden" name="programme" value={filter.programme} />
+      <input type="hidden" name="status" value={filter.status} />
+      <input type="hidden" name="node" value={filter.node} />
+    </>
+  );
+}
+
+function EditFields({ item }: { item: ReviewItem }) {
+  const { type } = item;
+  const body = item.latest.body;
+  const id = (field: string) => `${field}-${item.id}`;
+  const area = (field: string, label: string, value: string, rows = 4) => (
+    <div className="field">
+      <label htmlFor={id(field)}>{label}</label>
+      <textarea id={id(field)} name={field} rows={rows} defaultValue={value} />
+    </div>
+  );
+
+  switch (type) {
+    case "recall": {
+      const recall = bodyAs(type, body);
+      return (
+        <>
+          {area("prompt", "Question", recall.prompt)}
+          {area("answer", "Réponse", recall.answer)}
+        </>
+      );
+    }
+    case "short-answer": {
+      const short = bodyAs(type, body);
+      return (
+        <>
+          {area("prompt", "Question", short.prompt)}
+          {area("answer", "Réponse", short.answer)}
+          <div className="field">
+            <label htmlFor={id("acceptKind")}>Correction de la réponse</label>
+            <select
+              id={id("acceptKind")}
+              name="acceptKind"
+              defaultValue={short.accept.kind}
+            >
+              <option value="maths">Expression mathématique</option>
+              <option value="text">Texte</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor={id("expected")}>
+              Expression attendue (correction mathématique)
+            </label>
+            <input
+              id={id("expected")}
+              name="expected"
+              type="text"
+              defaultValue={short.accept.kind === "maths" ? short.accept.expected : ""}
+            />
+          </div>
+          {area(
+            "answers",
+            "Réponses acceptées, une par ligne (correction par texte)",
+            short.accept.kind === "text" ? short.accept.answers.join("\n") : "",
+          )}
+          {area("explanation", "Explication (facultative)", short.explanation ?? "")}
+        </>
+      );
+    }
+    case "qcm": {
+      const qcm = bodyAs(type, body);
+      return (
+        <>
+          {area("prompt", "Question", qcm.prompt)}
+          {area("choices", "Choix, un par ligne (2 à 6)", qcm.choices.join("\n"), 6)}
+          <div className="field">
+            <label htmlFor={id("correct")}>Numéro de la bonne réponse</label>
+            <input
+              id={id("correct")}
+              name="correct"
+              type="number"
+              min={1}
+              max={6}
+              defaultValue={qcm.correct + 1}
+              required
+            />
+          </div>
+          {area("explanation", "Explication (facultative)", qcm.explanation ?? "")}
+        </>
+      );
+    }
+    case "summary":
+      return area("text", "Texte de la fiche", bodyAs(type, body).text, 10);
+    case "chain":
+    case "exam-task":
+      return area("json", "Contenu au format JSON", JSON.stringify(body, null, 2), 16);
+  }
+}
+
+function Item({
+  item,
+  filter,
+  message,
+  flash,
+}: {
+  item: ReviewItem;
+  filter: Filter;
+  message?: string;
+  flash: Flash | null;
+}) {
+  const id = (field: string) => `${field}-${item.id}`;
+  const credit = (value: string) =>
+    value === "" ? <strong>manquante</strong> : value;
+
+  return (
+    <article className="item" aria-labelledby={id("title")}>
+      <h2 id={id("title")}>
+        {itemTypeLabels[item.type]} · {item.ref}
+      </h2>
+      <p className="muted">
+        Version {item.latest.version}, {itemStatusLabels[item.latest.status]}
+        {item.latest.rejectReason && <> (motif : {item.latest.rejectReason})</>} ·{" "}
+        <Link href={`/review/items/${item.id}`}>Historique</Link>
+      </p>
+      {message && (
+        <div className="error" role="alert">
+          <p>{message}</p>
+          <Problems flash={flash} />
+        </div>
+      )}
+      {item.approvedVersion !== null && !item.withdrawn && (
+        <p className="muted">
+          Version servie aux élèves : {item.approvedVersion}.
+        </p>
+      )}
+      {item.withdrawn && (
+        <>
+          <p>
+            <strong>Retiré de la circulation</strong> le{" "}
+            {dateTime.format(item.withdrawn.at)} par{" "}
+            {item.withdrawn.by ?? "le système"}. Motif : {item.withdrawn.reason}
+          </p>
+          <form action={reinstateItem}>
+            <FilterFields filter={filter} />
+            <input type="hidden" name="id" value={item.id} />
+            <button type="submit" className="secondary">
+              Remettre en circulation
+            </button>
+          </form>
+        </>
+      )}
+
+      <h3>Texte officiel</h3>
+      <ul className="official">
+        {item.nodes.map((node) => (
+          <li key={node.code}>
+            <span className="muted">
+              {node.code} · {typeLabels[node.type]}
+            </span>
+            <br />
+            {node.wording}
+          </li>
+        ))}
+      </ul>
+
+      <h3>Contenu proposé</h3>
+      <Body type={item.type} body={item.latest.body} />
+      <dl className="content">
+        <dt>Source</dt>
+        <dd>{credit(item.source)}</dd>
+        <dt>Licence</dt>
+        <dd>{credit(item.licence)}</dd>
+        <dt>Attribution</dt>
+        <dd>{credit(item.attribution)}</dd>
+        <dt>Lot de licence</dt>
+        <dd>{poolLabels[item.pool]}</dd>
+      </dl>
+
+      {item.latest.status === "pending" && (
+        <>
+          <form action={reviewItem}>
+            <FilterFields filter={filter} />
+            <input type="hidden" name="id" value={item.id} />
+            <input type="hidden" name="version" value={item.latest.version} />
+            <button type="submit" name="decision" value="approve">
+              Approuver
+            </button>
+          </form>
+          <form action={reviewItem}>
+            <FilterFields filter={filter} />
+            <input type="hidden" name="id" value={item.id} />
+            <input type="hidden" name="version" value={item.latest.version} />
+            <div className="field">
+              <label htmlFor={id("reason")}>Motif du rejet</label>
+              <input id={id("reason")} name="reason" type="text" maxLength={1000} required />
+            </div>
+            <button type="submit" name="decision" value="reject" className="secondary">
+              Rejeter
+            </button>
+          </form>
+        </>
+      )}
+
+      <details>
+        <summary>Modifier</summary>
+        <form action={reviewItem}>
+          <FilterFields filter={filter} />
+          <input type="hidden" name="id" value={item.id} />
+          <input type="hidden" name="version" value={item.latest.version} />
+          <input type="hidden" name="type" value={item.type} />
+          <p className="hint">
+            La modification crée une nouvelle version, approuvée sous votre nom.
+            Les formules s&apos;écrivent en LaTeX entre signes dollar.
+          </p>
+          <EditFields item={item} />
+          <div className="field">
+            <label htmlFor={id("source")}>Source</label>
+            <input id={id("source")} name="source" type="text" maxLength={500} defaultValue={item.source} />
+          </div>
+          <div className="field">
+            <label htmlFor={id("licence")}>Licence</label>
+            <input id={id("licence")} name="licence" type="text" maxLength={500} defaultValue={item.licence} />
+          </div>
+          <div className="field">
+            <label htmlFor={id("attribution")}>Attribution</label>
+            <input
+              id={id("attribution")}
+              name="attribution"
+              type="text"
+              maxLength={500}
+              defaultValue={item.attribution}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor={id("pool")}>Lot de licence</label>
+            <select id={id("pool")} name="pool" defaultValue={item.pool}>
+              {Object.entries(poolLabels).map(([pool, label]) => (
+                <option key={pool} value={pool}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button type="submit" name="decision" value="edit">
+            Enregistrer et approuver
+          </button>
+        </form>
+      </details>
+
+      {item.approvedVersion !== null && !item.withdrawn && (
+        <details>
+          <summary>Retirer de la circulation</summary>
+          <form action={withdrawItem}>
+            <FilterFields filter={filter} />
+            <input type="hidden" name="id" value={item.id} />
+            <p className="hint">
+              Le contenu n&apos;est plus proposé aux élèves tant qu&apos;il n&apos;est pas
+              remis en circulation ou qu&apos;une nouvelle version n&apos;est pas approuvée.
+            </p>
+            <div className="field">
+              <label htmlFor={id("withdrawal")}>Motif du retrait</label>
+              <input id={id("withdrawal")} name="reason" type="text" maxLength={1000} required />
+            </div>
+            <button type="submit" className="secondary">
+              Retirer
+            </button>
+          </form>
+        </details>
+      )}
+    </article>
+  );
+}
+
+export default async function Items({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    programme?: string;
+    status?: string;
+    node?: string;
+    error?: string;
+    item?: string;
+    done?: string;
+    imported?: string;
+    pool?: string;
+  }>;
+}) {
+  const session = await readSessionToken();
+  const [listed, pool, account] = await Promise.all([
+    getApp().listProgrammes(session),
+    getApp().nonCommercialPool(session),
+    currentAccount(),
+  ]);
+  if (!listed.ok || !pool.ok || !account) redirect("/");
+
+  const query = await searchParams;
+  // A draft programme carries no content.
+  const programmes = listed.programmes.filter(
+    (programme) => programme.status !== "draft",
+  );
+  const programme =
+    programmes.find((entry) => entry.id === query.programme) ?? programmes[0];
+  const status = statuses.find((entry) => entry === query.status);
+  const all = query.status === "all";
+  const withdrawn = query.status === "withdrawn";
+  const filter: Filter = {
+    programme: programme?.id ?? "",
+    status: all ? "all" : withdrawn ? "withdrawn" : (status ?? "pending"),
+    node: (query.node ?? "").trim().slice(0, 64),
+  };
+
+  const found = programme
+    ? await getApp().listItems(session, {
+        programmeId: programme.id,
+        status: all || withdrawn ? undefined : (status ?? "pending"),
+        withdrawn: withdrawn ? true : undefined,
+        node: filter.node || undefined,
+      })
+    : null;
+  if (found && !found.ok) redirect("/");
+  const items = found?.items ?? [];
+
+  const message = query.error ? errors[query.error as Refusal] : undefined;
+  // Problems come from a short-lived cookie, never from the address.
+  const flash =
+    query.error === "invalid-document" || query.error === "invalid-item"
+      ? await readProblems()
+      : null;
+  const counts = /^\d+-\d+-\d+$/.test(query.imported ?? "")
+    ? query.imported!.split("-")
+    : null;
+  // An error about one item is shown on that item when it is still listed.
+  const onItem = message !== undefined && items.some((item) => item.id === query.item);
+
+  return (
+    <>
+      <h1>Relecture des contenus</h1>
+      {query.done && done[query.done] && <p role="status">{done[query.done]}</p>}
+      {counts && (
+        <p role="status">
+          Lot importé : {counts[0]} nouveau(x), {counts[1]} révisé(s), {counts[2]}{" "}
+          inchangé(s).
+        </p>
+      )}
+      {query.pool && <p role="status">Le réglage du lot non commercial est enregistré.</p>}
+      {message && !onItem && (
+        <div className="error" role="alert">
+          <p>{message}</p>
+          <Problems flash={flash} />
+        </div>
+      )}
+
+      {programme ? (
+        <>
+          <form action="/review/items" method="get">
+            <div className="field">
+              <label htmlFor="programme">Programme</label>
+              <select id="programme" name="programme" defaultValue={programme.id}>
+                {programmes.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="status">État</label>
+              <select id="status" name="status" defaultValue={filter.status}>
+                {statuses.map((entry) => (
+                  <option key={entry} value={entry}>
+                    {itemStatusLabels[entry]}
+                  </option>
+                ))}
+                <option value="withdrawn">retirés de la circulation</option>
+                <option value="all">tous</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="node">Code du chapitre ou du nœud (facultatif)</label>
+              <input id="node" name="node" type="text" maxLength={64} defaultValue={filter.node} />
+            </div>
+            <button type="submit" className="secondary">
+              Filtrer
+            </button>
+          </form>
+
+          <p>
+            {items.length === 0
+              ? "Aucun contenu ne correspond."
+              : `${items.length} contenu${items.length > 1 ? "s" : ""}.`}
+          </p>
+          {items.map((item) => (
+            <Item
+              key={item.id}
+              item={item}
+              filter={filter}
+              message={onItem && item.id === query.item ? message : undefined}
+              flash={flash}
+            />
+          ))}
+        </>
+      ) : (
+        <p>Aucun programme validé : les contenus s&apos;importent sur un programme validé.</p>
+      )}
+
+      {account.role === "admin" && (
+        <>
+          <h2>Importer un lot de contenus</h2>
+          <p className="muted">
+            Fichier JSON produit par la rédaction, pour un programme validé. Un
+            contenu déjà importé et modifié reçoit une nouvelle version en
+            attente ; un contenu identique est ignoré.
+          </p>
+          <form action={importItems}>
+            <label htmlFor="document">Fichier du lot</label>
+            <input
+              id="document"
+              name="document"
+              type="file"
+              accept="application/json,.json"
+              required
+            />
+            <button type="submit">Importer le lot</button>
+          </form>
+
+          <h2>Lot non commercial</h2>
+          <p>
+            Le lot non commercial est actuellement{" "}
+            <strong>{pool.enabled ? "ouvert aux élèves" : "fermé aux élèves"}</strong>.
+            {pool.changedAt && (
+              <>
+                {" "}
+                Dernier changement : {pool.changedBy ?? "un compte supprimé"}, le{" "}
+                {dateTime.format(pool.changedAt)}.
+              </>
+            )}
+          </p>
+          <p>
+            <strong>Attention :</strong> ces contenus sont sous licence interdisant
+            l&apos;usage commercial. Ils ne doivent être ouverts qu&apos;après
+            l&apos;accord écrit d&apos;un juriste.
+          </p>
+          <form action={setNonCommercialPool}>
+            <input type="hidden" name="enabled" value={pool.enabled ? "false" : "true"} />
+            {!pool.enabled && (
+              <label className="check">
+                <input type="checkbox" name="cleared" required />
+                Un juriste a validé l&apos;usage de ce lot.
+              </label>
+            )}
+            <button type="submit" className={pool.enabled ? undefined : "secondary"}>
+              {pool.enabled
+                ? "Refermer le lot non commercial"
+                : "Ouvrir le lot non commercial aux élèves"}
+            </button>
+          </form>
+        </>
+      )}
+      <p>
+        <Link href="/">Retour</Link>
+      </p>
+    </>
+  );
+}
