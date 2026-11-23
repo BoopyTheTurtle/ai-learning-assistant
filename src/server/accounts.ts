@@ -1,0 +1,81 @@
+import type { Sql } from "postgres";
+import type { Account, AccountStatus } from "./app.ts";
+import type { Option, Speciality } from "./catalogue.ts";
+import type { Clock } from "./ports.ts";
+import { hashOf } from "./tokens.ts";
+
+/** French law lets a minor consent alone to data processing from this age. */
+const AGE_OF_CONSENT = 15;
+
+/**
+ * Whether the student is certainly old enough to consent alone. Only the
+ * birth month is known, so the month of the birthday itself still counts as
+ * under age.
+ */
+export function consentsAlone(
+  birthYear: number,
+  birthMonth: number,
+  now: Date,
+): boolean {
+  const monthsNow = now.getUTCFullYear() * 12 + now.getUTCMonth();
+  const monthsAtBirthday = (birthYear + AGE_OF_CONSENT) * 12 + (birthMonth - 1);
+  return monthsNow > monthsAtBirthday;
+}
+
+type AccountRow = {
+  id: string;
+  email: string;
+  display_name: string | null;
+  birth_year: number | null;
+  birth_month: number | null;
+  session_year: number | null;
+  specialities: Speciality[] | null;
+  options: Option[] | null;
+  parent_email: string | null;
+  parent_confirmed_at: Date | null;
+};
+
+function statusOf(row: AccountRow, now: Date): AccountStatus {
+  if (row.display_name === null) return "needs-profile";
+  const awaitsParent =
+    row.parent_email !== null &&
+    row.parent_confirmed_at === null &&
+    // A student who has turned 15 since sign-up consents alone.
+    !consentsAlone(row.birth_year!, row.birth_month!, now);
+  return awaitsParent ? "awaiting-parent" : "active";
+}
+
+/** The account behind a live session, or null. */
+export async function accountForSession(
+  sql: Sql,
+  clock: Clock,
+  sessionToken: string | undefined,
+): Promise<Account | null> {
+  if (!sessionToken) return null;
+  const now = clock.now();
+  const [row] = await sql<AccountRow[]>`
+    select account.id, account.email, account.display_name,
+      account.birth_year, account.birth_month,
+      account.session_year, account.specialities, account.options,
+      account.parent_email, account.parent_confirmed_at
+    from session
+    join account on account.id = session.account_id
+    where session.token_hash = ${hashOf(sessionToken)}
+      and session.expires_at > ${now}
+  `;
+  if (!row) return null;
+  return {
+    id: row.id,
+    email: row.email,
+    status: statusOf(row, now),
+    profile:
+      row.display_name === null
+        ? null
+        : {
+            displayName: row.display_name,
+            sessionYear: row.session_year!,
+            specialities: row.specialities ?? [],
+            options: row.options ?? [],
+          },
+  };
+}

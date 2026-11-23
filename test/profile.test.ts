@@ -1,0 +1,292 @@
+import { afterEach, beforeEach, expect, test } from "vitest";
+import type { ProfileInput } from "../src/server/app.ts";
+import {
+  createTestApp,
+  days,
+  signIn,
+  tokenIn,
+  type TestApp,
+} from "./harness.ts";
+
+// The fake clock starts on 18 January 2027.
+let t: TestApp;
+beforeEach(async () => {
+  t = await createTestApp();
+});
+afterEach(async () => {
+  await t.close();
+});
+
+/** A valid profile for a student born in June 2009, aged 17. */
+const profile = (changes: Partial<ProfileInput> = {}): ProfileInput => ({
+  displayName: "Léa",
+  birthYear: 2009,
+  birthMonth: 6,
+  sessionYear: 2027,
+  specialities: ["maths", "physique-chimie"],
+  options: [],
+  consent: true,
+  ...changes,
+});
+
+test("a new account must complete its profile; a student of 15 or over is then active", async () => {
+  const session = await signIn(t, "lea@example.test");
+  expect((await t.app.currentAccount(session))?.status).toBe("needs-profile");
+
+  const result = await t.app.completeProfile(session, profile());
+
+  expect(result).toEqual({ ok: true, status: "active" });
+  const account = await t.app.currentAccount(session);
+  expect(account?.status).toBe("active");
+  expect(account?.profile).toEqual({
+    displayName: "Léa",
+    sessionYear: 2027,
+    specialities: ["maths", "physique-chimie"],
+    options: [],
+  });
+});
+
+// Born in June 2012: 14 on the fake clock's date.
+const under15 = (changes: Partial<ProfileInput> = {}) =>
+  profile({ birthYear: 2012, birthMonth: 6, ...changes });
+
+test("a student under 15 cannot finish sign-up without a parent's email", async () => {
+  const session = await signIn(t, "tom@example.test");
+
+  const result = await t.app.completeProfile(session, under15());
+
+  expect(result).toEqual({ ok: false, reason: "parent-email-required" });
+  expect((await t.app.currentAccount(session))?.status).toBe("needs-profile");
+});
+
+test("an under-15 account stays locked until the parent confirms by email", async () => {
+  const session = await signIn(t, "tom@example.test");
+
+  const result = await t.app.completeProfile(
+    session,
+    under15({ parentEmail: "Parent@Example.test" }),
+  );
+
+  expect(result).toEqual({ ok: true, status: "awaiting-parent" });
+  expect((await t.app.currentAccount(session))?.status).toBe("awaiting-parent");
+
+  const toParent = t.emails.at(-1)!;
+  expect(toParent.to).toBe("parent@example.test");
+  expect(toParent.text).toContain("https://app.test/parent/confirm?token=");
+  expect(toParent.text).toContain("tom@example.test");
+
+  expect(await t.app.confirmParentalConsent(tokenIn(toParent))).toEqual({
+    ok: true,
+  });
+  expect((await t.app.currentAccount(session))?.status).toBe("active");
+});
+
+test("with only the birth month known, the 15th-birthday month still needs a parent", async () => {
+  // Fake clock: January 2027.
+  const turning15 = await signIn(t, "a@example.test");
+  expect(
+    await t.app.completeProfile(
+      turning15,
+      profile({ birthYear: 2012, birthMonth: 1 }),
+    ),
+  ).toEqual({ ok: false, reason: "parent-email-required" });
+
+  const already15 = await signIn(t, "b@example.test");
+  expect(
+    await t.app.completeProfile(
+      already15,
+      profile({ birthYear: 2011, birthMonth: 12 }),
+    ),
+  ).toEqual({ ok: true, status: "active" });
+});
+
+test("a student of 15 or over needs no parent, and none is emailed", async () => {
+  const session = await signIn(t, "lea@example.test");
+  const sent = t.emails.length;
+
+  const result = await t.app.completeProfile(
+    session,
+    profile({ parentEmail: "parent@example.test" }),
+  );
+
+  expect(result).toEqual({ ok: true, status: "active" });
+  expect(t.emails).toHaveLength(sent);
+});
+
+test("a parent's link can be opened twice; an unknown one is refused", async () => {
+  const session = await signIn(t, "tom@example.test");
+  await t.app.completeProfile(
+    session,
+    under15({ parentEmail: "parent@example.test" }),
+  );
+  const token = tokenIn(t.emails.at(-1)!);
+
+  expect((await t.app.confirmParentalConsent(token)).ok).toBe(true);
+  expect((await t.app.confirmParentalConsent(token)).ok).toBe(true);
+  expect(await t.app.confirmParentalConsent("made-up")).toEqual({
+    ok: false,
+    reason: "invalid",
+  });
+});
+
+test("a locked student can correct the parent's address; the old link stops working", async () => {
+  const session = await signIn(t, "tom@example.test");
+  await t.app.completeProfile(
+    session,
+    under15({ parentEmail: "wrong@example.test" }),
+  );
+  const oldToken = tokenIn(t.emails.at(-1)!);
+
+  expect(
+    await t.app.changeParentEmail(session, "right@example.test"),
+  ).toEqual({ ok: true });
+
+  const resent = t.emails.at(-1)!;
+  expect(resent.to).toBe("right@example.test");
+  expect(await t.app.confirmParentalConsent(oldToken)).toEqual({
+    ok: false,
+    reason: "invalid",
+  });
+  expect((await t.app.confirmParentalConsent(tokenIn(resent))).ok).toBe(true);
+  expect((await t.app.currentAccount(session))?.status).toBe("active");
+});
+
+test.each<[string, Partial<ProfileInput>, string]>([
+  ["a blank display name", { displayName: "  " }, "invalid-display-name"],
+  ["a display name over 30 characters", { displayName: "x".repeat(31) }, "invalid-display-name"],
+  ["a month that does not exist", { birthMonth: 13 }, "invalid-birth-date"],
+  ["a birth date in the future", { birthYear: 2030 }, "invalid-birth-date"],
+  ["a bac session already past", { sessionYear: 2026 }, "invalid-session-year"],
+  ["a bac session too far ahead", { sessionYear: 2029 }, "invalid-session-year"],
+  ["one spécialité", { specialities: ["maths"] }, "invalid-specialities"],
+  ["the same spécialité twice", { specialities: ["maths", "maths"] }, "invalid-specialities"],
+  ["an unknown spécialité", { specialities: ["maths", "alchimie"] }, "invalid-specialities"],
+  ["an unknown option", { options: ["sieste"] }, "invalid-options"],
+  ["maths expertes without the maths spécialité", { specialities: ["ses", "hggsp"], options: ["maths-expertes"] }, "invalid-options"],
+  ["maths complémentaires with the maths spécialité", { options: ["maths-complementaires"] }, "invalid-options"],
+  ["no consent", { consent: false }, "consent-required"],
+])("sign-up refuses %s", async (_case, changes, reason) => {
+  const session = await signIn(t, "lea@example.test");
+
+  expect(await t.app.completeProfile(session, profile(changes))).toEqual({
+    ok: false,
+    reason,
+  });
+  expect((await t.app.currentAccount(session))?.status).toBe("needs-profile");
+});
+
+test("the display name is trimmed", async () => {
+  const session = await signIn(t, "lea@example.test");
+  await t.app.completeProfile(session, profile({ displayName: "  Léa  " }));
+
+  expect((await t.app.currentAccount(session))?.profile?.displayName).toBe("Léa");
+});
+
+test("a profile is given once", async () => {
+  const session = await signIn(t, "lea@example.test");
+  await t.app.completeProfile(session, profile());
+
+  expect(
+    await t.app.completeProfile(session, profile({ displayName: "Autre" })),
+  ).toEqual({ ok: false, reason: "already-complete" });
+});
+
+test("nobody completes a profile without a session", async () => {
+  expect(await t.app.completeProfile(undefined, profile())).toEqual({
+    ok: false,
+    reason: "not-signed-in",
+  });
+});
+
+test("a student can correct spécialités and options in settings", async () => {
+  const session = await signIn(t, "lea@example.test");
+  await t.app.completeProfile(session, profile());
+
+  const result = await t.app.changeStudyChoices(session, {
+    specialities: ["maths", "ses"],
+    options: ["maths-expertes"],
+  });
+
+  expect(result).toEqual({ ok: true });
+  const account = await t.app.currentAccount(session);
+  expect(account?.profile?.specialities).toEqual(["maths", "ses"]);
+  expect(account?.profile?.options).toEqual(["maths-expertes"]);
+});
+
+test("settings refuse an invalid choice and keep the old one", async () => {
+  const session = await signIn(t, "lea@example.test");
+  await t.app.completeProfile(session, profile());
+
+  expect(
+    await t.app.changeStudyChoices(session, {
+      specialities: ["maths"],
+      options: [],
+    }),
+  ).toEqual({ ok: false, reason: "invalid-specialities" });
+  expect(
+    (await t.app.currentAccount(session))?.profile?.specialities,
+  ).toEqual(["maths", "physique-chimie"]);
+});
+
+test("a locked account cannot change its study choices", async () => {
+  const session = await signIn(t, "tom@example.test");
+  await t.app.completeProfile(
+    session,
+    under15({ parentEmail: "parent@example.test" }),
+  );
+
+  expect(
+    await t.app.changeStudyChoices(session, {
+      specialities: ["maths", "ses"],
+      options: [],
+    }),
+  ).toEqual({ ok: false, reason: "not-active" });
+});
+
+test("a student cannot name their own address as the parent's", async () => {
+  const session = await signIn(t, "tom@example.test");
+
+  expect(
+    await t.app.completeProfile(
+      session,
+      under15({ parentEmail: " Tom@Example.test" }),
+    ),
+  ).toEqual({ ok: false, reason: "invalid-parent-email" });
+
+  await t.app.completeProfile(
+    session,
+    under15({ parentEmail: "parent@example.test" }),
+  );
+  expect(await t.app.changeParentEmail(session, "tom@example.test")).toEqual({
+    ok: false,
+    reason: "invalid-parent-email",
+  });
+});
+
+test("a locked student who turns 15 no longer needs the parent", async () => {
+  const session = await signIn(t, "tom@example.test");
+  // Born June 2012: 15 from July 2027.
+  await t.app.completeProfile(
+    session,
+    under15({ parentEmail: "parent@example.test" }),
+  );
+  expect((await t.app.currentAccount(session))?.status).toBe("awaiting-parent");
+
+  t.advance(days(170)); // 7 July 2027
+  const again = await signIn(t, "tom@example.test");
+
+  expect((await t.app.currentAccount(again))?.status).toBe("active");
+});
+
+test("the parent's email says what is recorded", async () => {
+  const session = await signIn(t, "tom@example.test");
+  await t.app.completeProfile(
+    session,
+    under15({ parentEmail: "parent@example.test" }),
+  );
+
+  const notice = t.emails.at(-1)!.text;
+  expect(notice).toContain("son mois et son année de naissance");
+  expect(notice).toContain("votre adresse e-mail");
+  expect(notice).toContain("ni nom, ni établissement, ni photo, ni localisation");
+});

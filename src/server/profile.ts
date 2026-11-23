@@ -1,0 +1,267 @@
+import type { TransactionSql } from "postgres";
+import { accountForSession, consentsAlone } from "./accounts.ts";
+import type { App, AppDeps, ProfileInput } from "./app.ts";
+import {
+  isOption,
+  isSpeciality,
+  type Option,
+  type Speciality,
+} from "./catalogue.ts";
+import type { EmailMessage } from "./ports.ts";
+import { hashOf, newToken, normaliseEmail } from "./tokens.ts";
+
+type ProfileOperations = Pick<
+  App,
+  | "completeProfile"
+  | "confirmParentalConsent"
+  | "changeParentEmail"
+  | "changeStudyChoices"
+>;
+
+type Choices = { specialities: Speciality[]; options: Option[] };
+type ChoicesRefusal = "invalid-specialities" | "invalid-options";
+
+/** A Terminale student keeps two distinct spécialités; options must fit them. */
+function checkChoices(
+  specialities: string[],
+  options: string[],
+): Choices | ChoicesRefusal {
+  const [first, second] = specialities;
+  if (
+    specialities.length !== 2 ||
+    first === second ||
+    !specialities.every(isSpeciality)
+  ) {
+    return "invalid-specialities";
+  }
+  if (new Set(options).size !== options.length || !options.every(isOption)) {
+    return "invalid-options";
+  }
+  // Maths expertes extends the maths spécialité; maths complémentaires is
+  // for students who dropped it.
+  const hasMaths = specialities.includes("maths");
+  if (options.includes("maths-expertes") && !hasMaths) return "invalid-options";
+  if (options.includes("maths-complementaires") && hasMaths) {
+    return "invalid-options";
+  }
+  return { specialities, options };
+}
+
+/** The two bac sessions a student can be preparing: this school year's and the next. */
+export function openSessionYears(now: Date): [number, number] {
+  const year = now.getUTCFullYear();
+  const first = now.getUTCMonth() >= 8 ? year + 1 : year;
+  return [first, first + 1];
+}
+
+type ProfileRefusal =
+  | "invalid-display-name"
+  | "invalid-birth-date"
+  | "invalid-session-year"
+  | "consent-required"
+  | ChoicesRefusal;
+
+function checkProfile(
+  input: ProfileInput,
+  now: Date,
+): ({ displayName: string } & Choices) | ProfileRefusal {
+  const displayName = input.displayName.trim();
+  if (displayName.length < 1 || displayName.length > 30) {
+    return "invalid-display-name";
+  }
+  const { birthYear, birthMonth } = input;
+  const bornInFuture =
+    birthYear * 12 + (birthMonth - 1) >
+    now.getUTCFullYear() * 12 + now.getUTCMonth();
+  if (
+    !Number.isInteger(birthYear) ||
+    !Number.isInteger(birthMonth) ||
+    birthMonth < 1 ||
+    birthMonth > 12 ||
+    birthYear < now.getUTCFullYear() - 100 ||
+    bornInFuture
+  ) {
+    return "invalid-birth-date";
+  }
+  if (!openSessionYears(now).includes(input.sessionYear)) {
+    return "invalid-session-year";
+  }
+  const choices = checkChoices(input.specialities, input.options);
+  if (typeof choices === "string") return choices;
+  if (!input.consent) return "consent-required";
+  return { displayName, ...choices };
+}
+
+/**
+ * A parent's address must be a valid one other than the student's own,
+ * or the student could confirm for themself.
+ */
+function parentAddress(input: string, studentEmail: string): string | null {
+  const address = normaliseEmail(input);
+  return address && address !== studentEmail ? address : null;
+}
+
+export function profileOperations({
+  sql,
+  email,
+  clock,
+  baseUrl,
+}: AppDeps): ProfileOperations {
+  /**
+   * Replaces any earlier consent link for the account. Returns the message
+   * to send once the transaction has committed.
+   */
+  async function newParentLink(
+    tx: TransactionSql,
+    account: { id: string; email: string },
+    parentEmail: string,
+  ): Promise<EmailMessage> {
+    const token = newToken();
+    await tx`
+      delete from parental_consent_link where account_id = ${account.id}
+    `;
+    await tx`
+      insert into parental_consent_link (token_hash, account_id, created_at)
+      values (${hashOf(token)}, ${account.id}, ${clock.now()})
+    `;
+    return parentMessage(
+      parentEmail,
+      account.email,
+      `${baseUrl}/parent/confirm?token=${token}`,
+    );
+  }
+
+  return {
+    async completeProfile(sessionToken, input) {
+      const account = await accountForSession(sql, clock, sessionToken);
+      if (!account) return { ok: false, reason: "not-signed-in" };
+      if (account.status !== "needs-profile") {
+        return { ok: false, reason: "already-complete" };
+      }
+
+      const now = clock.now();
+      const checked = checkProfile(input, now);
+      if (typeof checked === "string") return { ok: false, reason: checked };
+
+      let parentEmail: string | null = null;
+      if (!consentsAlone(input.birthYear, input.birthMonth, now)) {
+        if (!input.parentEmail?.trim()) {
+          return { ok: false, reason: "parent-email-required" };
+        }
+        parentEmail = parentAddress(input.parentEmail, account.email);
+        if (!parentEmail) return { ok: false, reason: "invalid-parent-email" };
+      }
+
+      const toParent = await sql.begin(async (tx) => {
+        // The guard makes a profile write-once even under concurrent submits.
+        const written = await tx`
+          update account set
+            display_name = ${checked.displayName},
+            birth_year = ${input.birthYear},
+            birth_month = ${input.birthMonth},
+            session_year = ${input.sessionYear},
+            specialities = ${checked.specialities},
+            options = ${checked.options},
+            consented_at = ${now},
+            parent_email = ${parentEmail}
+          where id = ${account.id} and display_name is null
+          returning id
+        `;
+        if (written.length === 0) return "already-complete" as const;
+        return parentEmail ? newParentLink(tx, account, parentEmail) : null;
+      });
+
+      if (toParent === "already-complete") {
+        return { ok: false, reason: "already-complete" };
+      }
+      if (!toParent) return { ok: true, status: "active" };
+      await email.send(toParent);
+      return { ok: true, status: "awaiting-parent" };
+    },
+
+    async confirmParentalConsent(token) {
+      const confirmed = await sql`
+        update account set
+          parent_confirmed_at = coalesce(parent_confirmed_at, ${clock.now()})
+        from parental_consent_link link
+        where link.account_id = account.id
+          and link.token_hash = ${hashOf(token)}
+        returning account.id
+      `;
+      return confirmed.length > 0
+        ? { ok: true }
+        : { ok: false, reason: "invalid" };
+    },
+
+    async changeParentEmail(sessionToken, newAddress) {
+      const account = await accountForSession(sql, clock, sessionToken);
+      if (!account) return { ok: false, reason: "not-signed-in" };
+      if (account.status !== "awaiting-parent") {
+        return { ok: false, reason: "not-awaiting-parent" };
+      }
+      const parentEmail = parentAddress(newAddress, account.email);
+      if (!parentEmail) return { ok: false, reason: "invalid-parent-email" };
+
+      const toParent = await sql.begin(async (tx) => {
+        // Refused if the earlier parent confirmed in the meantime.
+        const changed = await tx`
+          update account set parent_email = ${parentEmail}
+          where id = ${account.id} and parent_confirmed_at is null
+          returning id
+        `;
+        if (changed.length === 0) return null;
+        return newParentLink(tx, account, parentEmail);
+      });
+
+      if (!toParent) return { ok: false, reason: "not-awaiting-parent" };
+      await email.send(toParent);
+      return { ok: true };
+    },
+
+    async changeStudyChoices(sessionToken, input) {
+      const account = await accountForSession(sql, clock, sessionToken);
+      if (!account) return { ok: false, reason: "not-signed-in" };
+      if (account.status !== "active") {
+        return { ok: false, reason: "not-active" };
+      }
+      const choices = checkChoices(input.specialities, input.options);
+      if (typeof choices === "string") return { ok: false, reason: choices };
+
+      await sql`
+        update account set
+          specialities = ${choices.specialities},
+          options = ${choices.options}
+        where id = ${account.id}
+      `;
+      return { ok: true };
+    },
+  };
+}
+
+/** What the app records about a student, as told to a parent. */
+export const PARENT_NOTICE =
+  "Nous enregistrons son adresse e-mail, son mois et son année de naissance, son année de bac, ses spécialités et options, un pseudonyme, puis ses réponses aux exercices, ainsi que votre adresse e-mail pour garder la trace de votre accord. Nous ne demandons ni nom, ni établissement, ni photo, ni localisation. Le service est gratuit, sans publicité ni traceur tiers. Vous pouvez demander la suppression du compte et de ses données à tout moment.";
+
+function parentMessage(
+  to: string,
+  studentEmail: string,
+  link: string,
+): EmailMessage {
+  return {
+    to,
+    subject: "Votre accord pour le compte de votre enfant",
+    text: [
+      "Bonjour,",
+      "",
+      `Un élève de moins de 15 ans a créé un compte sur Assistant Terminale avec l'adresse ${studentEmail} et vous a désigné comme parent ou responsable légal. La loi demande votre accord avant qu'il utilise le service.`,
+      "",
+      PARENT_NOTICE,
+      "",
+      "Pour donner votre accord, ouvrez ce lien :",
+      link,
+      "",
+      "Si vous n'êtes pas concerné, ignorez ce message : le compte restera bloqué.",
+      "",
+    ].join("\n"),
+  };
+}

@@ -1,0 +1,91 @@
+import { accountForSession } from "./accounts.ts";
+import type { App, AppDeps, SignInResult } from "./app.ts";
+import { hashOf, newToken, normaliseEmail } from "./tokens.ts";
+
+export const LINK_LIFETIME_MINUTES = 15;
+const LINK_LIFETIME_MS = LINK_LIFETIME_MINUTES * 60_000;
+export const SESSION_LIFETIME_MS = 30 * 24 * 60 * 60_000;
+
+type SignInOperations = Pick<
+  App,
+  "requestSignInLink" | "signInWithLink" | "currentAccount" | "signOut"
+>;
+
+export function signInOperations({
+  sql,
+  email,
+  clock,
+  baseUrl,
+}: AppDeps): SignInOperations {
+  return {
+    async requestSignInLink(input) {
+      const address = normaliseEmail(input);
+      if (!address) return { ok: false, reason: "invalid-email" };
+
+      const token = newToken();
+      const expiresAt = new Date(clock.now().getTime() + LINK_LIFETIME_MS);
+      await sql`
+        insert into sign_in_link (token_hash, email, expires_at)
+        values (${hashOf(token)}, ${address}, ${expiresAt})
+      `;
+      const link = `${baseUrl}/sign-in/verify?token=${token}`;
+      await email.send({
+        to: address,
+        subject: "Ton lien de connexion",
+        text: `Bonjour,\n\nClique sur ce lien pour te connecter :\n${link}\n\nIl est valable ${LINK_LIFETIME_MINUTES} minutes et ne fonctionne qu'une fois. Si tu n'as rien demandé, ignore ce message.\n`,
+      });
+      return { ok: true };
+    },
+
+    async signInWithLink(token) {
+      const now = clock.now();
+      const tokenHash = hashOf(token);
+      // One transaction: a failure after the link is claimed must not burn it.
+      return sql.begin(async (tx): Promise<SignInResult> => {
+        // Claiming the link in one statement keeps it single-use under a race.
+        const [link] = await tx<{ email: string }[]>`
+          update sign_in_link set used_at = ${now}
+          where token_hash = ${tokenHash}
+            and used_at is null
+            and expires_at > ${now}
+          returning email
+        `;
+        if (!link) {
+          const [refused] = await tx<{ used: boolean }[]>`
+            select used_at is not null as used
+            from sign_in_link where token_hash = ${tokenHash}
+          `;
+          if (!refused) return { ok: false, reason: "invalid" };
+          return { ok: false, reason: refused.used ? "used" : "expired" };
+        }
+
+        const [account] = await tx<{ id: string }[]>`
+          insert into account (email, created_at)
+          values (${link.email}, ${now})
+          on conflict (email) do update set email = excluded.email
+          returning id
+        `;
+        const sessionToken = newToken();
+        await tx`
+          insert into session (token_hash, account_id, expires_at)
+          values (
+            ${hashOf(sessionToken)},
+            ${account!.id},
+            ${new Date(now.getTime() + SESSION_LIFETIME_MS)}
+          )
+        `;
+        return { ok: true, sessionToken };
+      });
+    },
+
+    currentAccount(sessionToken) {
+      return accountForSession(sql, clock, sessionToken);
+    },
+
+    async signOut(sessionToken) {
+      await sql`
+        delete from session where token_hash = ${hashOf(sessionToken)}
+      `;
+    },
+  };
+}

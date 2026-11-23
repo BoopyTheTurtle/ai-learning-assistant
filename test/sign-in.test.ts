@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { createTestApp, days, minutes, tokenIn, type TestApp } from "./harness.ts";
+import {
+  createTestApp,
+  days,
+  minutes,
+  signIn as signInTo,
+  tokenIn,
+  type TestApp,
+} from "./harness.ts";
 
 let t: TestApp;
 beforeEach(async () => {
@@ -17,12 +24,7 @@ test("requesting a sign-in link sends one email to that address", async () => {
   expect(t.emails[0]!.text).toContain("https://app.test/sign-in/verify?token=");
 });
 
-async function signIn(email: string): Promise<string> {
-  await t.app.requestSignInLink(email);
-  const result = await t.app.signInWithLink(tokenIn(t.emails.at(-1)!));
-  if (!result.ok) throw new Error(`Sign-in failed: ${result.reason}`);
-  return result.sessionToken;
-}
+const signIn = (email: string) => signInTo(t, email);
 
 test("a valid link signs the student in and creates the account on first use", async () => {
   const session = await signIn("lea@example.test");

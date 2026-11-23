@@ -1,0 +1,46 @@
+import type { ChangeParentEmailResult } from "../../server/app.ts";
+import { changeParentEmail, signOut } from "../actions.ts";
+import { requireAccount } from "../gate.ts";
+
+type Refusal = Extract<ChangeParentEmailResult, { ok: false }>["reason"];
+
+const errors: Partial<Record<Refusal, string>> = {
+  "invalid-parent-email": "Cette adresse e-mail n'est pas valide.",
+};
+
+export default async function Locked({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string; sent?: string }>;
+}) {
+  await requireAccount("awaiting-parent");
+  const { error, sent } = await searchParams;
+  const message = error ? errors[error as Refusal] : undefined;
+
+  return (
+    <>
+      <h1>En attente de l&apos;accord d&apos;un parent</h1>
+      <p>
+        Tu as moins de 15 ans : un parent doit confirmer ton inscription. Nous
+        lui avons envoyé un e-mail. Ton compte s&apos;ouvrira dès qu&apos;il
+        aura cliqué sur le lien.
+      </p>
+      {sent && <p role="status">Un nouvel e-mail vient de partir.</p>}
+      {message && (
+        <p className="error" role="alert">
+          {message}
+        </p>
+      )}
+      <form action={changeParentEmail}>
+        <label htmlFor="parentEmail">Mauvaise adresse ? Indique la bonne</label>
+        <input id="parentEmail" name="parentEmail" type="email" required />
+        <button type="submit">Renvoyer l&apos;e-mail</button>
+      </form>
+      <form action={signOut}>
+        <button type="submit" className="secondary">
+          Se déconnecter
+        </button>
+      </form>
+    </>
+  );
+}

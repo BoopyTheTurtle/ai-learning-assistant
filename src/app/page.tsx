@@ -1,11 +1,10 @@
 import Link from "next/link";
 import { signOut } from "./actions.ts";
+import { requireAccount } from "./gate.ts";
 import { currentAccount } from "./session.ts";
 
 export default async function Home() {
-  const account = await currentAccount();
-
-  if (!account) {
+  if (!(await currentAccount())) {
     return (
       <>
         <h1>Assistant Terminale</h1>
@@ -17,11 +16,13 @@ export default async function Home() {
     );
   }
 
+  const account = await requireAccount("active");
   return (
     <>
-      <h1>Assistant Terminale</h1>
+      <h1>Bonjour {account.profile?.displayName}</h1>
+      <p className="muted">Connecté avec l&apos;adresse {account.email}.</p>
       <p>
-        Tu es connecté avec l&apos;adresse <strong>{account.email}</strong>.
+        <Link href="/settings">Réglages</Link>
       </p>
       <form action={signOut}>
         <button type="submit">Se déconnecter</button>

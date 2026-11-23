@@ -71,3 +71,11 @@ export function tokenIn(message: EmailMessage): string {
   if (!token) throw new Error("The link carries no token");
   return token;
 }
+
+/** Requests a link for the address, follows it, and returns the session token. */
+export async function signIn(t: TestApp, email: string): Promise<string> {
+  await t.app.requestSignInLink(email);
+  const result = await t.app.signInWithLink(tokenIn(t.emails.at(-1)!));
+  if (!result.ok) throw new Error(`Sign-in failed: ${result.reason}`);
+  return result.sessionToken;
+}

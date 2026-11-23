@@ -36,7 +36,9 @@ label {
   margin-bottom: 0.25rem;
 }
 
-input[type="email"] {
+input[type="email"],
+input[type="text"],
+select {
   width: 100%;
   padding: 0.75rem;
   font: inherit;
@@ -72,4 +74,44 @@ a {
 
 .muted {
   color: var(--muted);
+}
+
+.field,
+fieldset {
+  margin: 1.25rem 0 0;
+}
+
+fieldset {
+  padding: 0.75rem;
+  border: 1px solid #767676;
+  border-radius: 0.375rem;
+}
+
+legend {
+  font-weight: 600;
+  padding: 0 0.25rem;
+}
+
+.hint {
+  margin: 0 0 0.25rem;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  font-weight: 400;
+  margin-top: 0.75rem;
+}
+
+.check input {
+  margin-top: 0.3rem;
+}
+
+button.secondary {
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--accent);
 }
