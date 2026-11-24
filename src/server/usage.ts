@@ -1,6 +1,7 @@
 import type { Sql, TransactionSql } from "postgres";
 import { activeStudent } from "./accounts.ts";
 import type { App, AppDeps, TutorSwitch, UsageLimits } from "./app.ts";
+import { liveDistressWording } from "./distress.ts";
 import { parisDay, parisMidnight } from "./paris.ts";
 import type { EmailMessage } from "./ports.ts";
 import { isRecord } from "./programme.ts";
@@ -233,11 +234,13 @@ export function usageOperations({ sql, clock, email, baseUrl }: AppDeps): UsageO
       const student = await activeStudent(sql, clock, sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
       const now = clock.now();
-      const [{ tutor }, allowance] = await Promise.all([
+      const [wording, { tutor }, allowance] = await Promise.all([
+        liveDistressWording(sql),
         budgetAt(sql, now),
         remainingToday(sql, student.id, now),
       ]);
-      return { ok: true, ...allowance, tutor };
+      // In the order `askTutor` refuses: no approved wording comes first.
+      return { ok: true, ...allowance, tutor: wording ? tutor : "not-ready" };
     },
 
     async waitlist(sessionToken) {

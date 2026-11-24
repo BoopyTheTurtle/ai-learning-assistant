@@ -58,14 +58,24 @@ export default async function Admin({
   }>;
 }) {
   const session = await readSessionToken();
-  const [staff, history, reviews, usage, waitlist] = await Promise.all([
+  const [staff, history, reviews, usage, waitlist, wording] = await Promise.all([
     getApp().listStaff(session),
     getApp().roleHistory(session),
     getApp().reviewSettings(session),
     getApp().usageSettings(session),
     getApp().waitlist(session),
+    getApp().distressWording(session),
   ]);
-  if (!staff.ok || !history.ok || !reviews.ok || !usage.ok || !waitlist.ok) redirect("/");
+  if (
+    !staff.ok ||
+    !history.ok ||
+    !reviews.ok ||
+    !usage.ok ||
+    !waitlist.ok ||
+    !wording.ok
+  ) {
+    redirect("/");
+  }
 
   const { error, done, window: windowSaved, usage: usageSaved, admitted } = await searchParams;
   // A count, never text from the address.
@@ -144,7 +154,11 @@ export default async function Admin({
         <button type="submit">Modifier la fenêtre</button>
       </form>
 
-      <UsagePanel usage={usage} waitlist={waitlist} />
+      <UsagePanel
+        usage={usage}
+        waitlist={waitlist}
+        wordingApproved={wording.approved !== null}
+      />
 
       <h2>Historique</h2>
       <ul>

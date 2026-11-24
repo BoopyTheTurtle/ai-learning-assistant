@@ -28,8 +28,10 @@ the tutor answers that it is unavailable and the rest of the site works. For
 development without a key, `TUTOR_MODEL=fake` selects a scripted stand-in that calls
 no provider; the site refuses that setting in production.
 
-The tutor stays closed until an admin sets a monthly AI spend ceiling on the
-Administration page. The same page holds the usage caps and the waitlist.
+The tutor stays closed until two things are done. A reviewer approves the fixed
+wording shown to a student in distress, on the page "Message d'aide en cas de
+détresse"; and an admin sets a monthly AI spend ceiling on the Administration page,
+which also holds the usage caps and the waitlist.
 
 The local database must be encoded in UTF8. If `npm run dev` stops and says it is not,
 delete `.data/pg` (its data is lost) and start again.

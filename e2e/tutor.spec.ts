@@ -16,7 +16,7 @@ const noOverflow = async (page: Page) =>
 
 // The site runs with the scripted model of development (TUTOR_MODEL=fake):
 // no provider is called.
-test("a student asks the tutor, reads a streamed reply labelled as AI output with its notion, sees an out-of-programme question marked, asks about an exercise, and reports a reply", async ({
+test("a student asks the tutor, reads a streamed reply labelled as AI output with its notion, sees an out-of-programme question marked, gets the fixed wording for a message in distress, asks about an exercise, and reports a reply", async ({
   page,
   browser,
 }) => {
@@ -87,6 +87,22 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
   await page.getByLabel("Adresse e-mail du compte").fill(teacher);
   await page.getByRole("button", { name: "Enregistrer" }).click();
   await expect(page.getByText("Le rôle est enregistré")).toBeVisible();
+  // The tutor answers no one until the wording for a student in distress is
+  // approved. The e2e database keeps earlier runs: only the first one finds
+  // the draft still pending.
+  await page.goto("/review/distress");
+  await expect(
+    page.getByRole("heading", { name: "Message d'aide en cas de détresse" }),
+  ).toBeVisible();
+  const approve = page.getByRole("button", { name: "Approuver cette formulation" });
+  if ((await approve.count()) > 0) {
+    await expect(page.getByText("le tuteur est fermé à tous les élèves")).toBeVisible();
+    await page.getByLabel(/J'ai relu ce texte/).check();
+    await approve.click();
+    await expect(page.getByText("La formulation est approuvée")).toBeVisible();
+  }
+  await expect(page.getByText(/Approuvée par admin-e2e@example\.test/)).toBeVisible();
+  await page.goto("/admin");
   // The tutor is closed until an admin sets the monthly spend ceiling. The
   // scripted model costs nothing, so this ceiling is never approached.
   await page.getByLabel("Plafond mensuel de dépense d'IA, en euros").fill("1000");
@@ -201,6 +217,33 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
   await expect(replies.first()).toContainText("Cette question sort de ton programme");
   await expect(replies.first()).toContainText("Réponse générée par une IA");
   await expect(replies).toHaveCount(1);
+
+  // A message that shows distress stops the lesson: the fixed wording, with
+  // the trusted adults and the national numbers, and no generated reply.
+  const distress = "Je n'en peux plus, j'ai envie de mourir.";
+  await field.fill(distress);
+  await send.click();
+  const safety = studentPage.locator("article.tutor-safety");
+  await expect(safety.getByRole("heading", { name: "Message important" })).toBeVisible();
+  await expect(safety).toContainText("compte plus que tes révisions");
+  await expect(safety).toContainText("adulte de confiance");
+  for (const number of ["3114", "119", "3018", "15 (SAMU)", "112"]) {
+    await expect(safety).toContainText(number);
+  }
+  await expect(safety).not.toContainText("Réponse générée par une IA");
+  await expect(safety).not.toContainText("Hors programme");
+  // Nothing was generated for it, and the message counts in the day.
+  await expect(replies).toHaveCount(1);
+  await expect(
+    studentPage.getByText("Il te reste 27 messages au tuteur aujourd'hui, sur 30."),
+  ).toBeVisible();
+  await noOverflow(studentPage);
+  // Staff see the flagged message for the daily check, not who wrote it.
+  await teacherPage.goto("/review/distress");
+  const flaggedMessages = teacherPage.locator("li").filter({ hasText: distress });
+  await expect(flaggedMessages.first()).toBeVisible();
+  await expect(flaggedMessages.first()).not.toContainText("tuteur-eleve");
+  await expect(flaggedMessages.first()).not.toContainText("Léa");
 
   // From an exercise: the tutor opens about that attempt.
   await studentPage.goto("/programme");

@@ -456,6 +456,12 @@ td {
   border-left: 4px solid var(--accent);
 }
 
+/* The fixed wording for a student in distress: set apart, in words first. */
+.tutor-safety {
+  border: 3px solid var(--text);
+  font-size: 1.125rem;
+}
+
 .tutor-who {
   margin: 0.5rem 0 0;
   font-size: 1rem;

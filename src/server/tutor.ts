@@ -8,6 +8,13 @@ import type {
   TutorOutcome,
   TutorReply,
 } from "./app.ts";
+import {
+  DISTRESS_CHECK_MAX_TOKENS,
+  DISTRESS_CHECK_SYSTEM,
+  liveDistressWording,
+  readDistressCheck,
+  screenForDistress,
+} from "./distress.ts";
 import { flagReason } from "./flags.ts";
 import { modelGateway, whole, type GatewayOutcome } from "./model-gateway.ts";
 import type { ModelPurpose } from "./ports.ts";
@@ -126,6 +133,7 @@ type MessageRow = {
   hors_programme: boolean;
   hint_level: number | null;
   generated: boolean;
+  distress_wording_version: number | null;
   flagged: boolean;
   created_at: Date;
 };
@@ -140,6 +148,7 @@ const messageOf = (row: MessageRow): TutorMessage =>
         notion: row.code === null ? null : { code: row.code, wording: row.wording! },
         horsProgramme: row.hors_programme,
         aiGenerated: row.generated,
+        safetyMessage: row.distress_wording_version !== null,
         hintLevel: row.hint_level,
         flagged: row.flagged,
         at: row.created_at,
@@ -153,7 +162,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
     sql<MessageRow[]>`
       select message.id, message.role, message.content, node.code, node.wording,
         message.hors_programme, message.hint_level, message.generated,
-        message.created_at,
+        message.distress_wording_version, message.created_at,
         exists (
           select 1 from tutor_reply_flag flag where flag.message_id = message.id
         ) as flagged
@@ -197,6 +206,11 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
     /** The call that wrote the reply; null for a reply the server wrote. */
     callId: string | null;
     hintLevel: number | null;
+    /**
+     * Set when the distress check flagged the message: the reply is this
+     * version of the fixed wording, and the message carries the flag.
+     */
+    distressWording?: number;
   }): Promise<{ conversationId: string; reply: TutorReply }> => {
     const now = clock.now();
     const { student, exercise } = input;
@@ -223,16 +237,22 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             `;
         conversationId = existing!.id;
       }
+      const wording = input.distressWording ?? null;
+      // The flag is all that is kept of the check: on the message itself.
       await tx`
-        insert into tutor_message (conversation_id, role, content, created_at)
-        values (${conversationId}, 'student', ${input.message}, ${now})
+        insert into tutor_message (conversation_id, role, content, distress,
+          created_at)
+        values (${conversationId}, 'student', ${input.message},
+          ${wording !== null}, ${now})
       `;
       const [reply] = await tx<{ id: string }[]>`
         insert into tutor_message (conversation_id, role, content, node_id,
-          hors_programme, model_call_id, hint_level, generated, created_at)
+          hors_programme, model_call_id, hint_level, generated,
+          distress_wording_version, created_at)
         values (${conversationId}, 'tutor', ${input.content},
-          ${input.cited?.id ?? null}, ${input.cited === null}, ${input.callId},
-          ${input.hintLevel}, ${input.callId !== null}, ${now})
+          ${input.cited?.id ?? null}, ${input.cited === null && wording === null},
+          ${input.callId}, ${input.hintLevel}, ${input.callId !== null},
+          ${wording}, ${now})
         returning id
       `;
       return {
@@ -245,8 +265,9 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             input.cited === null
               ? null
               : { code: input.cited.code, wording: input.cited.wording },
-          horsProgramme: input.cited === null,
+          horsProgramme: input.cited === null && wording === null,
           aiGenerated: input.callId !== null,
+          safetyMessage: wording !== null,
           hintLevel: input.hintLevel,
           flagged: false,
           at: now,
@@ -325,10 +346,19 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       const message = tutorMessage(input.message);
       if (message === null) return { ok: false, reason: "invalid-message" };
 
+      // No one is answered until a reviewer has approved the wording for a
+      // student in distress: the check below must have something to say.
+      const wording = await liveDistressWording(sql);
+      if (!wording) return { ok: false, reason: "tutor-not-ready" };
+
       // The budget comes before everything that costs: with no ceiling set
       // the tutor is off, and at the ceiling it is paused, for everyone.
+      // One exception, here and at the daily cap: a message the reviewed
+      // phrases catch. Its reply is the fixed wording, which calls no model
+      // and costs nothing, and no budget rule may stand in its way.
+      const screened = screenForDistress(message);
       const { tutor } = await budgetAt(sql, clock.now());
-      if (tutor !== "on") {
+      if (tutor !== "on" && !screened) {
         return { ok: false, reason: tutor === "off" ? "tutor-off" : "tutor-paused" };
       }
 
@@ -368,11 +398,6 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             : { chainAttemptId: exercise.id },
         );
       }
-
-      // The message is counted against the student's day now, before any
-      // call to the model; it is given back if no reply comes of it.
-      const counted = await reserveTutorMessage(sql, student.id, clock.now());
-      if (!counted) return { ok: false, reason: "daily-cap" };
 
       // The exchange so far, for the model, and the notions it has cited.
       const earlier = conversation
@@ -414,12 +439,56 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
           ? "proof-feedback"
           : "explanation";
 
+      // The message is counted against the student's day here: after
+      // everything that can refuse it, and before any call to the model. It
+      // is given back if no reply comes of it.
+      const counted = (await reserveTutorMessage(sql, student.id, clock.now())) ??
+        (screened ? { remaining: 0, release: async () => {} } : null);
+      if (!counted) return { ok: false, reason: "daily-cap" };
+
       const out = channel();
       // The server drives the exchange to its end whether or not anyone
       // reads the stream: a closed browser tab loses neither the log nor
       // the cost.
       const run = async (): Promise<TutorOutcome> => {
         try {
+          // The distress check comes before any tutoring step, on every
+          // message: the reviewed phrases first, then the model's own check.
+          // Either one stops the lesson. The reply is then the approved
+          // wording, word for word; the tutoring model is not called.
+          let distress = screened;
+          if (!distress) {
+            const check = await whole(
+              gateway.call({
+                accountId: student.id,
+                purpose: "distress-check",
+                system: DISTRESS_CHECK_SYSTEM,
+                context: "",
+                messages: [{ role: "user", content: message }],
+                maxOutputTokens: DISTRESS_CHECK_MAX_TOKENS,
+              }),
+            );
+            const verdict = check.ok ? readDistressCheck(check.text) : null;
+            // Without a verdict no lesson is given unchecked.
+            if (verdict === null) return { ok: false, reason: "tutor-unavailable" };
+            distress = verdict === "distress";
+          }
+          if (distress) {
+            out.close();
+            const stored = await store({
+              student,
+              conversation,
+              exercise,
+              message,
+              content: wording.content,
+              cited: null,
+              callId: null,
+              hintLevel: null,
+              distressWording: wording.version,
+            });
+            return { ok: true, ...stored, remaining: counted.remaining };
+          }
+
           // On an exercise in progress the ladder decides what help there
           // is, from the server's own check of the message. Nothing else in
           // the request is read for it.
@@ -440,8 +509,8 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             const moved = await climb(student, exercise, readAttemptCheck(check.text));
             if (moved?.help.kind === "ask-for-attempt") {
               // No attempt, no help: the server's own words, and no call
-              // to the tutoring model at all.
-              out.push(ASK_FOR_ATTEMPT);
+              // to the tutoring model at all. They arrive with the outcome:
+              // the stream carries only what the model writes.
               out.close();
               const stored = await store({
                 student,

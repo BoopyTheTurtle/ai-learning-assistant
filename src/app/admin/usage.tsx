@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { App } from "../../server/app.ts";
 import { admitWaitlisted, setUsageSettings } from "../actions.ts";
 
@@ -19,8 +20,24 @@ const tutorStates: Record<Usage["spend"]["tutor"], string> = {
     "Le tuteur est en pause pour tous les élèves : le plafond du mois est atteint. Les exercices, les révisions et la séance du jour continuent.",
 };
 
+/** The same, while the tutor is closed for another reason: what the budget alone says. */
+const budgetStates: Record<Usage["spend"]["tutor"], string> = {
+  on: "Le budget, lui, permet d'ouvrir le tuteur.",
+  off: tutorStates.off,
+  paused: tutorStates.paused,
+};
+
 /** The usage caps, the month's AI spend against the ceiling, and the waitlist. */
-export function UsagePanel({ usage, waitlist }: { usage: Usage; waitlist: Waitlist }) {
+export function UsagePanel({
+  usage,
+  waitlist,
+  wordingApproved,
+}: {
+  usage: Usage;
+  waitlist: Waitlist;
+  /** False until a reviewer has approved the wording for a student in distress. */
+  wordingApproved: boolean;
+}) {
   const { limits, spend } = usage;
   return (
     <>
@@ -37,8 +54,17 @@ export function UsagePanel({ usage, waitlist }: { usage: Usage; waitlist: Waitli
         )}
         .
       </p>
+      {!wordingApproved && (
+        <p role="status">
+          <strong>
+            Le tuteur est fermé à tous les élèves : le message d&apos;aide en cas de
+            détresse n&apos;est pas encore approuvé par un relecteur.
+          </strong>{" "}
+          <Link href="/review/distress">Relire et approuver ce message</Link>
+        </p>
+      )}
       <p role="status">
-        <strong>{tutorStates[spend.tutor]}</strong>
+        <strong>{wordingApproved ? tutorStates[spend.tutor] : budgetStates[spend.tutor]}</strong>
         {spend.waitlisting &&
           " Le seuil de 80 % est atteint : les nouveaux inscrits sont placés sur liste d'attente."}
       </p>

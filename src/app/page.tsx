@@ -56,6 +56,9 @@ export default async function Home() {
           <p>
             <Link href="/review/tutor">Réponses du tuteur signalées</Link>
           </p>
+          <p>
+            <Link href="/review/distress">Message d&apos;aide en cas de détresse</Link>
+          </p>
         </>
       )}
       {account.role === "admin" && (

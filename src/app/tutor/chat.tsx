@@ -110,13 +110,17 @@ export function TutorChat({
             <h2 className="tutor-who">Toi</h2>
             <p className="content">{asked}</p>
           </article>
-          <article className="tutor-message tutor-reply" aria-busy={busy}>
-            <h2 className="tutor-who">Tuteur</h2>
-            <p className="ai-label">Réponse générée par une IA</p>
-            <p className="content" data-testid="streamed">
-              {streamed.trimStart()}
-            </p>
-          </article>
+          {/* Only what the model writes is streamed: a message the server
+              wrote itself arrives whole, with the stored exchange. */}
+          {streamed.trim() !== "" && (
+            <article className="tutor-message tutor-reply" aria-busy={busy}>
+              <h2 className="tutor-who">Tuteur</h2>
+              <p className="ai-label">Réponse générée par une IA</p>
+              <p className="content" data-testid="streamed">
+                {streamed.trimStart()}
+              </p>
+            </article>
+          )}
         </>
       )}
       <p role="status" className={busy ? "muted" : "sr-only"}>

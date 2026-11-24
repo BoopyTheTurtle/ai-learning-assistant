@@ -52,7 +52,9 @@ describe("attempt first", () => {
 
     const asked = await k.reply(k.student, { message: "Aide-moi s’il te plaît.", attemptId });
 
-    expect(asked.chunks.join("")).toBe(ASK_FOR_ATTEMPT);
+    // The server's own words arrive with the outcome: only what the model
+    // writes is streamed.
+    expect(asked.chunks).toEqual([]);
     expect(asked.reply).toMatchObject({
       content: ASK_FOR_ATTEMPT,
       notion: { code: "AN.1.C1" },

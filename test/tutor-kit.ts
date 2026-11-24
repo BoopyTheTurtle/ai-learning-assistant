@@ -150,10 +150,13 @@ export type TutorKit = Awaited<ReturnType<typeof tutorKit>>;
 
 /**
  * A fresh application with an admin, a reviewer, the programme signed off,
- * the monthly spend ceiling set (100 euros unless told otherwise), and one
- * student, "lea@example.test", who follows the programme.
+ * the monthly spend ceiling set (100 euros unless told otherwise), the
+ * distress wording approved (unless told otherwise), and one student,
+ * "lea@example.test", who follows the programme.
  */
-export async function tutorKit(options: { ceilingEuros?: number | null } = {}) {
+export async function tutorKit(
+  options: { ceilingEuros?: number | null; approveWording?: boolean } = {},
+) {
   const t: TestApp = await createTestApp({ firstAdminEmail: ADMIN });
   const admin = await signIn(t, ADMIN);
   const reviewer = await signIn(t, REVIEWER);
@@ -163,6 +166,13 @@ export async function tutorKit(options: { ceilingEuros?: number | null } = {}) {
   if (ceilingEuros !== null) {
     const set = await t.app.setUsageSettings(admin, { monthlyCeilingEuros: ceilingEuros });
     if (!set.ok) throw new Error(`Ceiling refused: ${set.reason}`);
+  }
+
+  // And it answers no one until a reviewer approves the distress wording.
+  if (options.approveWording !== false) {
+    await t.app.distressWording(reviewer);
+    const approved = await t.app.approveDistressWording(reviewer, 1);
+    if (!approved.ok) throw new Error(`Approval refused: ${approved.reason}`);
   }
 
   async function publish(document: Record<string, unknown>): Promise<string> {

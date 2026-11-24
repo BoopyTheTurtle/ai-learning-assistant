@@ -11,6 +11,8 @@ export const tutorErrors: Record<TutorRefusal, string> = {
   "invalid-message": "Écris ton message : 1 caractère au moins, 2000 au plus.",
   "not-found":
     "Cette conversation ou cet exercice n'est plus disponible. Recommence depuis ton exercice.",
+  "tutor-not-ready":
+    "Le tuteur n'est pas encore ouvert : son équipe termine une vérification. Tes exercices, tes révisions et ta séance du jour fonctionnent normalement.",
   "tutor-off":
     "Le tuteur n'est pas encore ouvert. Tes exercices, tes révisions et ta séance du jour fonctionnent normalement.",
   "tutor-paused":

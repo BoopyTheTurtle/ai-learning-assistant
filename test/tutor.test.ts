@@ -176,8 +176,21 @@ async function reply(session: string, input: unknown) {
   return { ...asked.outcome, chunks: asked.chunks };
 }
 
+/** The calls made to produce a reply, oldest first: the server's checks aside. */
+const tutoringCalls = () =>
+  t.tutorModel.calls.filter(
+    (call) => call.purpose !== "attempt-check" && call.purpose !== "distress-check",
+  );
+
 /** What the model was shown at its last tutoring call. */
-const lastShown = () => t.tutorModel.calls.filter((call) => call.purpose !== "attempt-check" && call.purpose !== "distress-check").at(-1)!;
+const lastShown = () => tutoringCalls().at(-1)!;
+
+/** The log of calls an admin reads, newest first, without the distress checks. */
+async function tutoringLog() {
+  const log = await t.app.modelCalls(admin);
+  if (!log.ok) throw new Error(log.reason);
+  return log.calls.filter((call) => call.purpose !== "distress-check");
+}
 
 beforeEach(async () => {
   t = await createTestApp({ firstAdminEmail: ADMIN });
@@ -186,6 +199,9 @@ beforeEach(async () => {
   await t.app.setRole(admin, REVIEWER, "reviewer");
   // The tutor is off until an admin sets the monthly spend ceiling.
   await t.app.setUsageSettings(admin, { monthlyCeilingEuros: 100 });
+  // And it answers no one until a reviewer approves the distress wording.
+  await t.app.distressWording(reviewer);
+  await t.app.approveDistressWording(reviewer, 1);
   programmeId = await publish(programme());
   student = await newStudent("lea@example.test");
 });
@@ -217,6 +233,7 @@ describe("asking the tutor", () => {
           },
           horsProgramme: false,
           aiGenerated: true,
+          safetyMessage: false,
           hintLevel: null,
           flagged: false,
           at: expect.any(Date),
@@ -246,7 +263,7 @@ describe("asking the tutor", () => {
     await reply(student, { message: "Que veut dire qu’une suite converge ?" });
     await reply(student, { message: "Explique-moi le logarithme népérien." });
 
-    const [first, second] = t.tutorModel.calls;
+    const [first, second] = tutoringCalls();
     expect(first!.system).toBe(second!.system);
     expect(first!.system).not.toContain("AN.1.C1");
     expect(first!.context).not.toBe(second!.context);
@@ -465,6 +482,21 @@ describe("the model gateway", () => {
           output: "NOTION: AN.1.C1\nUne réponse.",
           at: expect.any(Date),
         },
+        // The distress check that came first: a call like any other.
+        {
+          purpose: "distress-check",
+          tier: "fast",
+          model: "fake-fast",
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedInputTokens: 0,
+          cacheWriteTokens: 0,
+          costMicroEur: 0,
+          durationMs: 0,
+          outcome: "ok",
+          output: "RAS",
+          at: expect.any(Date),
+        },
       ],
     });
   });
@@ -519,8 +551,7 @@ describe("when the model fails", () => {
       chunks: [],
       outcome: { ok: false, reason: "tutor-unavailable" },
     });
-    const log = await t.app.modelCalls(admin);
-    expect(log.ok && log.calls).toMatchObject([{ outcome: "unavailable", costMicroEur: 0 }]);
+    expect(await tutoringLog()).toMatchObject([{ outcome: "unavailable", costMicroEur: 0 }]);
     await nothingStored();
   });
 
@@ -534,8 +565,7 @@ describe("when the model fails", () => {
     const asked = await ask(student, question);
 
     expect(asked.ok && asked.outcome).toEqual({ ok: false, reason: "tutor-unavailable" });
-    const log = await t.app.modelCalls(admin);
-    expect(log.ok && log.calls).toMatchObject([
+    expect(await tutoringLog()).toMatchObject([
       { outcome: "unavailable", costMicroEur: 5, output: "NOTION: AN.1.C1\nUne suite conv" },
     ]);
     await nothingStored();
@@ -547,8 +577,7 @@ describe("when the model fails", () => {
     const asked = await ask(student, question);
 
     expect(asked.ok && asked.outcome).toEqual({ ok: false, reason: "tutor-unavailable" });
-    const log = await t.app.modelCalls(admin);
-    expect(log.ok && log.calls).toMatchObject([{ outcome: "refused" }]);
+    expect(await tutoringLog()).toMatchObject([{ outcome: "refused" }]);
   });
 
   test("a reply that is only a header is no reply", async () => {

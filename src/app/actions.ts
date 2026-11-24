@@ -659,3 +659,31 @@ export async function admitWaitlisted(form: FormData): Promise<void> {
   if (result.ok) redirect(`/admin?admitted=${result.admitted}`);
   redirect(result.reason === "not-found" ? "/admin?error=not-waiting" : "/");
 }
+
+/** Saves a new draft of the wording for a student in distress. */
+export async function editDistressWording(form: FormData): Promise<void> {
+  const result = await getApp().editDistressWording(
+    await readSessionToken(),
+    String(form.get("content") ?? ""),
+  );
+  if (result.ok) redirect("/review/distress?done=edited");
+  redirect(
+    result.reason === "forbidden" || result.reason === "not-signed-in"
+      ? "/"
+      : `/review/distress?error=${result.reason}`,
+  );
+}
+
+/** Approves the pending wording the reviewer has read. */
+export async function approveDistressWording(form: FormData): Promise<void> {
+  const result = await getApp().approveDistressWording(
+    await readSessionToken(),
+    Number(form.get("version")),
+  );
+  if (result.ok) redirect("/review/distress?done=approved");
+  redirect(
+    result.reason === "forbidden" || result.reason === "not-signed-in"
+      ? "/"
+      : `/review/distress?error=${result.reason}`,
+  );
+}

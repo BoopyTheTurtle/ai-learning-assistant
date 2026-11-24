@@ -42,6 +42,16 @@ function Message({ message }: { message: TutorMessage }) {
       </article>
     );
   }
+  if (message.safetyMessage) {
+    // The fixed wording for a student in distress: not a lesson reply, not
+    // written by the model, and shown as what matters most on the page.
+    return (
+      <article className="tutor-message tutor-safety">
+        <h2 className="tutor-who">Message important</h2>
+        <p className="content">{message.content}</p>
+      </article>
+    );
+  }
   return (
     <article className="tutor-message tutor-reply">
       <h2 className="tutor-who">Tuteur</h2>
@@ -127,7 +137,9 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
   const allowance = await app.tutorAllowance(session);
   if (!allowance.ok) redirect(allowance.reason === "not-signed-in" ? "/sign-in" : "/");
   const closed: TutorRefusal | null =
-    allowance.tutor === "off"
+    allowance.tutor === "not-ready"
+      ? "tutor-not-ready"
+      : allowance.tutor === "off"
       ? "tutor-off"
       : allowance.tutor === "paused"
         ? "tutor-paused"

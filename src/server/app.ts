@@ -2,6 +2,7 @@ import type { Sql } from "postgres";
 import type { Option, Speciality } from "./catalogue.ts";
 import { chainOperations } from "./chains.ts";
 import { contentOperations } from "./content.ts";
+import { distressOperations } from "./distress.ts";
 import { errorOperations } from "./errors.ts";
 import { examSpecOperations } from "./exam-spec.ts";
 import { flagOperations } from "./flags.ts";
@@ -750,6 +751,11 @@ export type App = {
    * stored and shown names one of those nodes, or is marked hors programme
    * and ends with a pointer back to the programme: whatever the model wrote.
    * When the model fails, nothing of the exchange is stored.
+   *
+   * Every message goes through the distress check before any tutoring step.
+   * A flagged message gets the approved fixed wording, never a generated
+   * reply. The stream carries only what the model wrote: a reply the server
+   * wrote itself arrives whole, with the outcome.
    */
   askTutor(sessionToken: string | undefined, input: unknown): Promise<AskTutorResult>;
   /**
@@ -876,7 +882,13 @@ export type App = {
   tutorAllowance(
     sessionToken: string | undefined,
   ): Promise<
-    | { ok: true; perDay: number; remaining: number; tutor: TutorSwitch }
+    | {
+        ok: true;
+        perDay: number;
+        remaining: number;
+        /** `not-ready`: no distress wording is approved yet. */
+        tutor: TutorSwitch | "not-ready";
+      }
     | StudentRefusal
   >;
   /** Admin only. The accounts waiting for a place, the oldest first. */
@@ -896,6 +908,75 @@ export type App = {
     /** No account with that address is waiting. */
     | { ok: false; reason: "not-found" }
   >;
+
+  /**
+   * Reviewer or admin. The fixed wording the tutor gives a student whose
+   * message shows signs of distress: the approved version students receive,
+   * and the draft waiting for approval. The first draft is written, pending,
+   * the first time this is read. Until a version is approved the tutor
+   * answers no one.
+   */
+  distressWording(sessionToken: string | undefined): Promise<
+    | {
+        ok: true;
+        approved: DistressWordingVersion | null;
+        pending: DistressWordingVersion | null;
+      }
+    | AdminRefusal
+  >;
+  /**
+   * Reviewer or admin. Writes a new version of the wording, pending: it
+   * replaces an earlier draft and leaves the approved version live. The text
+   * holds 50 to 2000 characters and must give every helpline: 3114, 119,
+   * 3018, 15, and 112.
+   */
+  editDistressWording(
+    sessionToken: string | undefined,
+    content: string,
+  ): Promise<
+    | { ok: true; version: number }
+    | AdminRefusal
+    | { ok: false; reason: "invalid-wording" | "missing-helpline" | "unchanged" }
+  >;
+  /**
+   * Reviewer or admin. Approves the pending version named, the one the
+   * reviewer read: it becomes the wording students receive, with the
+   * reviewer's address and the date on record.
+   */
+  approveDistressWording(
+    sessionToken: string | undefined,
+    version: number,
+  ): Promise<
+    | { ok: true }
+    | AdminRefusal
+    | {
+        ok: false;
+        reason:
+          | "not-found"
+          /** Already approved, or replaced by a newer draft. */
+          | "not-pending";
+      }
+  >;
+  /**
+   * Reviewer or admin. The messages the distress check flagged, newest
+   * first, 200 at most, for the daily check: the date and the message.
+   * Never who wrote it.
+   */
+  distressEvents(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; events: { at: Date; message: string }[] } | AdminRefusal>;
+};
+
+/** One version of the fixed wording for a student in distress. */
+export type DistressWordingVersion = {
+  version: number;
+  content: string;
+  /** The author's address; "seed" for the first draft. */
+  createdBy: string;
+  createdAt: Date;
+  /** The reviewer who approved it, and when; null while it is pending. */
+  reviewedBy: string | null;
+  reviewedAt: Date | null;
 };
 
 /** The usage caps an admin tunes, and the monthly spend ceiling. */
@@ -938,6 +1019,11 @@ export type AskTutorResult =
         | "invalid-message"
         /** The conversation or the exercise is not one of the caller's. */
         | "not-found"
+        /**
+         * No wording for a student in distress is approved yet: the tutor
+         * answers no one until a reviewer approves one.
+         */
+        | "tutor-not-ready"
         /** No monthly spend ceiling is set yet: the tutor is off for everyone. */
         | "tutor-off"
         /** The month's spend has reached the ceiling: chat is paused for everyone. */
@@ -970,6 +1056,11 @@ export type TutorReply = {
    * False for a message the server wrote itself, word for word.
    */
   aiGenerated: boolean;
+  /**
+   * True for the fixed wording given when the message showed signs of
+   * distress: the lesson stopped, and this is not a lesson reply.
+   */
+  safetyMessage: boolean;
   /**
    * On an exercise in progress, the level of help the reply gave: 0 when it
    * only asked for an attempt, then 1 nudge, 2 concept pointer, 3 next step,
@@ -1910,5 +2001,6 @@ export function createApp(deps: AppDeps): App {
     ...todayOperations(deps),
     ...tutorOperations(deps),
     ...usageOperations(deps),
+    ...distressOperations(deps),
   };
 }
