@@ -71,6 +71,8 @@ export type AttemptRow = ServedRow & {
   graded_correct: boolean | null;
   /** The attempt's learning event; null until graded. */
   event_id: string | null;
+  /** That event's sequence number, as text. */
+  event_seq: string | null;
   /** The entry of the error log, for an incorrect answer. */
   error_type: ErrorType | null;
   error_chosen: boolean | null;
@@ -137,7 +139,8 @@ export function attemptStore(sql: Sql, clock: Clock) {
   const attemptQuery = sql`
     select attempt.id as attempt_id, attempt.started_at, attempt.confidence,
       attempt.answered_at, event.correct as graded_correct,
-      event.id as event_id, error.type as error_type,
+      event.id as event_id, event.seq::text as event_seq,
+      error.type as error_type,
       error.chosen as error_chosen,
       exists (
         select 1 from item_flag flag
@@ -431,23 +434,29 @@ export function practiceOperations({
       const dueRow = rows.find((row) => row.item_id === due);
       if (dueRow) return open(student, dueRow, answerInputOf(dueRow)!);
       // The student's last answer to each item since midnight in Paris.
-      const answered = await sql<{ item_id: string; last: Date }[]>`
-        select item_id, max(created_at) as last from learning_event
-        where account_id = ${student.id}
-          and item_id in ${sql(rows.map((row) => row.item_id))}
-          and created_at >= date_trunc(
-            'day', ${clock.now()}::timestamptz at time zone 'Europe/Paris'
-          ) at time zone 'Europe/Paris'
-        group by item_id
+      // They come oldest first, by (instant, sequence number): two answers
+      // may carry the same instant.
+      const answered = await sql<{ item_id: string }[]>`
+        select item_id from (
+          select distinct on (item_id) item_id, created_at, seq
+          from learning_event
+          where account_id = ${student.id}
+            and item_id in ${sql(rows.map((row) => row.item_id))}
+            and created_at >= date_trunc(
+              'day', ${clock.now()}::timestamptz at time zone 'Europe/Paris'
+            ) at time zone 'Europe/Paris'
+          order by item_id, created_at desc, seq desc
+        ) last
+        order by created_at, seq
       `;
-      const lastAnswer = new Map(answered.map((row) => [row.item_id, row.last]));
+      const lastAnswer = new Map(answered.map((row, index) => [row.item_id, index]));
       let next = rows.find((row) => !lastAnswer.has(row.item_id));
       if (!next) {
         if (options?.again !== true) {
           return { ok: false, reason: "all-answered-today" };
         }
         // Starting again: the question answered longest ago comes first.
-        const age = (row: ServedRow) => lastAnswer.get(row.item_id)!.getTime();
+        const age = (row: ServedRow) => lastAnswer.get(row.item_id)!;
         next = rows.reduce((oldest, row) => (age(row) < age(oldest) ? row : oldest));
       }
       return open(student, next, answerInputOf(next)!);
@@ -595,7 +604,7 @@ export function practiceOperations({
         from learning_event event
         join content_item_version version on version.id = event.item_version_id
         where event.account_id = ${student.id}
-        order by event.created_at desc, event.id
+        order by event.created_at desc, event.seq desc
       `;
       return {
         ok: true,

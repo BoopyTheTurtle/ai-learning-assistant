@@ -1117,6 +1117,32 @@ describe("the next question of a node", () => {
     });
   });
 
+  test("of two questions answered at the same instant, the one answered first comes back first", async () => {
+    const recall = await approved(drafts.recall);
+    const qcm = await approved(drafts.qcm);
+    // The clock does not move. The QCM is answered first, though the
+    // recall card comes first in the node.
+    const second = await t.app.startAttempt(student, qcm);
+    if (!second.ok) throw new Error(second.reason);
+    await t.app.stateConfidence(student, second.attemptId, 3);
+    expect(
+      await t.app.submitAnswer(student, second.attemptId, {
+        key: keyOf(second.item, RIGHT_CHOICE),
+      }),
+    ).toMatchObject({ ok: true });
+    const first = await t.app.startAttempt(student, recall);
+    if (!first.ok) throw new Error(first.reason);
+    await t.app.stateConfidence(student, first.attemptId, 3);
+    expect(
+      await t.app.submitAnswer(student, first.attemptId, { knewIt: true }),
+    ).toMatchObject({ ok: true });
+
+    expect(await t.app.startNextAttempt(student, "AN.1", { again: true })).toMatchObject({
+      ok: true,
+      item: { id: qcm },
+    });
+  });
+
   test("“today” is the day in Paris: the questions come back after midnight there", async () => {
     // 09:00 in Paris on 18 January.
     const recall = await approved(drafts.recall);

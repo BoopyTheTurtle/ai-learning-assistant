@@ -136,19 +136,22 @@ function* upFrom(tree: Tree, id: string): Generator<NodeRow> {
  * the first answer to an item on a calendar day in Paris. Answering the same
  * question again that day is practice, and would otherwise inflate what is
  * measured. The one selection the mastery formula and the calibration table
- * both read; use it as a subquery.
+ * both read; use it as a subquery. Of two answers written at the same
+ * instant, the first written is the first: events are ordered by
+ * (created_at, seq), never by their random ids.
  */
 export const firstAnswersOfDay = (sql: Sql, accountId: string) => sql`
   select distinct on (
       event.item_id,
       (event.created_at at time zone 'Europe/Paris')::date
     ) event.id, event.item_id, event.correct, event.confidence,
-    event.hint_level, event.assisted, event.solution_revealed, event.created_at
+    event.hint_level, event.assisted, event.solution_revealed,
+    event.created_at, event.seq
   from learning_event event
   where event.account_id = ${accountId}
   order by event.item_id,
     (event.created_at at time zone 'Europe/Paris')::date,
-    event.created_at, event.id
+    event.created_at, event.seq
 `;
 
 /**
@@ -181,7 +184,7 @@ async function evidenceOn(
     from evidence event
     join content_item_node tag on tag.item_id = event.item_id
     where tag.node_id in ${sql([...tree.keys()])}
-    order by event.created_at, event.id
+    order by event.created_at, event.seq
   `;
   // The last answer counted for each node. Rows come answer by answer, so
   // this is enough to count an answer once where two of its tags meet.

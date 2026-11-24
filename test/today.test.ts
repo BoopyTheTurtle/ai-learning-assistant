@@ -687,6 +687,68 @@ describe("going through a session", () => {
     expect(JSON.stringify(result)).not.toContain("solution");
   });
 
+  test("at the very instant a session starts or ends, an answer belongs to it when it was written in between", async () => {
+    const ids = await approved(series("a", "AN.1.C1", 3));
+    // The clock does not move from here on. One answer before the session.
+    const earlier = await t.app.startAttempt(student, ids["a-01"]!);
+    if (!earlier.ok) throw new Error(earlier.reason);
+    await finish({ ...earlier, id: earlier.attemptId }, true, { seconds: 0 });
+
+    const session = await begin();
+    expect(shape(session, ids)).toEqual(["recall:a-01", "new:a-02", "new:a-03"]);
+    // Given before the start: its step is still to do, its feedback not shown.
+    expect(session.steps.map((step) => step.status)).toEqual(["pending", "pending", "pending"]);
+    const old = await t.app.today(student, { feedbackFor: earlier.attemptId });
+    expect(old).toMatchObject({ ok: true, session: { currentIndex: 0, feedback: null } });
+
+    // Given after the start: the step is done, and its feedback is shown.
+    const { current } = await state();
+    await finish(current!, true, { seconds: 0 });
+    const after = await t.app.today(student, { feedbackFor: current!.id });
+    expect(after).toMatchObject({
+      ok: true,
+      session: {
+        currentIndex: 1,
+        feedback: { index: 0, attempt: { id: current!.id } },
+      },
+    });
+    expect(after.ok && after.session.steps.map((step) => step.status)).toEqual([
+      "done",
+      "pending",
+      "pending",
+    ]);
+
+    // Ended; an answer to a question of the plan given afterwards is not
+    // one of its steps.
+    expect(await t.app.endToday(student)).toEqual({ ok: true });
+    const late = await t.app.startAttempt(student, ids["a-02"]!);
+    if (!late.ok) throw new Error(late.reason);
+    await finish({ ...late, id: late.attemptId }, true, { seconds: 0 });
+    const history = await t.app.todayHistory(student);
+    expect(history.ok && history.sessions).toMatchObject([
+      { id: session.id, stepsDone: 1, stepsPlanned: 3 },
+    ]);
+
+    // Another session, started and ended at the same instant: listed first.
+    const next = await begin(student, { another: true });
+    for (let guard = 0; guard < 10; guard += 1) {
+      const step = (await state()).current;
+      if (!step) break;
+      await finish(step, true, { seconds: 0 });
+    }
+    expect(await t.app.saveReflection(student, { hardest: "Les limites" })).toEqual({
+      ok: true,
+    });
+    const both = await t.app.todayHistory(student);
+    expect(both.ok && both.sessions.map((past) => past.id)).toEqual([next.id, session.id]);
+    const summary = await t.app.today(student);
+    expect(summary).toMatchObject({
+      ok: false,
+      reason: "finished-today",
+      summary: { id: next.id },
+    });
+  });
+
   test("the feedback of an answer given during the session on an item outside its plan is not returned", async () => {
     const ids = await approved([...series("a", "AN.1.C1", 2), ...series("d", "AN.3.C1", 1)]);
     const session = await begin();

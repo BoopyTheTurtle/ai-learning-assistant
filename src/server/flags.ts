@@ -70,9 +70,9 @@ export function flagOperations({ sql, clock }: AppDeps): FlagOperations {
         // One flag at a time on an item: of two third flags sent at once,
         // the second finds the item already pulled.
         const [item] = await tx<
-          { withdrawn_at: Date | null; reinstated_at: Date | null }[]
+          { withdrawn_at: Date | null; reinstated_flag_seq: string | null }[]
         >`
-          select withdrawn_at, reinstated_at from content_item
+          select withdrawn_at, reinstated_flag_seq::text from content_item
           where id = ${itemId} for update
         `;
         if (!item || item.withdrawn_at !== null) {
@@ -110,13 +110,14 @@ export function flagOperations({ sql, clock }: AppDeps): FlagOperations {
         if (!flag) return { ok: false, reason: "already-flagged" } as const;
         // Only flags on the version students receive now count against it,
         // and only those sent since a reviewer last put the item back: a
-        // reinstated version needs three fresh flags.
+        // reinstated version needs three fresh flags. What was sent before
+        // is told by the flags' sequence numbers, not their instants: a flag
+        // may carry the instant of the reinstatement.
         const [current] = await tx<{ id: string; flags: number }[]>`
           select version.id, (
             select count(*)::int from item_flag
             where item_version_id = version.id
-              and (${item.reinstated_at}::timestamptz is null
-                or created_at >= ${item.reinstated_at})
+              and seq > ${item.reinstated_flag_seq ?? "0"}::bigint
           ) as flags
           from content_item_version version
           where version.item_id = ${itemId} and version.status = 'approved'
@@ -152,7 +153,7 @@ export function flagOperations({ sql, clock }: AppDeps): FlagOperations {
         from item_flag flag
         join content_item_version version on version.id = flag.item_version_id
         where flag.item_id = ${itemId}
-        order by version.version desc, flag.created_at, flag.id
+        order by version.version desc, flag.created_at, flag.seq
       `;
       const versions = [...new Set(rows.map((row) => row.version))].map((version) => {
         const flags = rows
@@ -198,7 +199,7 @@ export function flagOperations({ sql, clock }: AppDeps): FlagOperations {
       const flags = await sql<{ item_version_id: string; reason: string; created_at: Date }[]>`
         select item_version_id, reason, created_at from item_flag
         where item_version_id in ${sql(rows.map((row) => row.version_id))}
-        order by created_at, id
+        order by created_at, seq
       `;
       return {
         ok: true,

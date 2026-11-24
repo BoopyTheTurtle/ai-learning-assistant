@@ -1,4 +1,4 @@
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { accountForSession } from "./accounts.ts";
 import type {
   App,
@@ -424,6 +424,12 @@ type SessionRow = {
   reflection_hardest: string | null;
   reflection_next: string | null;
   reflected_at: Date | null;
+  /**
+   * The sequence numbers, as text, of the student's last learning event
+   * when the session started (0 when none) and when it was closed.
+   */
+  events_before: string;
+  events_until: string | null;
 };
 
 /** One graded answer of the student, as far as a session reads it. */
@@ -432,6 +438,8 @@ type EventRow = {
   type: SessionItemType;
   duration_ms: number;
   created_at: Date;
+  /** The event's sequence number, as text. */
+  seq: string;
 };
 
 /** The longest a reflection text may be, in characters. */
@@ -457,12 +465,40 @@ const lengthOf = (text: string) => [...text].length;
 
 const isOpen = (row: SessionRow) => row.ended_at === null && row.abandoned_at === null;
 
+/**
+ * Whether a learning event was written after a session started. Two rows
+ * may carry the same instant: the sequence number recorded at the start
+ * then tells an answer given just before from one given in the session.
+ */
+const sinceStart = (row: SessionRow, event: { at: Date; seq: string }) =>
+  event.at.getTime() > row.started_at.getTime() ||
+  (event.at.getTime() === row.started_at.getTime() &&
+    BigInt(event.seq) > BigInt(row.events_before));
+
+/** Whether a learning event was written before a session was closed. */
+const beforeClose = (row: SessionRow, event: { at: Date; seq: string }) => {
+  const over = row.ended_at ?? row.abandoned_at;
+  if (!over || row.events_until === null) return true;
+  return (
+    event.at.getTime() < over.getTime() ||
+    (event.at.getTime() === over.getTime() &&
+      BigInt(event.seq) <= BigInt(row.events_until))
+  );
+};
+
+/** The student's last learning event, for a session's marks; 0 when none. */
+const lastEventOf = (sql: Sql | TransactionSql, accountId: string) => sql`
+  coalesce(
+    (select max(seq) from learning_event where account_id = ${accountId}), 0
+  )
+`;
+
 /** Every session of one student, newest first. */
 const sessionsOf = (sql: Sql, accountId: string) => sql<SessionRow[]>`
   select id, started_at, plan, ended_at, abandoned_at, reflection_hardest,
-    reflection_next, reflected_at
+    reflection_next, reflected_at, events_before::text, events_until::text
   from study_session where account_id = ${accountId}
-  order by started_at desc, id
+  order by started_at desc, seq desc
 `;
 
 /**
@@ -470,10 +506,12 @@ const sessionsOf = (sql: Sql, accountId: string) => sql<SessionRow[]>`
  * not one: chains are not part of the session.
  */
 const eventsOf = (sql: Sql, accountId: string) => sql<EventRow[]>`
-  select event.item_id, item.type, event.duration_ms, event.created_at
+  select event.item_id, item.type, event.duration_ms, event.created_at,
+    event.seq::text as seq
   from learning_event event
   join content_item item on item.id = event.item_id
   where event.account_id = ${accountId} and event.kind = 'answer'
+  order by event.created_at, event.seq
 `;
 
 /**
@@ -490,8 +528,8 @@ function pastOf(row: SessionRow, events: EventRow[]): PastSession | null {
       .filter(
         (event) =>
           items.has(event.item_id) &&
-          event.created_at.getTime() > row.started_at.getTime() &&
-          event.created_at.getTime() <= over.getTime(),
+          sinceStart(row, { at: event.created_at, seq: event.seq }) &&
+          beforeClose(row, { at: event.created_at, seq: event.seq }),
       )
       .map((event) => event.item_id),
   );
@@ -775,7 +813,7 @@ export function todayOperations({ sql, clock }: AppDeps): TodayOperations {
         .filter(
           (event) =>
             ids.has(event.item_id) &&
-            event.created_at.getTime() > row.started_at.getTime(),
+            sinceStart(row, { at: event.created_at, seq: event.seq }),
         )
         .map((event) => event.item_id),
     );
@@ -803,11 +841,15 @@ export function todayOperations({ sql, clock }: AppDeps): TodayOperations {
 
   /** Closes a session left open: it is over, without having been ended. */
   const abandon = async (context: Context, row: SessionRow) => {
-    await sql`
-      update study_session set abandoned_at = ${context.now}
+    const [closed] = await sql<{ events_until: string }[]>`
+      update study_session
+      set abandoned_at = ${context.now},
+        events_until = ${lastEventOf(sql, context.student.id)}
       where id = ${row.id} and ended_at is null and abandoned_at is null
+      returning events_until::text
     `;
     row.abandoned_at = context.now;
+    row.events_until = closed?.events_until ?? null;
   };
 
   /**
@@ -869,7 +911,12 @@ export function todayOperations({ sql, clock }: AppDeps): TodayOperations {
     if (!attempt || attempt.answered_at === null || attempt.graded_correct === null) {
       return null;
     }
-    if (attempt.answered_at.getTime() <= live.row.started_at.getTime()) return null;
+    if (
+      attempt.event_seq === null ||
+      !sinceStart(live.row, { at: attempt.answered_at, seq: attempt.event_seq })
+    ) {
+      return null;
+    }
     const index = live.plan.steps.findIndex((step) => step.itemId === attempt.item_id);
     if (index < 0) return null;
     const stillServed = await servedVersions(sql, {
@@ -896,8 +943,9 @@ export function todayOperations({ sql, clock }: AppDeps): TodayOperations {
       const created = await sql.begin(async (tx) => {
         // The partial unique index decides between two starts sent at once.
         const [row] = await tx<{ id: string }[]>`
-          insert into study_session (account_id, started_at, plan)
-          values (${student.id}, ${now}, ${tx.json(plan)})
+          insert into study_session (account_id, started_at, plan, events_before)
+          values (${student.id}, ${now}, ${tx.json(plan)},
+            ${lastEventOf(tx, student.id)})
           on conflict (account_id)
             where ended_at is null and abandoned_at is null
           do nothing
@@ -991,6 +1039,7 @@ export function todayOperations({ sql, clock }: AppDeps): TodayOperations {
       const [saved] = await sql<{ id: string }[]>`
         update study_session
         set ended_at = ${context.now}, reflected_at = ${context.now},
+          events_until = ${lastEventOf(sql, context.student.id)},
           reflection_hardest = ${hardest},
           reflection_next = ${next === "" ? null : next}
         where id = ${live.row.id} and ended_at is null
@@ -1008,7 +1057,9 @@ export function todayOperations({ sql, clock }: AppDeps): TodayOperations {
       // A session that counts has started with recall.
       if (!recallDone(live.steps)) return { ok: false, reason: "recall-first" };
       const [ended] = await sql<{ id: string }[]>`
-        update study_session set ended_at = ${context.now}
+        update study_session
+        set ended_at = ${context.now},
+          events_until = ${lastEventOf(sql, context.student.id)}
         where id = ${live.row.id} and ended_at is null
           and abandoned_at is null
         returning id

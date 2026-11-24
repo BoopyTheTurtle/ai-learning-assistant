@@ -731,6 +731,35 @@ describe("the targeted set", () => {
     ]);
   });
 
+  test("answers written at the same instant count in the order they were written: the last error first, and a correct answer after the error clears it", async () => {
+    // Eight questions, so that no chance order of the events' ids passes.
+    const ids = await approvedAll(numbered(8, qcm));
+    // The clock does not move from here on.
+    for (const id of ids) await wrong(id);
+
+    const first = await set();
+    expect(first.ok && first.items.map((item) => [item.itemId, item.missed])).toEqual(
+      [...ids].reverse().map((id) => [id, true]),
+    );
+    const listed = await log();
+    expect(listed.recent.map((entry) => entry.itemId)).toEqual([...ids].reverse());
+
+    // Right, after the error: no longer missed, and too recent to return.
+    await answer(ids[7]!, { right: true });
+    const second = await set();
+    expect(second.ok && second.items.map((item) => item.itemId)).toEqual(
+      ids.slice(0, 7).reverse(),
+    );
+
+    // Right, then wrong again: missed, and now the most recent error.
+    await answer(ids[0]!, { right: true });
+    await wrong(ids[0]!);
+    const third = await set();
+    expect(third.ok && third.items.map((item) => [item.itemId, item.missed])).toEqual(
+      [ids[0]!, ...ids.slice(1, 7).reverse()].map((id) => [id, true]),
+    );
+  });
+
   test("when the most frequent type has nothing left to serve, the set is made for the next type that has", async () => {
     const [p1, p2, c1] = await approvedAll([
       qcm("p1", ["AN.1.C1"]),
@@ -878,6 +907,33 @@ describe("calibration", () => {
       share: 0.9,
       verdict: "underconfident",
     });
+  });
+
+  test("of two answers to a question written at the same instant, the first written is the first of the day", async () => {
+    // Eight questions, so that no chance order of the events' ids passes.
+    const ids = await approvedAll(numbered(8, qcm));
+    // The clock does not move: each question is missed at “pas sûr”, then
+    // redone at “certain” once the solution was shown.
+    for (const id of ids) {
+      await answer(id, { right: false, confidence: 2 });
+      await answer(id, { right: true, confidence: 4 });
+    }
+
+    const table = await t.app.calibration(student);
+    expect(table.ok && table.levels.map((level) => [level.answers, level.correct])).toEqual([
+      [0, 0],
+      [8, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+    // The listing gives them newest first, in the order written.
+    const listed = await t.app.myLearningEvents(student);
+    expect(listed.ok && listed.events.map((event) => [event.itemId, event.correct])).toEqual(
+      [...ids].reverse().flatMap((id) => [
+        [id, true],
+        [id, false],
+      ]),
+    );
   });
 
   test("only the first answer to a question on a day counts: redoing it at “certain” after seeing the solution changes nothing", async () => {

@@ -103,7 +103,7 @@ export async function recordError(
     join content_item item on item.id = event.item_id
     where event.account_id = ${wrong.accountId} and event.kind = 'answer'
       and item.type = ${wrong.itemType} and event.id <> ${wrong.eventId}
-    order by event.created_at desc, event.id
+    order by event.created_at desc, event.seq desc
     limit ${MEDIAN_WINDOW}
   `;
   const type = defaultErrorType({
@@ -190,6 +190,9 @@ type EntryRow = {
   type: ErrorType;
   chosen: boolean;
   created_at: Date;
+  /** The instant of the entry's event and, as text, its sequence number. */
+  event_at: Date;
+  seq: string;
   item_id: string;
   programme_version_id: string;
   subject: string;
@@ -199,13 +202,15 @@ export function errorOperations({ sql, clock }: AppDeps): ErrorOperations {
   /** Every entry of one student's log, newest first. */
   const entriesOf = (accountId: string) => sql<EntryRow[]>`
     select entry.event_id, entry.type, entry.chosen, entry.created_at,
-      event.item_id, item.programme_version_id, version.subject
+      event.created_at as event_at, event.seq::text as seq, event.item_id,
+      item.programme_version_id,
+      version.subject
     from error_entry entry
     join learning_event event on event.id = entry.event_id
     join content_item item on item.id = event.item_id
     join programme_version version on version.id = item.programme_version_id
     where entry.account_id = ${accountId}
-    order by entry.created_at desc, entry.event_id
+    order by event.created_at desc, event.seq desc
   `;
 
   /** The codes of the nodes each item is tagged to. */
@@ -294,11 +299,17 @@ export function errorOperations({ sql, clock }: AppDeps): ErrorOperations {
       const setFor = async (type: ErrorType) => {
         // The most recent error of that type on each item of a followed
         // programme: entries come newest first.
-        const lastError = new Map<string, Date>();
+        // An event's place is its instant, then its sequence number: two
+        // events may carry the same instant. The map keeps the order of the
+        // entries.
+        const lastError = new Map<string, { at: Date; seq: bigint }>();
         for (const entry of entries) {
           if (entry.type !== type || lastError.has(entry.item_id)) continue;
           if (!followed.includes(entry.programme_version_id)) continue;
-          lastError.set(entry.item_id, entry.created_at);
+          lastError.set(entry.item_id, {
+            at: entry.event_at,
+            seq: BigInt(entry.seq),
+          });
         }
         if (lastError.size === 0) return [];
         // The nodes where that type of error occurred.
@@ -320,9 +331,18 @@ export function errorOperations({ sql, clock }: AppDeps): ErrorOperations {
         const candidates = served.filter((row) => !locked.has(row.item_id));
         if (candidates.length === 0) return [];
         const answered = await sql<
-          { item_id: string; last_correct: Date | null; today: boolean }[]
+          {
+            item_id: string;
+            last_correct: Date | null;
+            last_correct_seq: string | null;
+            today: boolean;
+          }[]
         >`
-          select item_id, max(created_at) filter (where correct) as last_correct,
+          select item_id,
+            (array_agg(created_at order by created_at desc, seq desc)
+              filter (where correct))[1] as last_correct,
+            (array_agg(seq order by created_at desc, seq desc)
+              filter (where correct))[1]::text as last_correct_seq,
             bool_or(created_at >= ${parisMidnight(parisDay(now))}) as today
           from learning_event
           where account_id = ${student.id}
@@ -336,13 +356,19 @@ export function errorOperations({ sql, clock }: AppDeps): ErrorOperations {
         // last error. The missed items come first, the most recent error
         // first; then the other items of those nodes, in the order of their
         // refs, unless they were answered correctly in the last seven days.
-        const isMissed = (itemId: string) =>
-          lastError.has(itemId) && !correctSince(itemId, lastError.get(itemId)!);
+        const isMissed = (itemId: string) => {
+          const error = lastError.get(itemId);
+          if (!error) return false;
+          const correct = history.get(itemId);
+          if (!correct?.last_correct || correct.last_correct_seq === null) return true;
+          const gap = correct.last_correct.getTime() - error.at.getTime();
+          return gap < 0 || (gap === 0 && BigInt(correct.last_correct_seq) < error.seq);
+        };
+        const newestFirst = [...lastError.keys()];
         const missed = candidates
           .filter((row) => isMissed(row.item_id))
           .sort(
-            (a, b) =>
-              lastError.get(b.item_id)!.getTime() - lastError.get(a.item_id)!.getTime(),
+            (a, b) => newestFirst.indexOf(a.item_id) - newestFirst.indexOf(b.item_id),
           );
         const recent = new Date(now.getTime() - RECENTLY_CORRECT_MS);
         const others = candidates.filter(

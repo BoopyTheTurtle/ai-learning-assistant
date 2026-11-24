@@ -1073,7 +1073,7 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
           : await sql<{ item_version_id: string; reason: string; created_at: Date }[]>`
               select item_version_id, reason, created_at from item_flag
               where item_version_id in ${sql(flaggedVersions)}
-              order by created_at, id
+              order by created_at, seq
             `;
       const items = rows.map(
         (row): ReviewItem => ({
@@ -1255,19 +1255,31 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
       if (typeof itemId !== "string" || !isUuid(itemId)) {
         return { ok: false, reason: "not-found" };
       }
-      // The date is kept: the flags sent before it no longer count towards
-      // pulling the item again.
-      const [done] = await sql<{ id: string }[]>`
-        update content_item
-        set withdrawn_at = null, withdrawn_by = null,
-          withdrawn_by_email = null, withdrawn_reason = null,
-          reinstated_at = ${clock.now()}
-        where id = ${itemId} and withdrawn_at is not null
-        returning id
-      `;
-      if (done) return { ok: true };
-      const [item] = await sql`select 1 from content_item where id = ${itemId}`;
-      return { ok: false, reason: item ? "not-withdrawn" : "not-found" };
+      const now = clock.now();
+      return sql.begin(async (tx) => {
+        // Locked first: a flag being sent waits, or is seen below.
+        const [item] = await tx<{ withdrawn_at: Date | null }[]>`
+          select withdrawn_at from content_item where id = ${itemId} for update
+        `;
+        if (!item) return { ok: false, reason: "not-found" } as const;
+        if (item.withdrawn_at === null) {
+          return { ok: false, reason: "not-withdrawn" } as const;
+        }
+        // The date is kept, and the item's last flag: the flags sent up to
+        // it no longer count towards pulling the item again, even one that
+        // carries the same instant.
+        await tx`
+          update content_item
+          set withdrawn_at = null, withdrawn_by = null,
+            withdrawn_by_email = null, withdrawn_reason = null,
+            reinstated_at = ${now},
+            reinstated_flag_seq = coalesce(
+              (select max(seq) from item_flag where item_id = ${itemId}), 0
+            )
+          where id = ${itemId}
+        `;
+        return { ok: true } as const;
+      });
     },
 
     async itemHistory(sessionToken, itemId) {

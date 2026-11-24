@@ -705,6 +705,46 @@ describe("back in circulation", () => {
     ]);
   });
 
+  test("flags sent at the very instant of the reinstatement, before it, do not count again", async () => {
+    const itemId = await pulled();
+
+    // The clock has not moved since the three flags.
+    expect(await t.app.reinstateItem(reviewer, itemId)).toEqual({ ok: true });
+
+    const [d, e, f] = await students(3, "autre");
+    await flaggedBy(itemId, [d!, e!]);
+    expect(await isServed(itemId, student)).toBe(true);
+    await flaggedBy(itemId, [f!]);
+    expect(await listed({ withdrawn: true })).toMatchObject([{ id: itemId, flagCount: 6 }]);
+  });
+
+  test("flags sent at the same instant are listed in the order they were sent", async () => {
+    const one = await approved(recall("r1"));
+    const two = await approved(recall("r2"));
+    const [a, b, c] = await students(3);
+    const reasons = ["Premier signalement.", "Deuxième signalement.", "Troisième signalement."];
+    for (const itemId of [one, two]) {
+      for (const [index, session] of [a!, b!, c!].entries()) {
+        await flaggedBy(itemId, [session], reasons[index]);
+      }
+    }
+
+    for (const itemId of [one, two]) {
+      const [version] = await flagsOf(itemId);
+      expect(version!.flags.map((flag) => flag.reason)).toEqual(reasons);
+    }
+    const queue = await t.app.flagQueue(reviewer);
+    expect(queue.ok && queue.items.map((item) => item.flags.map((flag) => flag.reason))).toEqual([
+      reasons,
+      reasons,
+    ]);
+    const items = await listed({ withdrawn: true });
+    expect(items.map((item) => item.flags.map((flag) => flag.reason))).toEqual([
+      reasons,
+      reasons,
+    ]);
+  });
+
   test("a pulled item comes back on the same version only when a reviewer reinstates it; its flags stay visible and one more flag does not pull it again", async () => {
     const itemId = await pulled();
     t.advance(minutes(30));
