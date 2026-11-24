@@ -24,6 +24,9 @@ Use npm. Node 24 runs the TypeScript scripts directly.
   `npx playwright install chromium`.
 - `npm run typecheck` runs `tsc --noEmit`.
 - `npm run db:migrate` applies `migrations/*.sql` to `DATABASE_URL`.
+- `npm run jobs:retention` runs the retention job once (`scripts/retention.ts`). Schedule
+  it daily. It needs `DATABASE_URL`, `BASE_URL`, and `EMAIL_TRANSPORT`, prints its counts
+  as JSON, and writes one stderr line when a warning or a deletion failed.
 
 Docker is not required; the tests start a real Postgres themselves. Set
 `TEST_DATABASE_URL` to use an existing server.
@@ -63,6 +66,23 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
   version served and writes one `learning_event` row per graded answer, in the
   transaction that closes the attempt. Later features read those events. A student has
   at most one open attempt per item, and every step re-checks the gate.
+- `src/server/checkpoint.ts` is the weekly checkpoint. `checkpoint-gate.ts` exports
+  `openCheckpointOf`: every operation that gives help or shows an answer, a correction,
+  or a worked solution calls it and refuses with `checkpoint-open`. A checkpoint answer
+  writes only itself; `closeCheckpoint` writes the learning events (kind `checkpoint`,
+  unassisted, dated at each answer), the error entries, and the reschedules.
+  `accountForSession` closes a checkpoint past its time limit.
+- `src/server/jobs.ts` (`createJobs(deps)`) holds scheduled jobs behind their own entry
+  point. No page, action, or route imports it.
+- `src/server/account-data.ts` holds export and deletion. `removeAccount(tx, account)` is
+  the one place an account is deleted; call `forgetAddress(sql, email)` after that
+  transaction commits, never inside it. A new table with an account reference needs
+  `on delete cascade` or a delete in `removeAccount`, and a line in `exportMyData`.
+- A write that follows a model call can hit a foreign-key error when the account or
+  conversation was deleted meanwhile. Handle it with `isForeignKeyViolation` from
+  `model-gateway.ts`.
+- `/account` (export, deletion) is open to a student in any status; `/settings` needs an
+  active one.
 - `src/app/maths.tsx` exports `<Maths text>`, which renders the `$...$` formulas of
   official wording and item text with KaTeX on the server. Use it wherever such text is
   shown. No other file may use `dangerouslySetInnerHTML`.
@@ -117,8 +137,13 @@ Work test-first: one failing test, then the code that passes it.
   values worked out by hand.
 - Expected values come from the spec or a worked example, never from recomputing them
   the way the code does.
+- `t.jobs.runRetention()` runs the retention job. `t.tutorModel.hold(purpose)` returns a
+  release function, for making something happen while the model answers. Sessions last
+  30 days: a test that advances the clock further signs in again.
 - Browser tests in `e2e/` cover the main path of each feature once. The e2e database
-  persists between runs, so use unique addresses and keys (`Date.now()`).
+  persists between runs, so use unique addresses and keys (`Date.now()`). A spec that
+  loads a programme picks a subject no other spec uses (`llcer-specialite` belongs to
+  `checkpoint.spec.ts`). Next's route announcer has `role="alert"`: filter alerts by text.
 - Before finishing: `npm run typecheck`, `npm test`, and `npm run test:e2e` all pass.
 
 No production email transport exists yet. `EMAIL_TRANSPORT=file` is for development
