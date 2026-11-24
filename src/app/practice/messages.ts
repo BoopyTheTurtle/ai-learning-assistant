@@ -1,4 +1,11 @@
-import type { SubmitAnswerResult } from "../../server/app.ts";
+import type { Confidence, SubmitAnswerResult } from "../../server/app.ts";
+
+export const confidenceLabels: Record<Confidence, string> = {
+  1: "Je ne sais pas",
+  2: "Pas sûr",
+  3: "Assez sûr",
+  4: "Certain",
+};
 
 /** Why a confidence or an answer was not taken, as the pages name it. */
 export type PracticeRefusal =
@@ -20,6 +27,10 @@ export type MathsAnswerState = { error: PracticeRefusal | null };
 
 /**
  * Where a question is being answered, so that its forms come back there: the
- * practice page of a node, or the Today session.
+ * practice page of a node, the Today session, or the targeted set of a
+ * subject.
  */
-export type AttemptOrigin = { code: string; again: boolean } | "today";
+export type AttemptOrigin =
+  | { code: string; again: boolean }
+  | { set: string }
+  | "today";

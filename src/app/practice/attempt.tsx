@@ -1,21 +1,20 @@
 import Link from "next/link";
-import type { AttemptView, Confidence, Solution } from "../../server/app.ts";
-import { stateConfidence, submitAnswer } from "../actions.ts";
+import type { AttemptView, ErrorType } from "../../server/app.ts";
+import { chooseErrorType, stateConfidence, submitAnswer } from "../actions.ts";
+import { errorTypeLabels } from "../errors/labels.ts";
 import { Maths } from "../maths.tsx";
 import { AttemptFields } from "./attempt-fields.tsx";
 import { MathsAnswer } from "./maths-answer.tsx";
-import { practiceErrors, type AttemptOrigin, type PracticeRefusal } from "./messages.ts";
+import {
+  confidenceLabels,
+  practiceErrors,
+  type AttemptOrigin,
+  type PracticeRefusal,
+} from "./messages.ts";
 
 // One question as a student answers it: the confidence, the control that
 // fits the item, and the feedback. Shared by the practice page and the Today
 // session.
-
-const confidenceLabels: Record<Confidence, string> = {
-  1: "Je ne sais pas",
-  2: "Pas sûr",
-  3: "Assez sûr",
-  4: "Certain",
-};
 
 /** A tick or a cross, named for those who cannot see it. */
 function Verdict({ correct }: { correct: boolean }) {
@@ -44,13 +43,57 @@ function Verdict({ correct }: { correct: boolean }) {
 /** Where the link under the feedback leads. */
 type Next = { href: string; label: string };
 
+/**
+ * The cause the wrong answer is put down to: the one proposed, which the
+ * student keeps or changes, then the one they chose.
+ */
+function ErrorTypeForm({
+  attempt,
+  origin,
+  eventId,
+  error,
+}: {
+  attempt: string;
+  origin: AttemptOrigin;
+  eventId: string;
+  error: { type: ErrorType; chosen: boolean };
+}) {
+  return (
+    <form action={chooseErrorType} className="error-type">
+      <AttemptFields attempt={attempt} origin={origin} />
+      <input type="hidden" name="event" value={eventId} />
+      <p>
+        {error.chosen ? "Tu as classé cette erreur : " : "Cause proposée pour cette erreur : "}
+        <strong>{errorTypeLabels[error.type]}</strong>.
+      </p>
+      <div className="field">
+        <label htmlFor="error-type">
+          {error.chosen ? "Changer la cause de l'erreur" : "D'après toi, quelle est la cause ?"}
+        </label>
+        <select id="error-type" name="type" defaultValue={error.type}>
+          {(Object.keys(errorTypeLabels) as ErrorType[]).map((type) => (
+            <option key={type} value={type}>
+              {errorTypeLabels[type]}
+            </option>
+          ))}
+        </select>
+      </div>
+      <button type="submit" className="secondary">
+        Enregistrer la cause
+      </button>
+    </form>
+  );
+}
+
 function Feedback({
   attempt,
+  origin,
   result,
   next,
 }: {
   attempt: AttemptView;
-  result: { correct: boolean; solution: Solution };
+  origin: AttemptOrigin;
+  result: NonNullable<AttemptView["result"]>;
   next: Next;
 }) {
   const { correct, solution } = result;
@@ -84,6 +127,14 @@ function Feedback({
         <p>
           <strong>Explication :</strong> <Maths text={solution.explanation} />
         </p>
+      )}
+      {result.error && (
+        <ErrorTypeForm
+          attempt={attempt.id}
+          origin={origin}
+          eventId={result.eventId}
+          error={result.error}
+        />
       )}
       <p>
         <Link href={next.href} prefetch={false}>
@@ -243,7 +294,7 @@ export function AttemptPanel({
       {attempt.result === null ? (
         <AnswerControl attempt={attempt} origin={origin} />
       ) : (
-        <Feedback attempt={attempt} result={attempt.result} next={next} />
+        <Feedback attempt={attempt} origin={origin} result={attempt.result} next={next} />
       )}
     </>
   );

@@ -1,5 +1,11 @@
 import type { Sql } from "postgres";
-import type { Account, AccountStatus, Role } from "./app.ts";
+import type {
+  Account,
+  AccountStatus,
+  Profile,
+  Role,
+  StudentRefusal,
+} from "./app.ts";
 import type { Option, Speciality } from "./catalogue.ts";
 import type { Clock } from "./ports.ts";
 import { hashOf } from "./tokens.ts";
@@ -45,6 +51,21 @@ function statusOf(row: AccountRow, now: Date): AccountStatus {
     // A student who has turned 15 since sign-up consents alone.
     !consentsAlone(row.birth_year!, row.birth_month!, now);
   return awaitsParent ? "awaiting-parent" : "active";
+}
+
+/** An active student with a profile. */
+export type Student = Account & { profile: Profile };
+
+/** The active student behind the session, or why there is none. */
+export async function activeStudent(
+  sql: Sql,
+  clock: Clock,
+  sessionToken: string | undefined,
+): Promise<Student | StudentRefusal["reason"]> {
+  const account = await accountForSession(sql, clock, sessionToken);
+  if (!account) return "not-signed-in";
+  if (account.status !== "active" || !account.profile) return "not-active";
+  return account as Student;
 }
 
 /** The account behind a live session, or null. */

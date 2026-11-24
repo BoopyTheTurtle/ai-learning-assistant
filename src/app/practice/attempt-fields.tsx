@@ -13,6 +13,8 @@ export function AttemptFields({
       <input type="hidden" name="attempt" value={attempt} />
       {origin === "today" ? (
         <input type="hidden" name="today" value="1" />
+      ) : "set" in origin ? (
+        <input type="hidden" name="set" value={origin.set} />
       ) : (
         <>
           <input type="hidden" name="code" value={origin.code} />

@@ -2,6 +2,7 @@ import type { Sql } from "postgres";
 import type { Option, Speciality } from "./catalogue.ts";
 import { chainOperations } from "./chains.ts";
 import { contentOperations } from "./content.ts";
+import { errorOperations } from "./errors.ts";
 import { examSpecOperations } from "./exam-spec.ts";
 import { learnerOperations } from "./learner.ts";
 import type { Clock, EmailSender, MathsChecker } from "./ports.ts";
@@ -325,6 +326,92 @@ export type App = {
   myLearningEvents(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; events: LearningEvent[] } | StudentRefusal>;
+
+  /**
+   * Changes the type of one of the caller's own wrong answers in their error
+   * log. An answer that was correct has no entry to change.
+   */
+  setErrorType(
+    sessionToken: string | undefined,
+    eventId: string,
+    type: string,
+  ): Promise<
+    | { ok: true }
+    | StudentRefusal
+    | { ok: false; reason: "not-found" | "invalid-type" }
+  >;
+  /**
+   * The caller's error log: for each subject, the error types by how often
+   * they occur, the most frequent first and ties in the order of the seven
+   * types; and the twenty most recent entries, newest first.
+   */
+  errorLog(sessionToken: string | undefined): Promise<
+    | {
+        ok: true;
+        /** The subject with the most errors first. */
+        subjects: {
+          subject: string;
+          total: number;
+          /** Only the types that occurred. */
+          counts: { type: ErrorType; count: number }[];
+        }[];
+        recent: ErrorLogEntry[];
+      }
+    | StudentRefusal
+  >;
+  /**
+   * Up to ten questions against the student's most frequent error type in a
+   * subject, among those the gate serves them now and that are answered
+   * here: the items tagged to the nodes where that type of error occurred.
+   * The items answered wrongly come first, the oldest error first; then the
+   * other items of those nodes that the student has not answered correctly
+   * in the last seven days. Each is started with `startAttempt`.
+   */
+  targetedSet(
+    sessionToken: string | undefined,
+    subject: string,
+  ): Promise<
+    | {
+        ok: true;
+        /** The most frequent error type in the subject. */
+        type: ErrorType;
+        items: {
+          itemId: string;
+          nodes: string[];
+          /** True when the student made that type of error on this item. */
+          missed: boolean;
+          /** True once the student has answered it today (Paris time). */
+          answeredToday: boolean;
+        }[];
+      }
+    | StudentRefusal
+    | {
+        ok: false;
+        reason:
+          | "unknown-subject"
+          /** No wrong answer yet in this subject. */
+          | "no-errors";
+      }
+  >;
+  /**
+   * Stated confidence against results: for each level, the graded answers
+   * given at it, how many were correct, and what that says. A completed
+   * chain has no confidence and is left out.
+   */
+  calibration(sessionToken: string | undefined): Promise<
+    | {
+        ok: true;
+        levels: {
+          confidence: Confidence;
+          answers: number;
+          correct: number;
+          /** From 0 to 1; null without an answer. */
+          share: number | null;
+          verdict: CalibrationVerdict;
+        }[];
+      }
+    | StudentRefusal
+  >;
 
   /**
    * The codes of the nodes with, on them or beneath them, at least one
@@ -773,8 +860,52 @@ export type AttemptView = {
   /** The answer of a recall item, once confidence is stated. */
   revealed: string | null;
   /** Null until the answer is graded. */
-  result: { correct: boolean; solution: Solution } | null;
+  result: {
+    correct: boolean;
+    solution: Solution;
+    /** The learning event of the answer: names it to `setErrorType`. */
+    eventId: string;
+    /** The entry of the error log, for an incorrect answer. */
+    error: { type: ErrorType; chosen: boolean } | null;
+  } | null;
 };
+
+/** The cause a wrong answer is put down to. */
+export type ErrorType =
+  | "concept"
+  | "method-choice"
+  | "procedure"
+  | "calculation"
+  | "misread-question"
+  | "written-expression"
+  | "time";
+
+/** One wrong answer in the student's error log. */
+export type ErrorLogEntry = {
+  /** The learning event of the wrong answer. */
+  eventId: string;
+  itemId: string;
+  /** The subject of the item's programme. */
+  subject: string;
+  /** The nodes the item is tagged to, by code. */
+  nodes: string[];
+  type: ErrorType;
+  /** False while the type is the one the app proposed. */
+  chosen: boolean;
+  at: Date;
+};
+
+/**
+ * - `overconfident`: sure, and wrong too often.
+ * - `underconfident`: unsure, and right most of the time.
+ * - `calibrated`: neither, over enough answers.
+ * - `not-enough-data`: fewer than ten answers at this level.
+ */
+export type CalibrationVerdict =
+  | "overconfident"
+  | "underconfident"
+  | "calibrated"
+  | "not-enough-data";
 
 /** A worked-example chain a student may start. */
 export type ChainSummary = {
@@ -1331,6 +1462,7 @@ export function createApp(deps: AppDeps): App {
     ...contentOperations(deps),
     ...practiceOperations(deps),
     ...chainOperations(deps),
+    ...errorOperations(deps),
     ...learnerOperations(deps),
     ...examSpecOperations(deps),
     ...reviewOperations(deps),

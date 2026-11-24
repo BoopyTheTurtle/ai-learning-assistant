@@ -388,3 +388,37 @@ h1:focus,
 .chain-stage .state {
   white-space: normal;
 }
+
+/* The cause of a wrong answer, under the feedback. */
+.error-type {
+  margin: 0.75rem 0;
+  padding-top: 0.25rem;
+  border-top: 1px solid #c8c8c8;
+}
+
+ol.ranking {
+  padding-left: 1.5rem;
+}
+
+ol.ranking li {
+  margin: 0.25rem 0;
+}
+
+/* A table wider than a phone scrolls inside its own box. */
+.table-scroll {
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+th,
+td {
+  padding: 0.375rem 0.5rem;
+  border: 1px solid #767676;
+  text-align: left;
+  vertical-align: top;
+}

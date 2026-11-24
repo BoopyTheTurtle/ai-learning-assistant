@@ -330,16 +330,23 @@ const practicePath = (form: FormData) =>
   `/practice/${encodeURIComponent(String(form.get("code") ?? ""))}`;
 
 /**
- * The page the form was shown on: the Today session, or the practice page
- * of a node. A flag, never a path taken from the form.
+ * The page the form was shown on: the Today session, the targeted set of a
+ * subject, or the practice page of a node. A flag or one path segment, never
+ * a path taken from the form.
  */
 const answeringPath = (form: FormData) =>
-  form.get("today") ? "/today" : practicePath(form);
+  form.get("today")
+    ? "/today"
+    : form.get("set")
+      ? `/errors/set/${encodeURIComponent(String(form.get("set")))}`
+      : practicePath(form);
 
 /** Back to the attempt the form was about, with the reason it was refused. */
 function backToAttempt(form: FormData, error?: string): never {
   const query = new URLSearchParams({ attempt: String(form.get("attempt") ?? "") });
-  if (form.get("again") && !form.get("today")) query.set("again", "1");
+  if (form.get("again") && !form.get("today") && !form.get("set")) {
+    query.set("again", "1");
+  }
   if (error) query.set("error", error);
   redirect(`${answeringPath(form)}?${query}`);
 }
@@ -354,6 +361,20 @@ export async function stateConfidence(form: FormData): Promise<void> {
   if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
   if (result.reason === "not-found") redirect(answeringPath(form));
   backToAttempt(form, result.reason);
+}
+
+/** Records the cause the student gives to their wrong answer. */
+export async function chooseErrorType(form: FormData): Promise<void> {
+  const result = await getApp().setErrorType(
+    await readSessionToken(),
+    String(form.get("event") ?? ""),
+    String(form.get("type") ?? ""),
+  );
+  if (!result.ok && (result.reason === "not-signed-in" || result.reason === "not-active")) {
+    redirect("/");
+  }
+  // Recorded or not, the attempt's page shows the entry as it stands.
+  backToAttempt(form);
 }
 
 /** The answer a practice form describes. The server checks it against the item. */

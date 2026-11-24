@@ -33,6 +33,9 @@ export default async function Home() {
             <Link href="/programme">Mon programme</Link>
           </p>
           <p>
+            <Link href="/errors">Mes erreurs</Link>
+          </p>
+          <p>
             <Link href="/settings">Réglages</Link>
           </p>
         </>

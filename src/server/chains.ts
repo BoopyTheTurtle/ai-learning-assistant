@@ -10,7 +10,7 @@ import type {
 } from "./app.ts";
 import { nodesUnder, servedVersions, type ServedRow } from "./content.ts";
 import { lockedItems } from "./learner.ts";
-import { activeStudent, type Student } from "./practice.ts";
+import { activeStudent, type Student } from "./accounts.ts";
 import { isNodeCode, isUuid, versionsFollowed } from "./programme.ts";
 import { reschedule } from "./review-schedule.ts";
 

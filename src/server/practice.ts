@@ -1,18 +1,16 @@
 import type postgres from "postgres";
 import type { Sql } from "postgres";
-import { accountForSession } from "./accounts.ts";
+import { activeStudent, type Student } from "./accounts.ts";
 import type {
-  Account,
   AnswerInput,
   App,
   AppDeps,
   AttemptView,
   Confidence,
+  ErrorType,
   ItemBody,
   LearningEvent,
-  Profile,
   Solution,
-  StudentRefusal,
 } from "./app.ts";
 import {
   choiceIndexFor,
@@ -22,6 +20,7 @@ import {
   shuffledChoices,
   type ServedRow,
 } from "./content.ts";
+import { recordError } from "./errors.ts";
 import { lockedItems, lockedNodes } from "./learner.ts";
 import type { Clock } from "./ports.ts";
 import { dueAmong, reschedule } from "./review-schedule.ts";
@@ -41,20 +40,7 @@ type PracticeOperations = Pick<
 /** Longer than any short answer; the maths checker itself stops at 200. */
 const MAX_ANSWER = 500;
 
-/** An active student with a profile. */
-export type Student = Account & { profile: Profile };
-
-/** The active student behind the session, or why there is none. */
-export async function activeStudent(
-  sql: Sql,
-  clock: Clock,
-  sessionToken: string | undefined,
-): Promise<Student | StudentRefusal["reason"]> {
-  const account = await accountForSession(sql, clock, sessionToken);
-  if (!account) return "not-signed-in";
-  if (account.status !== "active" || !account.profile) return "not-active";
-  return account as Student;
-}
+export type { Student };
 
 type ShortAnswerBody = Extract<ItemBody, { accept: unknown }>;
 
@@ -83,6 +69,11 @@ export type AttemptRow = ServedRow & {
   answered_at: Date | null;
   /** The verdict of the attempt's learning event; null until graded. */
   graded_correct: boolean | null;
+  /** The attempt's learning event; null until graded. */
+  event_id: string | null;
+  /** The entry of the error log, for an incorrect answer. */
+  error_type: ErrorType | null;
+  error_chosen: boolean | null;
 };
 
 /**
@@ -143,12 +134,15 @@ export function attemptStore(sql: Sql, clock: Clock) {
   /** An attempt joined to the version it was opened on and to its verdict. */
   const attemptQuery = sql`
     select attempt.id as attempt_id, attempt.started_at, attempt.confidence,
-      attempt.answered_at, event.correct as graded_correct, version.*,
+      attempt.answered_at, event.correct as graded_correct,
+      event.id as event_id, error.type as error_type,
+      error.chosen as error_chosen, version.*,
       item.id as item_id, item.ref, item.type
     from attempt
     join content_item_version version on version.id = attempt.item_version_id
     join content_item item on item.id = attempt.item_id
     left join learning_event event on event.attempt_id = attempt.id
+    left join error_entry error on error.event_id = event.id
   `;
 
   /**
@@ -235,6 +229,11 @@ export function attemptViewOf(attempt: AttemptRow, accountId: string): AttemptVi
         : {
             correct: attempt.graded_correct,
             solution: solutionOf(attempt, accountId),
+            eventId: attempt.event_id!,
+            error:
+              attempt.error_type === null
+                ? null
+                : { type: attempt.error_type, chosen: attempt.error_chosen === true },
           },
   };
 }
@@ -509,7 +508,7 @@ export function practiceOperations({
           returning id
         `;
         if (!first) return "answered" as const;
-        await tx`
+        const [event] = await tx<{ id: string }[]>`
           insert into learning_event (account_id, item_id, item_version_id,
             attempt_id, kind, correct, confidence, duration_ms, self_graded,
             answer, created_at)
@@ -517,7 +516,19 @@ export function practiceOperations({
             ${attempt.attempt_id}, 'answer', ${graded.correct},
             ${attempt.confidence}, ${duration}, ${graded.selfGraded},
             ${tx.json(graded.answer)}, ${now})
+          returning id
         `;
+        // Each wrong answer gets its entry in the error log, with the event.
+        if (!graded.correct) {
+          await recordError(tx, {
+            eventId: event!.id,
+            accountId: student.id,
+            itemType: attempt.type,
+            answerInput: answerInputOf(attempt)!,
+            durationMs: duration,
+            at: now,
+          });
+        }
         // The answer also sets when the item is next reviewed. No operation
         // records a hint or a revealed solution yet: the event's defaults.
         await reschedule(tx, {
