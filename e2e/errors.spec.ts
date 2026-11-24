@@ -194,8 +194,8 @@ test("a student types two wrong answers by cause, reads the error log and the ca
     .filter({ has: studentPage.getByRole("heading", { name: `Programme ${key}` }) });
   await expect(subject).toContainText("2 erreurs");
   await expect(subject.locator("ol.ranking li")).toHaveText([
-    "Énoncé mal lu : 1 fois",
-    "Rédaction ou expression : 1 fois",
+    "Énoncé mal lu : 1 fois, dont 1 confirmée",
+    "Rédaction ou expression : 1 fois, dont 0 confirmée",
   ]);
   const recent = studentPage
     .locator("section")
@@ -213,7 +213,7 @@ test("a student types two wrong answers by cause, reads the error log and the ca
   ]);
   await expect(table.getByRole("row", { name: /Certain/ }).getByRole("cell")).toHaveText([
     "1",
-    /^0\s%$/,
+    /^0,0\s%$/,
     "Pas encore assez de réponses",
   ]);
   await expect(table.getByRole("row", { name: /Je ne sais pas/ }).getByRole("cell")).toHaveText([

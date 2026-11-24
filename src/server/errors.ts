@@ -12,7 +12,7 @@ import type {
   ItemType,
 } from "./app.ts";
 import { ANSWERED_TYPES, servedVersions } from "./content.ts";
-import { lockedItems } from "./learner.ts";
+import { firstAnswersOfDay, lockedItems } from "./learner.ts";
 import { parisDay, parisMidnight } from "./paris.ts";
 import { isUuid, versionsFollowed } from "./programme.ts";
 
@@ -37,6 +37,9 @@ export const ERROR_TYPES: readonly ErrorType[] = [
 
 const isErrorType = (value: unknown): value is ErrorType =>
   (ERROR_TYPES as readonly unknown[]).includes(value);
+
+/** The student's most recent answers to a type of item that make the median. */
+const MEDIAN_WINDOW = 50;
 
 /** An answer slower than this many times the student's median ran out of time. */
 const SLOW_FACTOR = 3;
@@ -80,8 +83,9 @@ export function defaultErrorType(answer: {
 
 /**
  * Server-internal. Writes the error entry of an incorrect answer. Call it in
- * the transaction that records the answer's learning event, before or after
- * the event of this answer is written: it is left out of the median.
+ * the transaction that records the answer's learning event: that event is
+ * left out of the median, which is taken over the student's fifty most
+ * recent answers to items of the same type.
  */
 export async function recordError(
   tx: TransactionSql,
@@ -99,6 +103,8 @@ export async function recordError(
     join content_item item on item.id = event.item_id
     where event.account_id = ${wrong.accountId} and event.kind = 'answer'
       and item.type = ${wrong.itemType} and event.id <> ${wrong.eventId}
+    order by event.created_at desc, event.id
+    limit ${MEDIAN_WINDOW}
   `;
   const type = defaultErrorType({
     answerInput: wrong.answerInput,
@@ -111,12 +117,21 @@ export async function recordError(
   `;
 }
 
-/** Error types by how often they occur, the most frequent first. */
-function ranked(types: ErrorType[]): { type: ErrorType; count: number }[] {
-  return ERROR_TYPES.map((type) => ({
-    type,
-    count: types.filter((entry) => entry === type).length,
-  }))
+/**
+ * Error types by how often they occur, the most frequent first, each with
+ * how many of its entries the student picked themselves.
+ */
+function ranked(
+  entries: { type: ErrorType; chosen: boolean }[],
+): { type: ErrorType; count: number; confirmed: number }[] {
+  return ERROR_TYPES.map((type) => {
+    const mine = entries.filter((entry) => entry.type === type);
+    return {
+      type,
+      count: mine.length,
+      confirmed: mine.filter((entry) => entry.chosen).length,
+    };
+  })
     .filter((entry) => entry.count > 0)
     // The sort is stable: equal counts stay in the order of ERROR_TYPES.
     .sort((a, b) => b.count - a.count);
@@ -234,10 +249,8 @@ export function errorOperations({ sql, clock }: AppDeps): ErrorOperations {
       const entries = await entriesOf(student.id);
       const subjects = [...new Set(entries.map((entry) => entry.subject))]
         .map((subject) => {
-          const types = entries
-            .filter((entry) => entry.subject === subject)
-            .map((entry) => entry.type);
-          return { subject, total: types.length, counts: ranked(types) };
+          const mine = entries.filter((entry) => entry.subject === subject);
+          return { subject, total: mine.length, counts: ranked(mine) };
         })
         .sort(
           (a, b) =>
@@ -270,89 +283,103 @@ export function errorOperations({ sql, clock }: AppDeps): ErrorOperations {
       const entries = (await entriesOf(student.id)).filter(
         (entry) => entry.subject === subject,
       );
-      const top = ranked(entries.map((entry) => entry.type))[0];
-      if (!top) return { ok: false, reason: "no-errors" };
+      const types = ranked(entries);
+      if (types.length === 0) return { ok: false, reason: "no-errors" };
       const now = clock.now();
       const followed = (await versionsFollowed(sql, student.profile, now)).map(
         (version) => version.id,
       );
-      // The oldest error of the top type on each item of a followed programme.
-      const missedAt = new Map<string, Date>();
-      for (const entry of entries) {
-        if (entry.type !== top.type) continue;
-        if (!followed.includes(entry.programme_version_id)) continue;
-        // Entries come newest first: the last one seen is the oldest.
-        missedAt.set(entry.item_id, entry.created_at);
-      }
-      const nothing = { ok: true as const, type: top.type, items: [] };
-      if (missedAt.size === 0) return nothing;
-      // The nodes where that type of error occurred.
-      const nodes = await sql<{ node_id: string }[]>`
-        select distinct node_id from content_item_node
-        where item_id in ${sql([...missedAt.keys()])}
-      `;
-      // Through the gate: approved, in circulation, pool open, answerable,
-      // and not locked.
-      const served = (
-        await servedVersions(sql, { under: nodes.map((row) => row.node_id) })
-      ).filter((row) => ANSWERED_TYPES.includes(row.type));
-      const locked = await lockedItems(
-        sql,
-        student.id,
-        followed,
-        served.map((row) => row.item_id),
-      );
-      const candidates = served.filter((row) => !locked.has(row.item_id));
-      if (candidates.length === 0) return nothing;
-      const ids = candidates.map((row) => row.item_id);
-      const answered = await sql<
-        { item_id: string; recently_correct: boolean; today: boolean }[]
-      >`
-        select item_id,
-          bool_or(correct and created_at > ${new Date(now.getTime() - RECENTLY_CORRECT_MS)})
-            as recently_correct,
-          bool_or(created_at >= ${parisMidnight(parisDay(now))}) as today
-        from learning_event
-        where account_id = ${student.id} and item_id in ${sql(ids)}
-        group by item_id
-      `;
-      const history = new Map(answered.map((row) => [row.item_id, row]));
-      // The items answered wrongly come first, the oldest error first; then
-      // the other items of those nodes, in the order of their refs, unless
-      // the student answered them correctly in the last seven days.
-      const missed = candidates
-        .filter((row) => missedAt.has(row.item_id))
-        .sort(
-          (a, b) =>
-            missedAt.get(a.item_id)!.getTime() - missedAt.get(b.item_id)!.getTime(),
+
+      /** The set against one type of error; empty when nothing can be served. */
+      const setFor = async (type: ErrorType) => {
+        // The most recent error of that type on each item of a followed
+        // programme: entries come newest first.
+        const lastError = new Map<string, Date>();
+        for (const entry of entries) {
+          if (entry.type !== type || lastError.has(entry.item_id)) continue;
+          if (!followed.includes(entry.programme_version_id)) continue;
+          lastError.set(entry.item_id, entry.created_at);
+        }
+        if (lastError.size === 0) return [];
+        // The nodes where that type of error occurred.
+        const nodes = await sql<{ node_id: string }[]>`
+          select distinct node_id from content_item_node
+          where item_id in ${sql([...lastError.keys()])}
+        `;
+        // Through the gate: approved, in circulation, pool open, answerable,
+        // and not locked.
+        const served = (
+          await servedVersions(sql, { under: nodes.map((row) => row.node_id) })
+        ).filter((row) => ANSWERED_TYPES.includes(row.type));
+        const locked = await lockedItems(
+          sql,
+          student.id,
+          followed,
+          served.map((row) => row.item_id),
         );
-      const others = candidates.filter(
-        (row) =>
-          !missedAt.has(row.item_id) && !history.get(row.item_id)?.recently_correct,
-      );
-      const set = [...missed, ...others].slice(0, TARGETED_SET_SIZE);
-      const codes = await nodeCodes(set.map((row) => row.item_id));
-      return {
-        ok: true,
-        type: top.type,
-        items: set.map((row) => ({
+        const candidates = served.filter((row) => !locked.has(row.item_id));
+        if (candidates.length === 0) return [];
+        const answered = await sql<
+          { item_id: string; last_correct: Date | null; today: boolean }[]
+        >`
+          select item_id, max(created_at) filter (where correct) as last_correct,
+            bool_or(created_at >= ${parisMidnight(parisDay(now))}) as today
+          from learning_event
+          where account_id = ${student.id}
+            and item_id in ${sql(candidates.map((row) => row.item_id))}
+          group by item_id
+        `;
+        const history = new Map(answered.map((row) => [row.item_id, row]));
+        const correctSince = (itemId: string, since: Date) =>
+          (history.get(itemId)?.last_correct?.getTime() ?? -Infinity) > since.getTime();
+        // An item is still missed until it is answered correctly after its
+        // last error. The missed items come first, the most recent error
+        // first; then the other items of those nodes, in the order of their
+        // refs, unless they were answered correctly in the last seven days.
+        const isMissed = (itemId: string) =>
+          lastError.has(itemId) && !correctSince(itemId, lastError.get(itemId)!);
+        const missed = candidates
+          .filter((row) => isMissed(row.item_id))
+          .sort(
+            (a, b) =>
+              lastError.get(b.item_id)!.getTime() - lastError.get(a.item_id)!.getTime(),
+          );
+        const recent = new Date(now.getTime() - RECENTLY_CORRECT_MS);
+        const others = candidates.filter(
+          (row) => !isMissed(row.item_id) && !correctSince(row.item_id, recent),
+        );
+        const set = [...missed, ...others].slice(0, TARGETED_SET_SIZE);
+        const codes = await nodeCodes(set.map((row) => row.item_id));
+        return set.map((row) => ({
           itemId: row.item_id,
           nodes: codes.get(row.item_id) ?? [],
-          missed: missedAt.has(row.item_id),
+          missed: isMissed(row.item_id),
           answeredToday: history.get(row.item_id)?.today ?? false,
-        })),
+        }));
       };
+
+      // The most frequent type first; when it has nothing left to serve, the
+      // next one that has.
+      for (const { type } of types) {
+        const items = await setFor(type);
+        if (items.length > 0) return { ok: true, type, items };
+      }
+      return { ok: true, type: types[0]!.type, items: [] };
     },
 
     async calibration(sessionToken) {
       const student = await activeStudent(sql, clock, sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
-      // Only answers given with a stated confidence: a completed chain has none.
+      // The same evidence as the learner model reads: the first answer to
+      // an item on a day. Answering again once the solution was shown says
+      // nothing of the student's judgement. Only answers given with a
+      // stated confidence: a completed chain has none.
       const rows = await sql<{ confidence: Confidence; answers: number; correct: number }[]>`
+        with evidence as (${firstAnswersOfDay(sql, student.id)})
         select confidence, count(*)::int as answers,
           (count(*) filter (where correct))::int as correct
-        from learning_event
-        where account_id = ${student.id} and confidence is not null
+        from evidence
+        where confidence is not null
         group by confidence
       `;
       return {

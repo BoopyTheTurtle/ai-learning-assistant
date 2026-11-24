@@ -405,8 +405,12 @@ export type App = {
         subjects: {
           subject: string;
           total: number;
-          /** Only the types that occurred. */
-          counts: { type: ErrorType; count: number }[];
+          /**
+           * Only the types that occurred. `confirmed` counts the entries
+           * whose type the student picked; the others still carry the type
+           * the app proposed.
+           */
+          counts: { type: ErrorType; count: number; confirmed: number }[];
         }[];
         recent: ErrorLogEntry[];
       }
@@ -416,9 +420,12 @@ export type App = {
    * Up to ten questions against the student's most frequent error type in a
    * subject, among those the gate serves them now and that are answered
    * here: the items tagged to the nodes where that type of error occurred.
-   * The items answered wrongly come first, the oldest error first; then the
+   * The items still missed come first, the most recent error first: an item
+   * is missed until it is answered correctly after its last error. Then the
    * other items of those nodes that the student has not answered correctly
-   * in the last seven days. Each is started with `startAttempt`.
+   * in the last seven days. When the most frequent type has nothing to
+   * serve, the set is made for the next type that has. Each item is started
+   * with `startAttempt`.
    */
   targetedSet(
     sessionToken: string | undefined,
@@ -426,7 +433,7 @@ export type App = {
   ): Promise<
     | {
         ok: true;
-        /** The most frequent error type in the subject. */
+        /** The error type the set is made for. */
         type: ErrorType;
         items: {
           itemId: string;
@@ -448,8 +455,9 @@ export type App = {
   >;
   /**
    * Stated confidence against results: for each level, the graded answers
-   * given at it, how many were correct, and what that says. A completed
-   * chain has no confidence and is left out.
+   * given at it, how many were correct, and what that says. Only the first
+   * answer to an item on a day (Paris time) counts, as for mastery. A
+   * completed chain has no confidence and is left out.
    */
   calibration(sessionToken: string | undefined): Promise<
     | {

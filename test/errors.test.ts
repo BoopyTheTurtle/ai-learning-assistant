@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { ErrorType, ProfileInput } from "../src/server/app.ts";
+import { percentOf } from "../src/app/errors/labels.ts";
 import { calibrationVerdict, defaultErrorType } from "../src/server/errors.ts";
 import { createTestApp, days, signIn, type TestApp } from "./harness.ts";
 
@@ -256,7 +257,7 @@ describe("one typed entry for each wrong answer", () => {
         {
           subject: "maths-specialite",
           total: 1,
-          counts: [{ type: "concept", count: 1 }],
+          counts: [{ type: "concept", count: 1, confirmed: 0 }],
         },
       ],
       recent: [
@@ -309,17 +310,17 @@ describe("the type proposed for a wrong answer", () => {
   });
 
   test.each([
-    ["a maths short answer", maths, "calculation"],
-    ["a text short answer", text, "written-expression"],
-    ["a QCM", qcm, "concept"],
-    ["a recall question", recall, "concept"],
-  ] as const)("a wrong answer to %s is put down to %s", async (_name, make, type) => {
+    ["a maths short answer", "calculation", maths],
+    ["a text short answer", "written-expression", text],
+    ["a QCM", "concept", qcm],
+    ["a recall question", "concept", recall],
+  ] as const)("a wrong answer to %s is put down to %s", async (_name, type, make) => {
     const itemId = await approved(make("i1"));
 
     const attempt = await answer(itemId, { right: false });
 
     expect(attempt.result!.error).toEqual({ type, chosen: false });
-    expect((await log()).subjects[0]!.counts).toEqual([{ type, count: 1 }]);
+    expect((await log()).subjects[0]!.counts).toEqual([{ type, count: 1, confirmed: 0 }]);
   });
 
   test("a wrong answer more than three times slower than the student's median for that type of item is put down to time", async () => {
@@ -517,20 +518,35 @@ describe("the error log", () => {
         subject: "maths-specialite",
         total: 6,
         counts: [
-          { type: "procedure", count: 2 },
-          { type: "time", count: 2 },
-          { type: "concept", count: 1 },
-          { type: "calculation", count: 1 },
+          { type: "procedure", count: 2, confirmed: 2 },
+          { type: "time", count: 2, confirmed: 2 },
+          { type: "concept", count: 1, confirmed: 1 },
+          { type: "calculation", count: 1, confirmed: 1 },
         ],
       },
       {
         subject: "physique-chimie-specialite",
         total: 2,
         counts: [
-          { type: "method-choice", count: 1 },
-          { type: "written-expression", count: 1 },
+          { type: "method-choice", count: 1, confirmed: 1 },
+          { type: "written-expression", count: 1, confirmed: 1 },
         ],
       },
+    ]);
+  });
+
+  test("each type says how many of its entries the student confirmed, and how many are still the proposed default", async () => {
+    const ids = await approvedAll(numbered(4, maths));
+    // Three proposed as calculation: one confirmed, two left as proposed.
+    // A fourth moved to another type by the student.
+    await wrong(ids[0]!, "calculation");
+    await wrong(ids[1]!);
+    await wrong(ids[2]!);
+    await wrong(ids[3]!, "misread-question");
+
+    expect((await log()).subjects[0]!.counts).toEqual([
+      { type: "calculation", count: 3, confirmed: 1 },
+      { type: "misread-question", count: 1, confirmed: 1 },
     ]);
   });
 
@@ -601,7 +617,7 @@ describe("the targeted set", () => {
     }
   });
 
-  test("the set holds the items of the nodes where the top error type occurred: the missed ones first, oldest error first, then the others not answered correctly in the last seven days", async () => {
+  test("the set holds the items of the nodes where the top error type occurred: the missed ones first, most recent error first, then the others not answered correctly in the last seven days", async () => {
     const [m1, m2, o1, o2, o3, x1, withdrawn] = await approvedAll([
       maths("t-m1", ["AN.1.C1"]),
       maths("t-m2", ["AN.1.C2"]),
@@ -638,8 +654,8 @@ describe("the targeted set", () => {
       ok: true,
       type: "procedure",
       items: [
-        { itemId: m2, nodes: ["AN.1.C2"], missed: true, answeredToday: true },
         { itemId: m1, nodes: ["AN.1.C1"], missed: true, answeredToday: true },
+        { itemId: m2, nodes: ["AN.1.C2"], missed: true, answeredToday: true },
         { itemId: o1, nodes: ["AN.1.C1"], missed: false, answeredToday: false },
         // Correct eight days ago: back in the set. o3, correct yesterday, is not.
         { itemId: o2, nodes: ["AN.1.C1"], missed: false, answeredToday: false },
@@ -669,7 +685,7 @@ describe("the targeted set", () => {
     });
   });
 
-  test("the set stops at ten items", async () => {
+  test("the set stops at ten items; once one of them is answered correctly, the eleventh comes within reach", async () => {
     const ids = await approvedAll(numbered(12, qcm));
     await wrong(ids[11]!);
 
@@ -679,6 +695,66 @@ describe("the targeted set", () => {
       ids[11],
       ...ids.slice(0, 9),
     ]);
+
+    await answer(ids[0]!, { right: true });
+
+    const after = await set();
+    expect(after.ok && after.items.map((item) => item.itemId)).toEqual([
+      ids[11],
+      ...ids.slice(1, 10),
+    ]);
+  });
+
+  test("a missed item leaves the set once it is answered correctly after its last error, and returns with a new error", async () => {
+    const [a, b] = await approvedAll([qcm("a"), qcm("b")]);
+    await wrong(a!);
+    t.advance(60_000);
+    await wrong(b!);
+    t.advance(60_000);
+
+    await answer(a!, { right: true });
+
+    // Answered correctly since: no longer missed, and too recent to return
+    // as another item of the node.
+    expect(await set()).toEqual({
+      ok: true,
+      type: "concept",
+      items: [{ itemId: b, nodes: ["AN.1.C1"], missed: true, answeredToday: true }],
+    });
+
+    t.advance(60_000);
+    await wrong(a!);
+    const again = await set();
+    expect(again.ok && again.items.map((item) => [item.itemId, item.missed])).toEqual([
+      [a, true],
+      [b, true],
+    ]);
+  });
+
+  test("when the most frequent type has nothing left to serve, the set is made for the next type that has", async () => {
+    const [p1, p2, c1] = await approvedAll([
+      qcm("p1", ["AN.1.C1"]),
+      qcm("p2", ["AN.1.C1"]),
+      qcm("c1", ["AN.2.C1"]),
+    ]);
+    await wrong(p1!, "procedure");
+    await wrong(p2!, "procedure");
+    await wrong(c1!, "time");
+    expect(await set()).toMatchObject({ ok: true, type: "procedure" });
+
+    // Both items of the notion are pulled by a reviewer.
+    await t.app.withdrawItem(reviewer, p1!, "Erreur");
+    await t.app.withdrawItem(reviewer, p2!, "Erreur");
+
+    expect(await set()).toEqual({
+      ok: true,
+      type: "time",
+      items: [{ itemId: c1, nodes: ["AN.2.C1"], missed: true, answeredToday: true }],
+    });
+
+    // With nothing to serve for any type, the set is empty under the top type.
+    await t.app.withdrawItem(reviewer, c1!, "Erreur");
+    expect(await set()).toEqual({ ok: true, type: "procedure", items: [] });
   });
 
   test("an item whose node is now locked is left out of the set", async () => {
@@ -802,6 +878,49 @@ describe("calibration", () => {
       share: 0.9,
       verdict: "underconfident",
     });
+  });
+
+  test("only the first answer to a question on a day counts: redoing it at “certain” after seeing the solution changes nothing", async () => {
+    const itemId = await approved(qcm("q1"));
+    await answer(itemId, { right: false, confidence: 2 });
+    const first = await t.app.calibration(student);
+
+    // The solution was shown; the student answers again, sure this time.
+    await answer(itemId, { right: true, confidence: 4 });
+    await answer(itemId, { right: true, confidence: 4 });
+
+    expect(await t.app.calibration(student)).toEqual(first);
+    expect(first.ok && first.levels.map((level) => [level.answers, level.correct])).toEqual([
+      [0, 0],
+      [1, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+
+    // The next day is another day: its first answer counts.
+    t.advance(days(1));
+    await answer(itemId, { right: true, confidence: 4 });
+    const next = await t.app.calibration(student);
+    expect(next.ok && next.levels.map((level) => [level.answers, level.correct])).toEqual([
+      [0, 0],
+      [1, 0],
+      [0, 0],
+      [1, 1],
+    ]);
+  });
+
+  // The share as the table prints it: one decimal, a French comma.
+  test.each([
+    [39, 49, "79,6 %"],
+    [8, 10, "80,0 %"],
+    [7, 10, "70,0 %"],
+    [0, 3, "0,0 %"],
+    [3, 3, "100,0 %"],
+    [1, 3, "33,3 %"],
+    [2, 3, "66,7 %"],
+    [0, 0, "—"],
+  ])("%i correct of %i reads %s", (correct, answers, shown) => {
+    expect(percentOf(correct, answers)).toBe(shown);
   });
 
   test("a completed chain, which has no confidence, is left out of calibration", async () => {

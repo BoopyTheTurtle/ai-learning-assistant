@@ -132,6 +132,26 @@ function* upFrom(tree: Tree, id: string): Generator<NodeRow> {
 }
 
 /**
+ * Server-internal. The answers of one student that count as evidence: only
+ * the first answer to an item on a calendar day in Paris. Answering the same
+ * question again that day is practice, and would otherwise inflate what is
+ * measured. The one selection the mastery formula and the calibration table
+ * both read; use it as a subquery.
+ */
+export const firstAnswersOfDay = (sql: Sql, accountId: string) => sql`
+  select distinct on (
+      event.item_id,
+      (event.created_at at time zone 'Europe/Paris')::date
+    ) event.id, event.item_id, event.correct, event.confidence,
+    event.hint_level, event.assisted, event.solution_revealed, event.created_at
+  from learning_event event
+  where event.account_id = ${accountId}
+  order by event.item_id,
+    (event.created_at at time zone 'Europe/Paris')::date,
+    event.created_at, event.id
+`;
+
+/**
  * The answers that count for each node of the tree, oldest first. An answer
  * counts for the node its item is tagged to and for every node above it: a
  * chapter gathers its notions. The one place that reads learning events for
@@ -155,26 +175,7 @@ async function evidenceOn(
       solution_revealed: boolean;
     }[]
   >`
-    with evidence as (
-      -- Only the first answer to an item on a calendar day in Paris counts:
-      -- answering the same question again that day is practice, and would
-      -- otherwise inflate mastery.
-      select distinct on (
-          event.item_id,
-          (event.created_at at time zone 'Europe/Paris')::date
-        ) event.id, event.item_id, event.correct, event.hint_level,
-        event.assisted, event.solution_revealed, event.created_at
-      from learning_event event
-      where event.account_id = ${accountId}
-        and exists (
-          select 1 from content_item_node tag
-          where tag.item_id = event.item_id
-            and tag.node_id in ${sql([...tree.keys()])}
-        )
-      order by event.item_id,
-        (event.created_at at time zone 'Europe/Paris')::date,
-        event.created_at, event.id
-    )
+    with evidence as (${firstAnswersOfDay(sql, accountId)})
     select event.id as event_id, tag.node_id, event.correct,
       event.hint_level, event.assisted, event.solution_revealed
     from evidence event

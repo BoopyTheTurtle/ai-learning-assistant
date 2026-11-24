@@ -11,6 +11,17 @@ export const errorTypeLabels: Record<ErrorType, string> = {
   time: "Manque de temps",
 };
 
+/**
+ * A share of correct answers as the calibration table prints it: one
+ * decimal and a French comma, so that 39 of 49 reads 79,6 % and is seen to
+ * be under 80 %.
+ */
+export function percentOf(correct: number, answers: number): string {
+  if (answers === 0) return "—";
+  const tenths = Math.round((correct * 1000) / answers);
+  return `${Math.floor(tenths / 10)},${tenths % 10}\u00a0%`;
+}
+
 export const verdictLabels: Record<CalibrationVerdict, string> = {
   overconfident: "Trop confiant : tu te trompes plus souvent que tu ne le penses",
   underconfident: "Pas assez confiant : tu réussis plus souvent que tu ne le penses",

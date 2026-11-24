@@ -5,16 +5,11 @@ import { getApp } from "../../server/runtime.ts";
 import { Maths } from "../maths.tsx";
 import { confidenceLabels } from "../practice/messages.ts";
 import { readSessionToken } from "../session.ts";
-import { errorTypeLabels, verdictLabels } from "./labels.ts";
+import { errorTypeLabels, percentOf, verdictLabels } from "./labels.ts";
 
 const day = new Intl.DateTimeFormat("fr-FR", {
   dateStyle: "medium",
   timeZone: "Europe/Paris",
-});
-
-const percent = new Intl.NumberFormat("fr-FR", {
-  style: "percent",
-  maximumFractionDigits: 0,
 });
 
 const plural = (count: number, one: string, many: string) =>
@@ -65,9 +60,15 @@ export default async function Errors() {
               {subject.counts.map((entry) => (
                 <li key={entry.type}>
                   <strong>{errorTypeLabels[entry.type]}</strong> : {plural(entry.count, "fois", "fois")}
+                  , dont {entry.confirmed} confirmée{entry.confirmed > 1 ? "s" : ""}
                 </li>
               ))}
             </ol>
+            <p className="hint">
+              « Confirmée » : tu as choisi la cause toi-même. Les autres erreurs portent
+              la cause proposée automatiquement : vérifie-la après chaque erreur pour que
+              ce classement dise vrai.
+            </p>
             <p>
               {/* Opening the page starts a question: never ahead of the click. */}
               <Link
@@ -133,7 +134,7 @@ export default async function Errors() {
                 <tr key={level.confidence}>
                   <th scope="row">{confidenceLabels[level.confidence]}</th>
                   <td>{level.answers}</td>
-                  <td>{level.share === null ? "—" : percent.format(level.share)}</td>
+                  <td>{percentOf(level.correct, level.answers)}</td>
                   <td>{verdictLabels[level.verdict]}</td>
                 </tr>
               ))}
