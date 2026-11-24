@@ -6,6 +6,7 @@ import { learnerOperations } from "./learner.ts";
 import type { Clock, EmailSender, MathsChecker } from "./ports.ts";
 import { practiceOperations } from "./practice.ts";
 import { profileOperations } from "./profile.ts";
+import { reviewOperations } from "./reviews.ts";
 import { programmeOperations } from "./programme.ts";
 import { roleOperations } from "./roles.ts";
 import { signInOperations } from "./sign-in.ts";
@@ -335,6 +336,8 @@ export type App = {
         ok: true;
         /** The bac session the exam specs were read for. */
         sessionYear: number;
+        /** How many reviews are due now: as many as `dueItems` lists. */
+        reviewsDue: number;
         subjects: SubjectProgress[];
       }
     | StudentRefusal
@@ -349,10 +352,75 @@ export type App = {
     sessionToken: string | undefined,
     document: unknown,
   ): Promise<SaveExamSpecsResult>;
+  /**
+   * The reviews an active student has due now, the oldest first: the items
+   * whose date has come and that would still be served to them.
+   */
+  dueItems(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; items: DueItem[] } | StudentRefusal>;
+  /**
+   * The student's own review schedule; also what the tests observe. Every
+   * item the caller has answered, and no one else's, the soonest due first.
+   */
+  mySchedule(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; items: ScheduledItem[] } | StudentRefusal>;
+
+  /**
+   * Reviewer or admin. The parameters of review scheduling: the days before
+   * a written exam in which every item falls due once.
+   */
+  reviewSettings(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; finalWindowDays: number } | AdminRefusal>;
+  /**
+   * Admin only. Changes the final window, from 1 to 120 whole days. Every
+   * due date follows it from then on, those of earlier answers included.
+   */
+  setReviewSettings(
+    sessionToken: string | undefined,
+    change: { finalWindowDays: number },
+  ): Promise<
+    { ok: true } | AdminRefusal | { ok: false; reason: "invalid-window" }
+  >;
+
   /** Reviewer or admin. Every exam spec, by session then subject. */
   listExamSpecs(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; specs: ExamSpec[] } | AdminRefusal>;
+};
+
+/** An item whose review has fallen due. */
+export type DueItem = {
+  itemId: string;
+  type: ItemType;
+  programmeId: string;
+  /** The codes of the nodes it is tagged to. */
+  nodes: string[];
+  dueAt: Date;
+  /** Calendar days in Paris since the due date; 0 on the day. */
+  overdueDays: number;
+};
+
+/** When one item is next to be reviewed, and what the scheduler holds on it. */
+export type ScheduledItem = {
+  itemId: string;
+  /**
+   * The date the student is held to: the scheduler's proposal, brought in
+   * by the exam of their session and by a wrong answer.
+   */
+  dueAt: Date;
+  /** The date the scheduler proposed. */
+  proposedDueAt: Date;
+  /** In days: how long the memory lasts. */
+  stability: number;
+  /** From 1, easiest, to 10. */
+  difficulty: number;
+  /** How many graded answers the schedule rests on. */
+  reps: number;
+  /** How many times a known item was forgotten. */
+  lapses: number;
 };
 
 /** The rules of one subject's written exam at one bac session. */
@@ -893,5 +961,6 @@ export function createApp(deps: AppDeps): App {
     ...practiceOperations(deps),
     ...learnerOperations(deps),
     ...examSpecOperations(deps),
+    ...reviewOperations(deps),
   };
 }

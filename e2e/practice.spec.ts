@@ -363,4 +363,10 @@ test("a student states confidence, answers a QCM, a text, a maths, and a recall 
   );
   await expect(node("Suites et récurrence")).toContainText("Verrouillé");
   await noOverflow(studentPage);
+
+  // Every answer was scheduled for a later day: nothing is due yet.
+  await studentPage.getByRole("link", { name: "Aucune révision en attente" }).click();
+  await expect(studentPage.getByRole("heading", { name: "Mes révisions" })).toBeVisible();
+  await expect(studentPage.getByText("Aucune révision à faire pour l'instant")).toBeVisible();
+  await noOverflow(studentPage);
 });

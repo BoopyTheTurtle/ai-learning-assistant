@@ -50,7 +50,7 @@ const states: Record<NodeState, { symbol: string; label: string; meaning: string
   due: {
     symbol: "↻",
     label: "À revoir",
-    meaning: "une révision est à faire",
+    meaning: "une révision est arrivée à échéance",
   },
 };
 
@@ -334,12 +334,22 @@ export default async function ProgrammeMap() {
     getApp().progress(session),
   ]);
   if (!map.ok || !nodes.ok || !progress.ok) redirect("/");
+  const waiting = progress.reviewsDue;
   const practisable = new Set(nodes.codes);
   const programmes = new Map(map.subjects.map((programme) => [programme.id, programme]));
 
   return (
     <>
       <h1>Mon programme</h1>
+      <p>
+        <Link href="/reviews" prefetch={false}>
+          {waiting === 0
+            ? "Aucune révision en attente"
+            : waiting === 1
+              ? "1 révision t'attend"
+              : `${waiting} révisions t'attendent`}
+        </Link>
+      </p>
       {progress.subjects.length === 0 ? (
         <p>
           Aucun programme n&apos;est encore disponible pour tes enseignements.

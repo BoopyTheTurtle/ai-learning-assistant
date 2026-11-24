@@ -2,16 +2,17 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { Role, SetRoleResult } from "../../server/app.ts";
 import { getApp } from "../../server/runtime.ts";
-import { setRole } from "../actions.ts";
+import { setReviewSettings, setRole } from "../actions.ts";
 import { readSessionToken } from "../session.ts";
 
-type Refusal = Extract<SetRoleResult, { ok: false }>["reason"];
+type Refusal = Extract<SetRoleResult, { ok: false }>["reason"] | "invalid-window";
 
 const errors: Partial<Record<Refusal, string>> = {
   "unknown-account":
     "Aucun compte avec cette adresse. La personne doit d'abord se connecter une fois.",
   "last-admin": "Impossible : c'est le dernier administrateur.",
   "invalid-role": "Ce rôle n'existe pas.",
+  "invalid-window": "La fenêtre finale doit compter de 1 à 120 jours entiers.",
 };
 
 const roleLabels: Record<Role, string> = {
@@ -29,22 +30,24 @@ const dateTime = new Intl.DateTimeFormat("fr-FR", {
 export default async function Admin({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; done?: string }>;
+  searchParams: Promise<{ error?: string; done?: string; window?: string }>;
 }) {
   const session = await readSessionToken();
-  const [staff, history] = await Promise.all([
+  const [staff, history, reviews] = await Promise.all([
     getApp().listStaff(session),
     getApp().roleHistory(session),
+    getApp().reviewSettings(session),
   ]);
-  if (!staff.ok || !history.ok) redirect("/");
+  if (!staff.ok || !history.ok || !reviews.ok) redirect("/");
 
-  const { error, done } = await searchParams;
+  const { error, done, window: windowSaved } = await searchParams;
   const message = error ? errors[error as Refusal] : undefined;
 
   return (
     <>
       <h1>Administration</h1>
       {done && <p role="status">Le rôle est enregistré.</p>}
+      {windowSaved === "saved" && <p role="status">La fenêtre finale est enregistrée.</p>}
       {message && (
         <p className="error" role="alert">
           {message}
@@ -77,6 +80,29 @@ export default async function Admin({
           </select>
         </div>
         <button type="submit">Enregistrer</button>
+      </form>
+
+      <h2>Révisions avant l&apos;épreuve</h2>
+      <p className="muted">
+        Dans les derniers jours avant l&apos;épreuve écrite d&apos;une matière,
+        chaque question revient au moins une fois. Le changement vaut pour les
+        réponses à venir.
+      </p>
+      <form action={setReviewSettings}>
+        <div className="field">
+          <label htmlFor="finalWindowDays">Fenêtre finale, en jours (1 à 120)</label>
+          <input
+            id="finalWindowDays"
+            name="finalWindowDays"
+            type="number"
+            min={1}
+            max={120}
+            step={1}
+            defaultValue={reviews.finalWindowDays}
+            required
+          />
+        </div>
+        <button type="submit">Modifier la fenêtre</button>
       </form>
 
       <h2>Historique</h2>

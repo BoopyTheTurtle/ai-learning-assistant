@@ -90,6 +90,14 @@ export async function setRole(form: FormData): Promise<void> {
   );
 }
 
+export async function setReviewSettings(form: FormData): Promise<void> {
+  const result = await getApp().setReviewSettings(await readSessionToken(), {
+    finalWindowDays: Number(form.get("finalWindowDays")),
+  });
+  if (result.ok) redirect("/admin?window=saved");
+  redirect(result.reason === "invalid-window" ? "/admin?error=invalid-window" : "/");
+}
+
 /** Uploads are small JSON files; anything larger is not a programme. */
 const MAX_PROGRAMME_BYTES = 2_000_000;
 

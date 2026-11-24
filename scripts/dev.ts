@@ -8,12 +8,15 @@ import path from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
 import postgres from "postgres";
 import { migrate } from "../src/server/migrate.ts";
+import { stopPostgresOf } from "./local-postgres.ts";
 
 const port = process.env.PORT ?? "3000";
 let databaseUrl = process.env.DATABASE_URL;
 let stopDatabase = async () => {};
 let stopMathsChecker = () => {};
 let next: ChildProcess | undefined;
+let localDatabase = false;
+let checkerPid = 0;
 
 // Registered before anything starts, so that Ctrl-C during start-up stops
 // whatever is already running.
@@ -54,7 +57,18 @@ if (!databaseUrl) {
     onLog: () => {},
   });
   if (fresh) await pg.initialise();
-  stopDatabase = () => pg.stop();
+  // An earlier run that was ended by force may have left its server, or
+  // part of it, on the directory and on the port.
+  const left = await stopPostgresOf(databaseDir);
+  if (left.length > 0) {
+    console.warn(`Stopped what an earlier run left of the local database: ${left.join(", ")}.`);
+  }
+  // Asked to shut down, not ended by force as the package does on Windows,
+  // which can leave a backend behind holding the port.
+  stopDatabase = async () => {
+    await stopPostgresOf(databaseDir);
+  };
+  localDatabase = true;
   await pg.start();
   if (fresh) await pg.createDatabase("app");
   databaseUrl = `postgres://postgres:postgres@127.0.0.1:${pgPort}/app`;
@@ -166,6 +180,7 @@ if (!mathsCheckerUrl) {
       }
     });
     stopMathsChecker = () => stopTree(service);
+    checkerPid = service.pid ?? 0;
 
     const deadline = Date.now() + 60_000;
     let ready = false;
@@ -193,6 +208,22 @@ if (!mathsCheckerUrl) {
       "No maths-checker/.venv: the maths checker is not started, and maths answers will be refused as \"unavailable\". See maths-checker/README.md.",
     );
   }
+}
+
+// Should this script be ended by force, nothing above gets to stop what it
+// started: a watchdog of its own does, once this process is gone.
+if (localDatabase || checkerPid > 0) {
+  spawn(
+    process.execPath,
+    [
+      path.resolve("scripts/dev-watchdog.ts"),
+      "--detach",
+      String(process.pid),
+      localDatabase ? databaseDir : "-",
+      String(checkerPid),
+    ],
+    { stdio: "ignore", windowsHide: true },
+  ).unref();
 }
 
 next = spawn(

@@ -10,7 +10,9 @@ import type {
 } from "./app.ts";
 import { ANSWERED_TYPES, servedVersions, type ServedScope } from "./content.ts";
 import { examsOfSession } from "./exam-spec.ts";
+import { daysBetween, parisDay } from "./paris.ts";
 import { versionsFollowed } from "./programme.ts";
+import { dueServed } from "./review-schedule.ts";
 
 type LearnerOperations = Pick<App, "progress">;
 
@@ -105,20 +107,6 @@ export function stateOf(
   if (reviewDue) return "due";
   if (estimated.attempts === 0) return "untouched";
   return estimated.unassistedMastery >= SOLID ? "solid" : "shaky";
-}
-
-/**
- * WHERE REVIEW SCHEDULING PLUGS IN (issue #10). The ids of the nodes, among
- * those of the given programme versions, that have a review due at `now`.
- * No schedule exists yet, so nothing is ever due.
- */
-async function nodesWithReviewDue(
-  _sql: Sql,
-  _accountId: string,
-  _versionIds: string[],
-  _now: Date,
-): Promise<Set<string>> {
-  return new Set();
 }
 
 type NodeRow = {
@@ -325,12 +313,13 @@ const treeOf = (rows: NodeRow[]): Tree => new Map(rows.map((row) => [row.id, row
  * Server-internal. The learner model's reading of every node of the given
  * programme versions, for one student, by node id. It reads the student's
  * whole history on those versions: for the map, not for each question served.
+ * `dueNodeIds` names the nodes tagged by an item whose review is due.
  */
 export async function learnerNodes(
   sql: Sql,
   accountId: string,
   versionIds: string[],
-  now: Date,
+  dueNodeIds: Iterable<string> = [],
 ): Promise<Map<string, LearnerNode>> {
   const result = new Map<string, LearnerNode>();
   if (versionIds.length === 0) return result;
@@ -351,7 +340,11 @@ export async function learnerNodes(
   const unmet = unmetBy(links, (link) =>
     hasPassed(link, versionIds, measurable, evidence),
   );
-  const due = await nodesWithReviewDue(sql, accountId, versionIds, now);
+  // A review due on a notion shows on its chapter and its theme too.
+  const due = new Set<string>();
+  for (const id of dueNodeIds) {
+    for (const node of upFrom(tree, id)) due.add(node.id);
+  }
   for (const node of tree.values()) {
     const estimated = estimate(evidence.get(node.id) ?? []);
     const lockedBy = blockersOf(tree, unmet, node.id);
@@ -470,24 +463,12 @@ export async function lockedItems(
   return new Set(itemIds.filter((id) => !open.has(id)));
 }
 
-const DAY_MS = 24 * 60 * 60_000;
-
-/** The exams are sat in France: a day starts at midnight in Paris. */
-const parisDate = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "Europe/Paris",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
 /**
- * Calendar days from today to the date, written `YYYY-MM-DD`: 0 on the day,
- * null once it has passed.
+ * Calendar days in Paris from today to the date, written `YYYY-MM-DD`: 0 on
+ * the day, null once it has passed.
  */
 function daysUntil(date: string, now: Date): number | null {
-  // The Swedish locale writes a date YYYY-MM-DD.
-  const today = parisDate.format(now);
-  const days = Math.round((Date.parse(date) - Date.parse(today)) / DAY_MS);
+  const days = daysBetween(parisDay(now), date);
   return days >= 0 ? days : null;
 }
 
@@ -501,11 +482,25 @@ export function learnerOperations({ sql, clock }: AppDeps): LearnerOperations {
       }
       const now = clock.now();
       const versions = await versionsFollowed(sql, account.profile, now);
+      const versionIds = versions.map((version) => version.id);
+      // The reviews due are read once, for the map's state and for the count.
+      const due = await dueServed(
+        sql,
+        { id: account.id, sessionYear: account.profile.sessionYear },
+        versionIds,
+        now,
+      );
+      const waiting = await lockedItems(
+        sql,
+        account.id,
+        versionIds,
+        due.map((row) => row.itemId),
+      );
       const nodes = await learnerNodes(
         sql,
         account.id,
-        versions.map((version) => version.id),
-        now,
+        versionIds,
+        due.flatMap((row) => row.nodes.map((node) => node.id)),
       );
       const exams = await examsOfSession(
         sql,
@@ -571,7 +566,13 @@ export function learnerOperations({ sql, clock }: AppDeps): LearnerOperations {
           (b.coefficient ?? -1) - (a.coefficient ?? -1) ||
           (a.subject < b.subject ? -1 : a.subject > b.subject ? 1 : 0),
       );
-      return { ok: true, sessionYear: account.profile.sessionYear, subjects };
+      return {
+        ok: true,
+        sessionYear: account.profile.sessionYear,
+        // What the student could not start is not counted.
+        reviewsDue: due.length - waiting.size,
+        subjects,
+      };
     },
   };
 }

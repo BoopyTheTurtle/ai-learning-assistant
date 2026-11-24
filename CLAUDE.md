@@ -111,7 +111,10 @@ Work test-first: one failing test, then the code that passes it.
   `t.mathsChecker.calls` lists the checks asked for. Server tests never call the real
   service; the browser tests do.
 - Assert on what a student, reviewer, or admin can observe through the interface. Do
-  not query tables from a test, and do not test private functions.
+  not query tables from a test, and do not test private functions. One exception: a small
+  pure rule that the interface cannot exercise in every case (the mastery formula, the
+  exam-proximity cap, a rating table) may be exported and tested directly, with expected
+  values worked out by hand.
 - Expected values come from the spec or a worked example, never from recomputing them
   the way the code does.
 - Browser tests in `e2e/` cover the main path of each feature once. The e2e database

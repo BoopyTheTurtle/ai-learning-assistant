@@ -21,6 +21,7 @@ import {
   type ServedRow,
 } from "./content.ts";
 import { lockedItems, lockedNodes } from "./learner.ts";
+import { dueAmong, reschedule } from "./review-schedule.ts";
 import { isNodeCode, isRecord, isUuid, versionsFollowed } from "./programme.ts";
 
 type PracticeOperations = Pick<
@@ -361,6 +362,16 @@ export function practiceOperations({
       );
       const rows = answerable.filter((row) => !waiting.has(row.item_id));
       if (rows.length === 0) return { ok: false, reason: "locked" };
+      // A review that has fallen due comes before anything else, the
+      // oldest due first.
+      const [due] = await dueAmong(
+        sql,
+        { id: student.id, sessionYear: student.profile.sessionYear },
+        rows.map((row) => row.item_id),
+        clock.now(),
+      );
+      const dueRow = rows.find((row) => row.item_id === due);
+      if (dueRow) return open(student, dueRow, answerInputOf(dueRow)!);
       // The student's last answer to each item since midnight in Paris.
       const answered = await sql<{ item_id: string; last: Date }[]>`
         select item_id, max(created_at) as last from learning_event
@@ -457,6 +468,20 @@ export function practiceOperations({
             ${attempt.confidence}, ${duration}, ${graded.selfGraded},
             ${tx.json(graded.answer)}, ${now})
         `;
+        // The answer also sets when the item is next reviewed. No operation
+        // records a hint or a revealed solution yet: the event's defaults.
+        await reschedule(tx, {
+          accountId: student.id,
+          itemId: attempt.item_id,
+          graded: {
+            correct: graded.correct,
+            confidence: attempt.confidence!,
+            hintLevel: 0,
+            assisted: false,
+            solutionRevealed: false,
+          },
+          at: now,
+        });
         return "closed" as const;
       });
       if (closed === "withdrawn") return { ok: false, reason: "not-found" };

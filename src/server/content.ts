@@ -661,12 +661,14 @@ export const ANSWERED_TYPES: readonly ItemType[] = ["recall", "short-answer", "q
 export type ServedRow = VersionRow & { item_id: string; ref: string; type: ItemType };
 
 /**
- * Which items to look at: those tagged to one of the nodes, one item if it
- * belongs to one of the programme versions, or every item of the versions.
+ * Which items to look at: those tagged to one of the nodes, one item or some
+ * items if they belong to one of the programme versions, or every item of
+ * the versions.
  */
 export type ServedScope =
   | { under: string[] }
   | { itemId: string; versions: string[] }
+  | { itemIds: string[]; versions: string[] }
   | { versions: string[] };
 
 /**
@@ -681,8 +683,12 @@ export async function servedVersions(
 ): Promise<ServedRow[]> {
   const ids = "under" in scope ? scope.under : scope.versions;
   if (ids.length === 0) return [];
+  if ("itemIds" in scope && scope.itemIds.length === 0) return [];
   const within =
-    "under" in scope
+    "itemIds" in scope
+      ? sql`item.id in ${sql(scope.itemIds)}
+          and item.programme_version_id in ${sql(scope.versions)}`
+      : "under" in scope
       ? sql`exists (
           select 1 from content_item_node tag
           where tag.item_id = item.id and tag.node_id in ${sql(scope.under)}
