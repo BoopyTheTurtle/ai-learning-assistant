@@ -91,7 +91,7 @@ export function UsagePanel({
         </div>
         <div className="field">
           <label htmlFor="essayFeedbackPerWeek">
-            Corrections de devoirs rédigés par élève et par semaine (0 à 50)
+            Retours détaillés sur un texte rédigé, par élève et par semaine (0 à 50)
           </label>
           <input
             id="essayFeedbackPerWeek"
@@ -101,10 +101,15 @@ export function UsagePanel({
             max={50}
             step={1}
             defaultValue={limits.essayFeedbackPerWeek}
-            aria-describedby="later-hint"
+            aria-describedby="feedback-hint"
             required
           />
         </div>
+        <p className="hint" id="feedback-hint">
+          Un retour détaillé utilise le modèle le plus coûteux : il est donné quand
+          l&apos;élève envoie un texte rédigé d&apos;au moins 400 caractères. Au-delà de
+          la limite, la réponse vient du modèle courant, avec une note.
+        </p>
         <div className="field">
           <label htmlFor="grandOralPerWeek">
             Simulations de Grand oral par élève et par semaine (0 à 50)
@@ -122,8 +127,8 @@ export function UsagePanel({
           />
         </div>
         <p className="hint" id="later-hint">
-          Ces deux limites sont enregistrées dès maintenant ; elles s&apos;appliqueront
-          quand ces fonctions existeront.
+          Cette limite est enregistrée dès maintenant ; elle s&apos;appliquera quand les
+          simulations existeront.
         </p>
         <div className="field">
           <label htmlFor="monthlyCeilingEuros">Plafond mensuel de dépense d&apos;IA, en euros</label>

@@ -231,6 +231,7 @@ describe("the distress check", () => {
       horsProgramme: false,
       aiGenerated: false,
       safetyMessage: true,
+      incomplete: false,
       hintLevel: null,
       flagged: false,
       at: expect.any(Date),

@@ -8,7 +8,7 @@ import { readSessionToken } from "../session.ts";
 import { TutorChat } from "./chat.tsx";
 import { Helplines } from "./helplines.tsx";
 import { isTutorRefusal, tutorErrors, type TutorRefusal } from "./messages.ts";
-import { ReplyFlagForm } from "./reply-flag.tsx";
+import { ReplyView } from "./reply-view.tsx";
 
 export const metadata: Metadata = { title: "Tuteur · Assistant Terminale" };
 
@@ -25,15 +25,6 @@ type Query = {
 const isCode = (value: string | undefined): value is string =>
   value !== undefined && /^[A-Za-z0-9.-]{1,40}$/.test(value);
 
-/** What each level of help is, in words. Level 0: the tutor only asked for an attempt. */
-const levelLabels: Record<number, string> = {
-  0: "Aucune aide donnée pour l'instant : le tuteur attend ton essai",
-  1: "Aide de niveau 1 sur 4 : un coup de pouce",
-  2: "Aide de niveau 2 sur 4 : un rappel de la notion",
-  3: "Aide de niveau 3 sur 4 : l'étape suivante",
-  4: "Aide de niveau 4 sur 4 : la solution complète",
-};
-
 function Message({ message }: { message: TutorMessage }) {
   if (message.role === "student") {
     return (
@@ -43,43 +34,13 @@ function Message({ message }: { message: TutorMessage }) {
       </article>
     );
   }
-  if (message.safetyMessage) {
-    // The fixed wording for a student in distress: not a lesson reply, not
-    // written by the model, and shown as what matters most on the page.
-    return (
-      <article className="tutor-message tutor-safety">
-        <h2 className="tutor-who">Message important</h2>
-        <p className="content">{message.content}</p>
-      </article>
-    );
-  }
   return (
-    <article className="tutor-message tutor-reply">
-      <h2 className="tutor-who">Tuteur</h2>
-      <p className="ai-label">
-        {message.aiGenerated ? "Réponse générée par une IA" : "Message automatique"}
-      </p>
-      {message.hintLevel !== null && (
-        <p className="notion">
-          <strong>{levelLabels[message.hintLevel]}</strong>
-        </p>
-      )}
-      <p className="content">
-        <Maths text={message.content} />
-      </p>
-      {message.notion ? (
-        <p className="notion">
-          <strong>Notion du programme :</strong> <Maths text={message.notion.wording} />{" "}
-          <span className="muted">({message.notion.code})</span>
-        </p>
-      ) : (
-        <p className="notion">
-          <strong>Hors programme :</strong> cette réponse ne correspond à aucune notion
-          de ton programme.
-        </p>
-      )}
-      <ReplyFlagForm key={message.id} message={message.id} flagged={message.flagged} />
-    </article>
+    <ReplyView
+      reply={message}
+      notion={message.notion && <Maths text={message.notion.wording} />}
+    >
+      {message.safetyMessage ? message.content : <Maths text={message.content} />}
+    </ReplyView>
   );
 }
 
@@ -103,11 +64,19 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
     else if (found.reason === "not-signed-in") redirect("/sign-in");
     else if (found.reason === "not-active") redirect("/");
     else if ("id" in ref) redirect("/tutor");
-  } else {
-    const account = await app.currentAccount(session);
-    if (!account) redirect("/sign-in");
-    if (account.status !== "active" || !account.profile) redirect("/");
   }
+
+  // Whether the tutor answers at all, and how many messages are left today.
+  const allowance = await app.tutorAllowance(session);
+  if (!allowance.ok) redirect(allowance.reason === "not-signed-in" ? "/sign-in" : "/");
+  const closed: TutorRefusal | null =
+    allowance.tutor === "not-ready"
+      ? "tutor-not-ready"
+      : allowance.tutor === "off"
+        ? "tutor-off"
+        : allowance.tutor === "paused"
+          ? "tutor-paused"
+          : null;
 
   const attemptId = conversation?.attemptId ?? (conversation ? null : (query.attempt ?? null));
   const chainAttemptId =
@@ -133,20 +102,6 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
     statement = found.chain.item.title;
     backHref = `/chain/${encodeURIComponent(found.chain.item.id)}?attempt=${encodeURIComponent(chainAttemptId)}`;
   }
-
-  // Whether the tutor answers at all, and how many messages are left today.
-  const allowance = await app.tutorAllowance(session);
-  if (!allowance.ok) redirect(allowance.reason === "not-signed-in" ? "/sign-in" : "/");
-  const closed: TutorRefusal | null =
-    allowance.tutor === "not-ready"
-      ? "tutor-not-ready"
-      : allowance.tutor === "off"
-      ? "tutor-off"
-      : allowance.tutor === "paused"
-        ? "tutor-paused"
-        : allowance.remaining === 0
-          ? "daily-cap"
-          : null;
 
   const messages = conversation?.messages ?? [];
   return (
@@ -188,34 +143,30 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
           {tutorErrors[closed]}
         </p>
       ) : (
-        <p className="muted" id="tutor-allowance">
-          {allowance.remaining === 1
-            ? `Il te reste 1 message au tuteur aujourd'hui, sur ${allowance.perDay}.`
-            : `Il te reste ${allowance.remaining} messages au tuteur aujourd'hui, sur ${allowance.perDay}.`}
-        </p>
+        <TutorChat
+          // A conversation of its own for each one opened.
+          key={conversation?.id ?? `${attemptId} ${chainAttemptId}`}
+          conversationId={conversation?.id ?? null}
+          attemptId={attemptId}
+          chainAttemptId={chainAttemptId}
+          back={{
+            ...(query.from === "today" ? { from: "today" } : {}),
+            ...(isCode(query.code) ? { code: query.code } : {}),
+          }}
+          perDay={allowance.perDay}
+          remaining={allowance.remaining}
+          error={isTutorRefusal(query.error) ? query.error : null}
+        />
       )}
 
-      {!closed && <TutorChat
-        conversationId={conversation?.id ?? null}
-        attemptId={attemptId}
-        chainAttemptId={chainAttemptId}
-        back={{
-          ...(query.from === "today" ? { from: "today" } : {}),
-          ...(isCode(query.code) ? { code: query.code } : {}),
-        }}
-        messageCount={messages.length}
-        error={isTutorRefusal(query.error) ? query.error : null}
-      />}
-
-      {conversation && statement === null && (
-        <p>
-          <Link href="/tutor" prefetch={false}>
-            Nouvelle conversation
-          </Link>
-        </p>
-      )}
       {/* In every state of the tutor, whatever is shown above. */}
       <Helplines />
+      {statement === null && (
+        <p>
+          {/* A plain link: the page is loaded afresh, with nothing of this conversation. */}
+          <a href="/tutor">Nouvelle conversation</a>
+        </p>
+      )}
       <p>
         <Link href="/">Retour à l&apos;accueil</Link>
       </p>

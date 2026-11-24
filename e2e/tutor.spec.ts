@@ -172,6 +172,10 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
   await send.click();
   const replies = studentPage.locator("article.tutor-reply");
   await expect(replies.first()).toContainText("Réponse d'essai du tuteur.");
+  // It arrives inside a polite live region, for a screen reader.
+  await expect(
+    studentPage.locator('[aria-live="polite"] article.tutor-reply'),
+  ).toHaveCount(1);
   await expect(replies.first()).toContainText("Réponse générée par une IA");
   // Stored: the page now shows the notion the reply belongs to.
   await expect(studentPage).toHaveURL(/\/tutor\?conversation=/);
@@ -283,6 +287,24 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
   await expect(studentPage.getByText("Avant de répondre")).toBeVisible();
 
   expect(elsewhere).toEqual([]);
+
+  // The route answers this site's own pages only: the same request, said to
+  // come from another site, is refused before anything is read of it; and
+  // so is one that is not JSON.
+  const crossOrigin = await studentPage.request.post("/api/tutor", {
+    headers: { origin: "https://ailleurs.example", "content-type": "application/json" },
+    data: { message: "Les océans sont-ils un enjeu ?" },
+  });
+  expect(crossOrigin.status()).toBe(403);
+  const asForm = await studentPage.request.post("/api/tutor", {
+    form: { message: "Les océans sont-ils un enjeu ?" },
+  });
+  expect(asForm.status()).toBe(415);
+  const anonymous = await (await browser.newContext()).request.post("/api/tutor", {
+    headers: { "content-type": "application/json" },
+    data: { message: "Bonjour" },
+  });
+  expect(anonymous.status()).toBe(401);
 
   // Without JavaScript the same form posts to the server and the reply
   // appears whole.

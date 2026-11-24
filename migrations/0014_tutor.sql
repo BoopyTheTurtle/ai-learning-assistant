@@ -59,8 +59,12 @@ create index model_call_created on model_call (created_at);
 create table model_output (
   model_call_id uuid primary key references model_call (id) on delete cascade,
   account_id uuid not null references account (id) on delete cascade,
-  output text not null
+  output text not null,
+  -- Its own date: the purge of old outputs goes by it.
+  created_at timestamptz not null
 );
+
+create index model_output_created on model_output (created_at);
 
 create index model_output_account on model_output (account_id);
 
@@ -94,6 +98,9 @@ create table tutor_message (
   node_id uuid references node (id),
   hors_programme boolean not null default false,
   model_call_id uuid references model_call (id) on delete set null,
+  -- True for a reply that failed midway: what the student was shown of it
+  -- is kept, so that it can still be reported.
+  incomplete boolean not null default false,
   created_at timestamptz not null,
   -- Grounding, held by the database as well as the code: a reply names a
   -- notion or is marked hors programme.

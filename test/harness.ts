@@ -54,12 +54,13 @@ export type FakeTutorModel = {
   always(purpose: ModelPurpose, reply: ScriptedReply | string): void;
   /** Every call the app has made, oldest first, with what the model was shown. */
   calls: ModelRequest[];
+  /** The abort signal each call was given, in the same order. */
+  signals: (AbortSignal | undefined)[];
 };
 
 const MODEL_DEFAULTS: Record<ModelPurpose, string> = {
   explanation: "HORS-PROGRAMME\nRéponse d’essai.",
   "essay-feedback": "HORS-PROGRAMME\nRéponse d’essai.",
-  "proof-feedback": "HORS-PROGRAMME\nRéponse d’essai.",
   "attempt-check": "ESSAI",
   "distress-check": "RAS",
 };
@@ -148,9 +149,14 @@ export async function createTestApp(
       fixed.set(purpose, scriptOf(reply));
     },
     calls: [],
+    signals: [],
   };
-  async function* modelReply(request: ModelRequest): AsyncGenerator<ModelEvent> {
+  async function* modelReply(
+    request: ModelRequest,
+    call?: { signal?: AbortSignal },
+  ): AsyncGenerator<ModelEvent> {
     tutorModel.calls.push(structuredClone(request));
+    tutorModel.signals.push(call?.signal);
     const scripted = queued.get(request.purpose)?.shift() ??
       fixed.get(request.purpose) ?? { text: MODEL_DEFAULTS[request.purpose] };
     const model = scripted.model ?? `fake-${request.tier}`;

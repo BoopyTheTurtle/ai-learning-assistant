@@ -11,6 +11,16 @@ create table tutor_usage (
   primary key (account_id, day)
 );
 
+-- How many detailed feedbacks, on the stronger model, a student has had in
+-- one week, Paris time. Counted like the tutor messages of a day.
+create table feedback_usage (
+  account_id uuid not null references account (id) on delete cascade,
+  -- The Monday the week starts on, in Paris.
+  week date not null,
+  feedbacks int not null check (feedbacks >= 0),
+  primary key (account_id, week)
+);
+
 -- An account created while the month's AI spend is at 80% of the ceiling or
 -- more waits on a list until an admin admits it.
 alter table account

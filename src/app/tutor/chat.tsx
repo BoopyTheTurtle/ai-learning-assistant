@@ -1,12 +1,27 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { TutorOutcome } from "../../server/app.ts";
+import { useRef, useState, type FormEvent } from "react";
+import type { TutorOutcome, TutorReply } from "../../server/app.ts";
 import { askTutor } from "../actions.ts";
 import { isTutorRefusal, tutorErrors, type TutorRefusal } from "./messages.ts";
+import { ReplyView } from "./reply-view.tsx";
 
 type Line = { type: "text"; text: string } | { type: "done"; outcome: TutorOutcome };
+
+/** One message sent from this page, and what came back of it. */
+type Exchange = {
+  question: string;
+  /** What the model has written so far. */
+  streamed: string;
+  /** The stored reply, once the exchange is over; null when nothing was stored. */
+  reply: TutorReply | null;
+  over: boolean;
+};
+
+const allowanceText = (remaining: number, perDay: number) =>
+  remaining === 1
+    ? `Il te reste 1 message au tuteur aujourd'hui, sur ${perDay}.`
+    : `Il te reste ${remaining} messages au tuteur aujourd'hui, sur ${perDay}.`;
 
 /**
  * The message form of the tutor. It posts to the server's one entry point
@@ -14,13 +29,18 @@ type Line = { type: "text"; text: string } | { type: "done"; outcome: TutorOutco
  * of the conversation and the exercise, nothing else: the server decides what
  * the tutor may say. Without JavaScript the form posts to a server action
  * and the reply appears whole.
+ *
+ * Replies arrive inside a polite live region, so that a screen reader reads
+ * them as they come, and the final reply stays where it was streamed: the
+ * page is not refreshed under the reader.
  */
 export function TutorChat({
   conversationId,
   attemptId,
   chainAttemptId,
   back,
-  messageCount,
+  perDay,
+  remaining: remainingAtLoad,
   error,
 }: {
   conversationId: string | null;
@@ -28,22 +48,20 @@ export function TutorChat({
   chainAttemptId: string | null;
   /** Where the page came from, given back to the fallback action. */
   back: { from?: string; code?: string };
-  /** How many messages the page shows: the streamed copy goes once it grows. */
-  messageCount: number;
+  perDay: number;
+  remaining: number;
   error: TutorRefusal | null;
 }) {
-  const router = useRouter();
-  const [asked, setAsked] = useState<string | null>(null);
-  const [streamed, setStreamed] = useState("");
+  const [exchanges, setExchanges] = useState<Exchange[]>([]);
+  const [conversation, setConversation] = useState(conversationId);
+  const [remaining, setRemaining] = useState(remainingAtLoad);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<TutorRefusal | null>(error);
   const field = useRef<HTMLTextAreaElement>(null);
 
-  // The page now shows the stored exchange: the streamed copy has done its job.
-  useEffect(() => {
-    setAsked(null);
-    setStreamed("");
-  }, [messageCount]);
+  /** Changes the exchange in hand: the last one. */
+  const update = (change: (exchange: Exchange) => Exchange) =>
+    setExchanges((all) => all.map((exchange, index) => (index === all.length - 1 ? change(exchange) : exchange)));
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -51,8 +69,7 @@ export function TutorChat({
     if (busy || message.trim() === "") return;
     setBusy(true);
     setRefusal(null);
-    setAsked(message);
-    setStreamed("");
+    setExchanges((all) => [...all, { question: message, streamed: "", reply: null, over: false }]);
     let outcome: TutorOutcome | { ok: false; reason: TutorRefusal } = {
       ok: false,
       reason: "tutor-unavailable",
@@ -61,7 +78,12 @@ export function TutorChat({
       const response = await fetch("/api/tutor", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message, conversationId, attemptId, chainAttemptId }),
+        body: JSON.stringify({
+          message,
+          conversationId: conversation,
+          attemptId,
+          chainAttemptId,
+        }),
       });
       if (!response.ok || !response.body) {
         const refused: unknown = await response.json().catch(() => null);
@@ -78,8 +100,11 @@ export function TutorChat({
           for (const text of lines) {
             if (text === "") continue;
             const line = JSON.parse(text) as Line;
-            if (line.type === "text") setStreamed((soFar) => soFar + line.text);
-            else outcome = line.outcome;
+            if (line.type === "text") {
+              update((exchange) => ({ ...exchange, streamed: exchange.streamed + line.text }));
+            } else {
+              outcome = line.outcome;
+            }
           }
         }
       }
@@ -87,42 +112,55 @@ export function TutorChat({
       // The connection dropped: the message below says to try again.
     }
     setBusy(false);
-    if (!outcome.ok) {
-      setRefusal(outcome.reason);
-      setAsked(null);
-      setStreamed("");
+    const stored = outcome.ok ? outcome : "partial" in outcome ? (outcome.partial ?? null) : null;
+    if (stored) {
+      // Dates cross the wire as text: the reply is shown, not recomputed.
+      update((exchange) => ({ ...exchange, reply: stored.reply, over: true }));
+      setConversation(stored.conversationId);
+      // The address follows, so that a reload shows the stored conversation.
+      const query = new URLSearchParams({ conversation: stored.conversationId });
+      if (back.from) query.set("from", back.from);
+      if (back.code) query.set("code", back.code);
+      window.history.replaceState(null, "", `/tutor?${query}`);
+    }
+    if (outcome.ok) {
+      setRemaining(outcome.remaining);
+      if (field.current) field.current.value = "";
       return;
     }
-    if (field.current) field.current.value = "";
-    // The stored reply, with its formulas rendered, replaces the streamed one.
-    const query = new URLSearchParams({ conversation: outcome.conversationId });
-    if (back.from) query.set("from", back.from);
-    if (back.code) query.set("code", back.code);
-    router.replace(`/tutor?${query}`, { scroll: false });
-    router.refresh();
+    setRefusal(outcome.reason);
+    // Nothing was stored of it: the question goes back to the field only.
+    if (!stored) setExchanges((all) => all.slice(0, -1));
   }
 
+  const closed = remaining === 0;
   return (
     <>
-      {asked !== null && (
-        <>
-          <article className="tutor-message tutor-student">
-            <h2 className="tutor-who">Toi</h2>
-            <p className="content">{asked}</p>
-          </article>
-          {/* Only what the model writes is streamed: a message the server
-              wrote itself arrives whole, with the stored exchange. */}
-          {streamed.trim() !== "" && (
-            <article className="tutor-message tutor-reply" aria-busy={busy}>
-              <h2 className="tutor-who">Tuteur</h2>
-              <p className="ai-label">Réponse générée par une IA</p>
-              <p className="content" data-testid="streamed">
-                {streamed.trimStart()}
-              </p>
+      <div aria-live="polite" className="tutor-live">
+        {exchanges.map((exchange, index) => (
+          <div key={index}>
+            <article className="tutor-message tutor-student">
+              <h2 className="tutor-who">Toi</h2>
+              <p className="content">{exchange.question}</p>
             </article>
-          )}
-        </>
-      )}
+            {exchange.reply ? (
+              <ReplyView reply={exchange.reply} notion={exchange.reply.notion?.wording}>
+                {exchange.reply.content}
+              </ReplyView>
+            ) : (
+              exchange.streamed.trim() !== "" && (
+                // Only what the model writes is streamed: a message the
+                // server wrote itself arrives whole, with the outcome.
+                <article className="tutor-message tutor-reply" aria-busy={!exchange.over}>
+                  <h2 className="tutor-who">Tuteur</h2>
+                  <p className="ai-label">Réponse générée par une IA</p>
+                  <p className="content">{exchange.streamed.trimStart()}</p>
+                </article>
+              )
+            )}
+          </div>
+        ))}
+      </div>
       <p role="status" className={busy ? "muted" : "sr-only"}>
         {busy ? "Le tuteur écrit sa réponse…" : ""}
       </p>
@@ -131,32 +169,43 @@ export function TutorChat({
           {tutorErrors[refusal]}
         </p>
       )}
-      <form action={askTutor} onSubmit={send}>
-        {conversationId && <input type="hidden" name="conversation" value={conversationId} />}
-        {attemptId && <input type="hidden" name="attempt" value={attemptId} />}
-        {chainAttemptId && <input type="hidden" name="chain" value={chainAttemptId} />}
-        {back.from && <input type="hidden" name="from" value={back.from} />}
-        {back.code && <input type="hidden" name="code" value={back.code} />}
-        <div className="field">
-          <label htmlFor="tutor-message">Ton message</label>
-          <textarea
-            id="tutor-message"
-            name="message"
-            ref={field}
-            rows={4}
-            maxLength={2000}
-            aria-describedby="tutor-message-hint"
-            required
-          />
-        </div>
-        <p className="hint" id="tutor-message-hint">
-          2000 caractères au plus. Le tuteur est une IA : il peut se tromper. Signale
-          toute réponse fausse.
+      {closed ? (
+        <p role="status" className="countdown">
+          {tutorErrors["daily-cap"]}
         </p>
-        <button type="submit" disabled={busy}>
-          Envoyer
-        </button>
-      </form>
+      ) : (
+        <>
+          <p className="muted" id="tutor-allowance">
+            {allowanceText(remaining, perDay)}
+          </p>
+          <form action={askTutor} onSubmit={send}>
+            {conversation && <input type="hidden" name="conversation" value={conversation} />}
+            {attemptId && <input type="hidden" name="attempt" value={attemptId} />}
+            {chainAttemptId && <input type="hidden" name="chain" value={chainAttemptId} />}
+            {back.from && <input type="hidden" name="from" value={back.from} />}
+            {back.code && <input type="hidden" name="code" value={back.code} />}
+            <div className="field">
+              <label htmlFor="tutor-message">Ton message</label>
+              <textarea
+                id="tutor-message"
+                name="message"
+                ref={field}
+                rows={4}
+                maxLength={2000}
+                aria-describedby="tutor-message-hint"
+                required
+              />
+            </div>
+            <p className="hint" id="tutor-message-hint">
+              2000 caractères au plus. Le tuteur est une IA : il peut se tromper. Signale
+              toute réponse fausse.
+            </p>
+            <button type="submit" disabled={busy}>
+              Envoyer
+            </button>
+          </form>
+        </>
+      )}
     </>
   );
 }

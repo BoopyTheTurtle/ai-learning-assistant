@@ -2,7 +2,7 @@ import type { Sql, TransactionSql } from "postgres";
 import { activeStudent } from "./accounts.ts";
 import type { App, AppDeps, TutorSwitch, UsageLimits } from "./app.ts";
 import { liveDistressWording } from "./distress.ts";
-import { parisDay, parisMidnight } from "./paris.ts";
+import { addDays, parisDay, parisMidnight } from "./paris.ts";
 import type { EmailMessage } from "./ports.ts";
 import { isRecord } from "./programme.ts";
 import { staffFor } from "./roles.ts";
@@ -139,6 +139,47 @@ export async function reserveTutorMessage(
       await sql`
         update tutor_usage set messages = messages - 1
         where account_id = ${accountId} and day = ${day} and messages > 0
+      `;
+    },
+  };
+}
+
+/** The Monday of the week the instant falls in, in Paris, `YYYY-MM-DD`. */
+export function parisWeek(now: Date): string {
+  const day = parisDay(now);
+  // 0 for Sunday: Monday is six days back from it, and none from itself.
+  const weekday = new Date(Date.parse(day)).getUTCDay();
+  return addDays(day, -((weekday + 6) % 7));
+}
+
+/**
+ * Counts one detailed feedback against the student's week, unless the week
+ * is full: null then, and the caller answers on the cheaper model. One
+ * conditional statement, as for the day's messages.
+ */
+export async function reserveFeedback(
+  sql: Sql,
+  accountId: string,
+  now: Date,
+): Promise<{ release: () => Promise<void> } | null> {
+  const week = parisWeek(now);
+  const { essayFeedbackPerWeek: cap } = await usageLimits(sql);
+  if (cap < 1) return null;
+  const [row] = await sql<{ feedbacks: number }[]>`
+    insert into feedback_usage (account_id, week, feedbacks)
+    values (${accountId}, ${week}, 1)
+    on conflict (account_id, week) do update
+    set feedbacks = feedback_usage.feedbacks + 1
+    where feedback_usage.feedbacks < ${cap}
+    returning feedbacks
+  `;
+  if (!row) return null;
+  return {
+    // For a feedback that never reached the student: it is not counted.
+    release: async () => {
+      await sql`
+        update feedback_usage set feedbacks = feedbacks - 1
+        where account_id = ${accountId} and week = ${week} and feedbacks > 0
       `;
     },
   };

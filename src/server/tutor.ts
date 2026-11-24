@@ -21,7 +21,7 @@ import {
 import { flagReason } from "./flags.ts";
 import { modelGateway, whole, type GatewayOutcome } from "./model-gateway.ts";
 import type { ModelPurpose } from "./ports.ts";
-import { isRecord, isUuid, versionsFollowed } from "./programme.ts";
+import { isRecord, isUuid, versionsFollowed, type VersionRow } from "./programme.ts";
 import { staffFor } from "./roles.ts";
 import { chainStore } from "./chains.ts";
 import { exerciseOf, exercisePasted, type Exercise } from "./tutor-exercise.ts";
@@ -38,20 +38,28 @@ import {
   type HintLevel,
 } from "./tutor-ladder.ts";
 import {
+  cachedSystem,
   ESSAY_MAX_TOKENS,
+  FEEDBACK_CAP_NOTE,
   headerOf,
   HORS_PROGRAMME_POINTER,
   isEssayRequest,
+  isSubstantialWriting,
   MAX_HEADER,
   MAX_MESSAGE,
   readHeader,
   REPLY_MAX_TOKENS,
-  TUTOR_SYSTEM,
   tutorContext,
   type Header,
+  type OutlineNode,
 } from "./tutor-prompt.ts";
 import { retrieve, type Candidate } from "./tutor-retrieval.ts";
-import { budgetAt, remainingToday, reserveTutorMessage } from "./usage.ts";
+import {
+  budgetAt,
+  remainingToday,
+  reserveFeedback,
+  reserveTutorMessage,
+} from "./usage.ts";
 
 type TutorOperations = Pick<
   App,
@@ -156,6 +164,7 @@ type MessageRow = {
   hint_level: number | null;
   generated: boolean;
   safety: boolean;
+  incomplete: boolean;
   flagged: boolean;
   created_at: Date;
 };
@@ -171,6 +180,7 @@ const messageOf = (row: MessageRow): TutorMessage =>
         horsProgramme: row.hors_programme,
         aiGenerated: row.generated,
         safetyMessage: row.safety,
+        incomplete: row.incomplete,
         hintLevel: row.hint_level,
         flagged: row.flagged,
         at: row.created_at,
@@ -181,11 +191,41 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
   const gateway = modelGateway(deps);
   const chains = chainStore(deps);
 
+  // A signed-off programme never changes: its outline is read once.
+  const outlines = new Map<string, { title: string; outline: OutlineNode[] }>();
+  /** The themes and chapters of a programme version, in the order of its tree. */
+  const outlineOf = async (version: VersionRow | null) => {
+    if (!version) return null;
+    const known = outlines.get(version.id);
+    if (known) return known;
+    const rows = await sql<
+      { id: string; parent_id: string | null; code: string; wording: string; position: number }[]
+    >`
+      select id, parent_id, code, wording, position from node
+      where programme_version_id = ${version.id} and type in ('theme', 'chapter')
+      order by position, code
+    `;
+    const ids = new Set(rows.map((row) => row.id));
+    const outline: OutlineNode[] = [];
+    const walk = (parent: string | null, depth: number) => {
+      for (const row of rows) {
+        const under = row.parent_id !== null && ids.has(row.parent_id) ? row.parent_id : null;
+        if (under !== parent) continue;
+        outline.push({ code: row.code, wording: row.wording, depth });
+        walk(row.id, depth + 1);
+      }
+    };
+    walk(null, 0);
+    const built = { title: version.title, outline };
+    outlines.set(version.id, built);
+    return built;
+  };
+
   const messagesOf = async (conversationId: string) =>
     sql<MessageRow[]>`
       select message.id, message.role, message.content, node.code, node.wording,
         message.hors_programme, message.hint_level, message.generated,
-        message.safety, message.created_at,
+        message.safety, message.incomplete, message.created_at,
         exists (
           select 1 from tutor_reply_flag flag where flag.message_id = message.id
         ) as flagged
@@ -235,6 +275,8 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
      * alone, and the message carries the flag.
      */
     safety?: { wording: number | null };
+    /** True for a reply that failed midway: what was shown of it is kept. */
+    incomplete?: boolean;
   }): Promise<{ conversationId: string; reply: TutorReply }> => {
     const now = clock.now();
     const { student, exercise } = input;
@@ -272,11 +314,12 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       const [reply] = await tx<{ id: string }[]>`
         insert into tutor_message (conversation_id, role, content, node_id,
           hors_programme, model_call_id, hint_level, generated, safety,
-          distress_wording_version, created_at)
+          distress_wording_version, incomplete, created_at)
         values (${conversationId}, 'tutor', ${input.content},
           ${input.cited?.id ?? null}, ${input.cited === null && !safety},
           ${input.callId}, ${input.hintLevel}, ${input.callId !== null},
-          ${safety}, ${input.safety?.wording ?? null}, ${now})
+          ${safety}, ${input.safety?.wording ?? null}, ${input.incomplete === true},
+          ${now})
         returning id
       `;
       return {
@@ -292,6 +335,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
           horsProgramme: input.cited === null && !safety,
           aiGenerated: input.callId !== null,
           safetyMessage: safety,
+          incomplete: input.incomplete === true,
           hintLevel: input.hintLevel,
           flagged: false,
           at: now,
@@ -446,7 +490,8 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
   };
 
   return {
-    async askTutor(sessionToken, input) {
+    async askTutor(sessionToken, input, options) {
+      const signal = options?.signal;
       const student = await activeStudent(sql, clock, sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
       const fields = isRecord(input) ? input : {};
@@ -516,9 +561,11 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       const { tutor } = await budgetAt(sql, clock.now());
       if (tutor !== "on") return refuse(tutor === "off" ? "tutor-off" : "tutor-paused");
 
-      const followed = (await versionsFollowed(sql, student.profile, clock.now())).map(
-        (version) => version.id,
-      );
+      const versions = await versionsFollowed(sql, student.profile, clock.now());
+      const followed = versions.map((version) => version.id);
+      /** The programme a reply is about: that of its best candidate, or the student's first. */
+      const programmeOf = (found: Candidate[]) =>
+        versions.find((version) => version.id === found[0]?.programmeId) ?? versions[0] ?? null;
 
       // What the conversation is about: the one named, or else the one the
       // named exercise already has. Only these three fields are read.
@@ -591,11 +638,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       });
       const { candidates } = retrieved;
 
-      const purpose: ModelPurpose = isEssayRequest(message)
-        ? "essay-feedback"
-        : exercise?.proof
-          ? "proof-feedback"
-          : "explanation";
+      const wantsFeedback = isSubstantialWriting(message) || exercise?.examTask === true;
 
       // The message is counted against the student's day here: after
       // everything that can refuse it, and before any call to the model. It
@@ -622,6 +665,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
               context: "",
               messages: [{ role: "user", content: distressCheckInput(earlier, message) }],
               maxOutputTokens: DISTRESS_CHECK_MAX_TOKENS,
+              ...(signal ? { signal } : {}),
             }),
           );
           const verdict = check.ok ? readDistressCheck(check.text) : null;
@@ -664,6 +708,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
                 context: `ÉNONCÉ DE L'EXERCICE :\n${exercise.statement}`,
                 messages: [{ role: "user", content: message }],
                 maxOutputTokens: ATTEMPT_CHECK_MAX_TOKENS,
+                ...(signal ? { signal } : {}),
               }),
             );
             if (!check.ok) return { ok: false, reason: "tutor-unavailable" };
@@ -709,10 +754,22 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             }
           }
 
+          // Detailed feedback, on the stronger model, is for a substantial
+          // piece of the student's own writing and for exam-format tasks,
+          // within the week's allowance. Past it the reply comes from the
+          // cheaper model, with a note. The situation decides: nothing the
+          // message asks for does.
+          const feedback = wantsFeedback
+            ? await reserveFeedback(sql, student.id, clock.now())
+            : null;
+          const purpose: ModelPurpose = feedback ? "essay-feedback" : "explanation";
           const call = gateway.call({
             accountId: student.id,
             purpose,
-            system: TUTOR_SYSTEM,
+            // The cached part: the rules and the outline of the programme
+            // the question belongs to. The same text for every student of
+            // that programme.
+            system: cachedSystem(await outlineOf(programmeOf(candidates))),
             context: tutorContext({
               candidates,
               excerpts: retrieved.excerpts,
@@ -745,11 +802,12 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             ],
             // A request about an essay gets room for remarks and one
             // paragraph, never for a whole piece.
-            maxOutputTokens:
-              purpose === "essay-feedback" ? ESSAY_MAX_TOKENS : REPLY_MAX_TOKENS,
+            maxOutputTokens: isEssayRequest(message) ? ESSAY_MAX_TOKENS : REPLY_MAX_TOKENS,
+            ...(signal ? { signal } : {}),
           });
 
-          // The first line is the header: held back, read, never shown.
+          // The first line is the header: held back, read, never shown,
+          // whether it could be read or not.
           let pending = "";
           let header: Header | null = null;
           let headerRead = false;
@@ -775,7 +833,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             headerRead = true;
             if (lineEnd !== -1) {
               header = readHeader(pending.slice(0, lineEnd));
-              if (header) pending = pending.slice(lineEnd + 1);
+              if (header) pending = pending.slice(lineEnd + 1).trimStart();
             }
             show(pending);
           }
@@ -784,28 +842,59 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             if (!header) show(pending);
           }
           const written = body.replaceAll("\u0000", "").trim();
+
+          // The model proposes, the server decides. A reply is attached to
+          // the node the model names only if that node is one of the
+          // candidates looked up in the student's programme. When it names
+          // none that is valid, the server labels the reply with the best
+          // candidate only if the lookup found a strong match; a weak match
+          // is never a label of the server's choosing. Without a label, or
+          // when the model says so, the reply is hors programme.
+          const named =
+            header?.kind === "notion"
+              ? candidates.find(
+                  (entry) => entry.code.toLowerCase() === header.code.toLowerCase(),
+                )
+              : undefined;
+          const cited =
+            header?.kind === "hors-programme"
+              ? null
+              : (named ?? (candidates[0]?.strong ? candidates[0] : null));
+
           if (!outcome.ok || written === "") {
-            // The level was raised for help that never reached the student:
-            // it goes back. Once anything was shown, it stays.
-            if (body === "") await undo();
-            return { ok: false, reason: "tutor-unavailable" };
+            // No whole reply: the detailed feedback is not counted.
+            await feedback?.release();
+            if (written === "") {
+              // The level was raised for help that never reached the
+              // student: it goes back. Once anything was shown, it stays.
+              await undo();
+              return { ok: false, reason: "tutor-unavailable" };
+            }
+            // The reply failed midway. What the student was shown is kept,
+            // marked incomplete, so that it can still be reported.
+            out.close();
+            const partial = await store({
+              student,
+              conversation,
+              exercise: bound ? exercise : null,
+              message,
+              content: written,
+              cited,
+              callId: outcome.callId,
+              hintLevel: level,
+              incomplete: true,
+            });
+            return { ok: false, reason: "tutor-unavailable", partial };
           }
 
-          // The model proposes, the server decides. A reply is attached to a
-          // node only if that node is one of the candidates looked up in the
-          // student's programme; a code from anywhere else falls back to the
-          // best candidate. Without a candidate, or when the model says so,
-          // the reply is hors programme and carries the pointer back.
-          const cited =
-            candidates.length === 0 || header?.kind === "hors-programme"
-              ? null
-              : ((header && candidates.find((entry) => entry.code === header.code)) ??
-                candidates[0]!);
           let content = written;
-          if (cited === null) {
-            out.push(`\n\n${HORS_PROGRAMME_POINTER}`);
-            content = `${written}\n\n${HORS_PROGRAMME_POINTER}`;
-          }
+          const add = (text: string) => {
+            out.push(`\n\n${text}`);
+            content = `${content}\n\n${text}`;
+          };
+          // A reply marked hors programme carries the pointer back.
+          if (cited === null) add(HORS_PROGRAMME_POINTER);
+          if (wantsFeedback && !feedback) add(FEEDBACK_CAP_NOTE);
           out.close();
           const stored = await store({
             student,
@@ -822,7 +911,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
           out.close();
         }
       };
-      // A message that got no reply, whatever the cause, is not counted.
+      // A message that got no whole reply, whatever the cause, is not counted.
       const done = run().then(
         async (outcome) => {
           if (!outcome.ok) await counted.release();

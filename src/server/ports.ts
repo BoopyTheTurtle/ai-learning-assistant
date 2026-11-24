@@ -31,7 +31,11 @@ export type MathsChecker = {
   check(student: string, expected: string): Promise<MathsOutcome>;
 };
 
-/** `fast`: the cheaper model; `strong`: the one for essay and proof feedback. */
+/**
+ * `fast`: the cheaper model, for chat, hints, and the server's checks.
+ * `strong`: the one for feedback on a substantial piece of the student's own
+ * writing, and on exam-format tasks.
+ */
 export type ModelTier = "fast" | "strong";
 
 /**
@@ -41,7 +45,6 @@ export type ModelTier = "fast" | "strong";
 export type ModelPurpose =
   | "explanation"
   | "essay-feedback"
-  | "proof-feedback"
   | "attempt-check"
   | "distress-check";
 
@@ -88,5 +91,9 @@ export type ModelEvent =
  * model gateway calls it. It never throws: a failure is its last event.
  */
 export type TutorModel = {
-  reply(request: ModelRequest): AsyncIterable<ModelEvent>;
+  /**
+   * `call.signal` cancels the call when the one who asked has gone away:
+   * the stream then ends with a failure, like any other call cut short.
+   */
+  reply(request: ModelRequest, call?: { signal?: AbortSignal }): AsyncIterable<ModelEvent>;
 };

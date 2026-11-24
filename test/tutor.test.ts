@@ -234,6 +234,7 @@ describe("asking the tutor", () => {
           horsProgramme: false,
           aiGenerated: true,
           safetyMessage: false,
+          incomplete: false,
           hintLevel: null,
           flagged: false,
           at: expect.any(Date),
@@ -432,26 +433,6 @@ describe("the model gateway", () => {
     expect(lastShown()).toMatchObject({ tier: "fast", purpose: "explanation", maxOutputTokens: 800 });
   });
 
-  test("a question about a dissertation goes to the stronger tier", async () => {
-    await reply(student, { message: "Peux-tu relire le plan de ma dissertation sur la suite du récit ?" });
-
-    expect(lastShown()).toMatchObject({ tier: "strong", purpose: "essay-feedback" });
-  });
-
-  test("help on an exercise tagged to a demonstration goes to the stronger tier", async () => {
-    const id = await approved({
-      ...drafts.recall,
-      ref: "suites-demo",
-      nodes: ["AN.1.D1"],
-    });
-    const started = await t.app.startAttempt(student, id);
-    if (!started.ok) throw new Error(started.reason);
-
-    await reply(student, { message: "Je bloque sur la preuve.", attemptId: started.attemptId });
-
-    expect(lastShown()).toMatchObject({ tier: "strong", purpose: "proof-feedback" });
-  });
-
   test("every call is recorded with its tokens, its model, and its cost, and its output is logged whole", async () => {
     // By hand, on the fast tier, in millionths of a euro: 1200 input tokens
     // at 0.10, 300 output at 0.50, 800 read from the cache at 0.01, and 400
@@ -511,7 +492,11 @@ describe("the model gateway", () => {
       usage: { inputTokens: 1000, outputTokens: 500 },
     });
 
-    await reply(student, { message: "Relis ma dissertation." });
+    // A piece of the student's own writing, 400 characters and more: the
+    // one thing that sends a message to the stronger tier.
+    await reply(student, {
+      message: "Je pense que la liberté suppose de pouvoir choisir sans y être forcé. ".repeat(6),
+    });
 
     const log = await t.app.modelCalls(admin);
     expect(log.ok && log.calls[0]).toMatchObject({ tier: "strong", costMicroEur: 7000 });
@@ -555,22 +540,6 @@ describe("when the model fails", () => {
       outcome: { ok: false, reason: "tutor-unavailable" },
     });
     expect(await tutoringLog()).toMatchObject([{ outcome: "unavailable", costMicroEur: 0 }]);
-    await nothingStored();
-  });
-
-  test("a reply cut off half-way is not stored, and what it cost is recorded", async () => {
-    t.tutorModel.script("explanation", {
-      chunks: ["NOTION: AN.1.C1\n", "Une suite conv"],
-      fail: "unavailable",
-      usage: { outputTokens: 10 },
-    });
-
-    const asked = await ask(student, question);
-
-    expect(asked.ok && asked.outcome).toEqual({ ok: false, reason: "tutor-unavailable" });
-    expect(await tutoringLog()).toMatchObject([
-      { outcome: "unavailable", costMicroEur: 5, output: "NOTION: AN.1.C1\nUne suite conv" },
-    ]);
     await nothingStored();
   });
 

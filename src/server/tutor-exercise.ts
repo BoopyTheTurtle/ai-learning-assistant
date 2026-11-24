@@ -21,8 +21,8 @@ export type Exercise = {
   itemId: string;
   /** The nodes the item is tagged to. */
   nodeIds: string[];
-  /** True when one of those nodes is a demonstration of the programme. */
-  proof: boolean;
+  /** True for an exam-format task: its feedback is detailed feedback. */
+  examTask: boolean;
   /** The question as the student sees it: never an answer. */
   statement: string;
   /**
@@ -76,7 +76,7 @@ function solutionOf(attempt: AttemptRow): string {
     : `Réponse : ${answer}`;
 }
 
-type Found = Omit<Exercise, "nodeIds" | "proof">;
+type Found = Omit<Exercise, "nodeIds" | "examTask">;
 
 function attemptExercise(attempt: AttemptRow, accountId: string): Found {
   const graded = attempt.answered_at !== null;
@@ -134,10 +134,14 @@ export async function exerciseOf(
 ): Promise<Exercise | null> {
   const { sql, clock } = deps;
   let found: Found | null = null;
+  let type = "";
 
   if ("attemptId" in ref) {
     const attempt = await attemptStore(sql, clock).attemptOf(student, ref.attemptId);
-    if (attempt) found = attemptExercise(attempt, student.id);
+    if (attempt) {
+      found = attemptExercise(attempt, student.id);
+      type = attempt.type;
+    }
   } else if (typeof ref.chainAttemptId === "string" && isUuid(ref.chainAttemptId)) {
     const [chain] = await sql<ChainRow[]>`
       select chain.id as chain_attempt_id, chain.stage, chain.step,
@@ -147,7 +151,10 @@ export async function exerciseOf(
       join content_item item on item.id = chain.item_id
       where chain.id = ${ref.chainAttemptId} and chain.account_id = ${student.id}
     `;
-    if (chain) found = chainExercise(chain);
+    if (chain) {
+      found = chainExercise(chain);
+      type = chain.type;
+    }
   }
   if (!found) return null;
 
@@ -156,17 +163,13 @@ export async function exerciseOf(
   if ((await lockedItems(sql, student.id, followed, [found.itemId])).has(found.itemId)) {
     return null;
   }
-  const tags = await sql<{ id: string; type: string }[]>`
-    select node.id, node.type
+  const tags = await sql<{ id: string }[]>`
+    select node.id
     from content_item_node tag join node on node.id = tag.node_id
     where tag.item_id = ${found.itemId}
     order by node.code
   `;
-  return {
-    ...found,
-    nodeIds: tags.map((tag) => tag.id),
-    proof: tags.some((tag) => tag.type === "demonstration"),
-  };
+  return { ...found, nodeIds: tags.map((tag) => tag.id), examTask: type === "exam-task" };
 }
 
 /** How many of the student's open exercises a free message is compared with. */

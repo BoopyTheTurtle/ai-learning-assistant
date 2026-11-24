@@ -113,21 +113,35 @@ export function tutorContext(input: ContextInput): string {
   return lines.join("\n");
 }
 
-/** What the first line of the model's output says, if it is a header. */
-export type Header = { kind: "notion"; code: string } | { kind: "hors-programme" };
+/**
+ * What the first line of the model's output says.
+ * - `notion`: it names a code, which the caller checks against the candidates.
+ * - `hors-programme`: it says the question is outside the programme.
+ * - `unreadable`: it is plainly meant as the header and says neither: it
+ *   is dropped like any header, and the server labels the reply itself.
+ */
+export type Header =
+  | { kind: "notion"; code: string }
+  | { kind: "hors-programme" }
+  | { kind: "unreadable" };
 
 /** Longer than any header: a first line beyond this is part of the reply. */
 export const MAX_HEADER = 80;
 
 /**
- * Reads the header line. Strict: one of the two forms and nothing else on
- * the line. Anything else is not a header, and the line belongs to the reply.
+ * Reads the first line as a header, tolerantly: case, surrounding markdown
+ * (`**`, `#`, backticks, brackets), spaces, a French colon, and words after
+ * the code are all accepted. Null when the line is not a header at all: it
+ * then belongs to the reply. A header, readable or not, is never shown.
  */
 export function readHeader(line: string): Header | null {
-  const text = line.trim();
-  if (text === HORS_PROGRAMME_HEADER) return { kind: "hors-programme" };
-  const match = /^NOTION\s?:\s?(\S{1,40})$/.exec(text);
-  return match ? { kind: "notion", code: match[1]! } : null;
+  if (line.length > MAX_HEADER) return null;
+  const text = line.replace(/[*_`#>]/g, "").trim();
+  if (/^hors[\s-]?programme\b/i.test(text)) return { kind: "hors-programme" };
+  const named = /^notion\b\s*:?\s*(.*)$/i.exec(text);
+  if (!named) return null;
+  const code = /^\[?([\p{L}\p{N}][\p{L}\p{N}.-]{0,39})\]?(?=$|[\s.,;:()—–-])/u.exec(named[1]!)?.[1];
+  return code ? { kind: "notion", code: code.replace(/[.-]+$/, "") } : { kind: "unreadable" };
 }
 
 /** The header of a reply as it was stored, for the history shown to the model. */
@@ -138,17 +152,59 @@ export const headerOf = (code: string | null) =>
 export const HORS_PROGRAMME_POINTER =
   "Cette question sort de ton programme : elle ne sera pas évaluée au bac. Reviens à tes notions dans « Mon programme ».";
 
+/** What the server adds to a reply given once the week's detailed feedbacks are used up. */
+export const FEEDBACK_CAP_NOTE =
+  "Tu as utilisé tes retours détaillés de la semaine : cette réponse est plus courte. Le compteur repart lundi.";
+
 /**
  * Whether the message asks about a piece of extended writing: a dissertation,
- * an explication, a commentary, or the Grand oral. Such requests go to the
- * stronger model and get the shorter cap. Accents and case are ignored.
+ * an explication, a commentary, or the Grand oral. Such requests get the
+ * shorter cap, and nothing else: no word in a message chooses the model.
+ * Accents and case are ignored.
  */
 export function isEssayRequest(message: string): boolean {
   const plain = message
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .toLowerCase();
-  return /\b(dissertations?|explications? de texte|commentaires? de texte|grand oral|redaction|redige[rsz]?|paragraphes? argumente)\b/.test(
+  return /\b(dissertations?|explications? de texte|commentaires? de texte|grand oral)\b/.test(
     plain,
   );
+}
+
+/** A piece of the student's own writing worth detailed feedback, in characters and in words. */
+export const SUBSTANTIAL_CHARACTERS = 400;
+export const SUBSTANTIAL_WORDS = 50;
+
+/**
+ * Whether the message carries a substantial piece of the student's own
+ * writing: at least 400 characters of prose, that is, with at least fifty
+ * words of letters. The one thing in a message that sends it to the stronger
+ * model: its length as writing, never what it asks for.
+ */
+export function isSubstantialWriting(message: string): boolean {
+  if ([...message.trim()].length < SUBSTANTIAL_CHARACTERS) return false;
+  return (message.match(/\p{L}{2,}/gu) ?? []).length >= SUBSTANTIAL_WORDS;
+}
+
+/** A theme or a chapter of a programme, for the outline. */
+export type OutlineNode = { code: string; wording: string; depth: number };
+
+/**
+ * The cached part of the prompt for one programme version: the rules, then
+ * the outline of the programme, themes and chapters with their codes and
+ * official wording. The same text for every student of that programme and
+ * at every call, so that the provider caches it; nothing looked up for one
+ * request, and nothing about one student, may be added here.
+ */
+export function cachedSystem(programme: { title: string; outline: OutlineNode[] } | null): string {
+  if (!programme) return TUTOR_SYSTEM;
+  return [
+    TUTOR_SYSTEM,
+    "",
+    `PLAN DU PROGRAMME DE L'ÉLÈVE (${programme.title}) :`,
+    ...programme.outline.map(
+      (node) => `${"  ".repeat(node.depth)}- [${node.code}] ${node.wording}`,
+    ),
+  ].join("\n");
 }

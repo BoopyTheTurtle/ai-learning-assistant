@@ -42,16 +42,16 @@ export function costMicroEur(tier: ModelTier, usage: ModelUsage): number {
 }
 
 /**
- * The tier each kind of call goes to: short explanations, feedback, and the
- * server's own checks to the cheaper model; essay and proof feedback to the
- * stronger one.
+ * The tier each kind of call goes to: chat, hints, and the server's own
+ * checks to the cheaper model; detailed feedback on the student's own
+ * writing and on exam-format tasks to the stronger one. The caller names
+ * the purpose from the situation; nothing a student types names a tier.
  */
 export const TIER_FOR: Record<ModelPurpose, ModelTier> = {
   explanation: "fast",
   "attempt-check": "fast",
   "distress-check": "fast",
   "essay-feedback": "strong",
-  "proof-feedback": "strong",
 };
 
 export type GatewayRequest = Omit<ModelRequest, "tier"> & {
@@ -62,6 +62,8 @@ export type GatewayRequest = Omit<ModelRequest, "tier"> & {
   accountId: string | null;
   /** Overrides the tier the purpose would get. */
   tier?: ModelTier;
+  /** Cancels the call when the one who asked has gone away. */
+  signal?: AbortSignal;
 };
 
 export type GatewayOutcome =
@@ -94,7 +96,7 @@ export function modelGateway(deps: { sql: Sql; clock: Clock; tutorModel: TutorMo
    * returns: a failed call may have cost something too.
    */
   async function* call(request: GatewayRequest): AsyncGenerator<string, GatewayOutcome> {
-    const { accountId, tier: wanted, ...rest } = request;
+    const { accountId, tier: wanted, signal, ...rest } = request;
     const tier = wanted ?? TIER_FOR[request.purpose];
     const startedAt = clock.now();
     let text = "";
@@ -102,7 +104,10 @@ export function modelGateway(deps: { sql: Sql; clock: Clock; tutorModel: TutorMo
     let usage = NO_USAGE;
     let outcome: "ok" | "unavailable" | "refused" = "unavailable";
     try {
-      for await (const event of tutorModel.reply({ ...rest, tier })) {
+      for await (const event of tutorModel.reply(
+        { ...rest, tier },
+        signal ? { signal } : undefined,
+      )) {
         if (event.type === "text") {
           text += event.text;
           yield event.text;
@@ -132,8 +137,8 @@ export function modelGateway(deps: { sql: Sql; clock: Clock; tutorModel: TutorMo
       `;
       if (accountId !== null) {
         await tx`
-          insert into model_output (model_call_id, account_id, output)
-          values (${row!.id}, ${accountId}, ${text.replaceAll("\u0000", "")})
+          insert into model_output (model_call_id, account_id, created_at, output)
+          values (${row!.id}, ${accountId}, ${now}, ${text.replaceAll("\u0000", "")})
         `;
       }
       return row!.id;

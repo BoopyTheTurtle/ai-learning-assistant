@@ -20,26 +20,40 @@ const MAX_EXCERPT_LENGTH = 300;
 /** Matching items read before the serving gate filters them. */
 const ITEM_POOL = 12;
 
+/**
+ * THE MINIMUM RANK. A text matches a question by the meaningful words they
+ * share, once both are stemmed: `shared` of them, out of the `asked` the
+ * question holds. Any single shared word is not enough: "suite" alone would
+ * tie every question that uses the word to the chapter on sequences.
+ *
+ * - Below a quarter of the question's words, the text is no match and is not
+ *   shown to the model at all.
+ * - From half of them, or two words, the match is strong: a reply without a
+ *   valid header may be labelled with it. Between the two the text is a
+ *   candidate the model may cite, never a label the server picks.
+ */
+export const MIN_SHARE = 0.25;
+export const STRONG_SHARE = 0.5;
+export const STRONG_WORDS = 2;
+
+export const isMatch = (shared: number, asked: number) =>
+  shared >= 1 && shared / asked >= MIN_SHARE;
+export const isStrongMatch = (shared: number, asked: number) =>
+  shared >= STRONG_WORDS || (shared >= 1 && shared / asked >= STRONG_SHARE);
+
 /** A node the reply may cite: always one of the student's programmes. */
-export type Candidate = CandidateNotion & { id: string };
+export type Candidate = CandidateNotion & {
+  id: string;
+  programmeId: string;
+  /** Whether the server may label a reply with it when the model names none. */
+  strong: boolean;
+};
 
 export type Retrieved = {
   /** The most relevant first. Empty when nothing matched. */
   candidates: Candidate[];
   excerpts: { nodes: string[]; text: string }[];
 };
-
-/**
- * The question as it is searched: letters, digits, and spaces only, so that
- * no character of the student's reaches the query syntax.
- */
-const searchable = (message: string) =>
-  message
-    .slice(0, 2000)
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
-    .split(/\s+/)
-    .filter((word) => !QUESTION_WORDS.has(plain(word)))
-    .join(" ");
 
 const plain = (word: string) =>
   word
@@ -59,8 +73,21 @@ const QUESTION_WORDS = new Set(
   leur leurs entre dans avec sans sur sous vers chez plus moins tres tout
   tous toute toutes bien aussi alors donc car mais merci bonjour salut svp
   stp explique expliquer moi peux tu peut on exemple question reponse
-  comprends comprendre sais savoir`.split(/\s+/),
+  comprends comprendre sais savoir elle elles ils`.split(/\s+/),
 );
+
+/**
+ * The question as it is searched: letters, digits, and spaces only, so that
+ * no character of the student's reaches the query syntax, and without the
+ * words that say nothing of its subject.
+ */
+const searchable = (message: string) =>
+  message
+    .slice(0, 2000)
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter((word) => !QUESTION_WORDS.has(plain(word)))
+    .join(" ");
 
 /** The student-facing text of an item: never an answer or an explanation. */
 function excerptOf(body: unknown): string {
@@ -72,28 +99,44 @@ function excerptOf(body: unknown): string {
 }
 
 /**
- * Any word of the question may match: a student does not phrase a question
- * the way the programme is worded. Null when the question holds no word.
+ * The stemmed words of the question, and the query that finds any text
+ * holding one of them: the index narrows the rows, the count of shared words
+ * then ranks and filters them.
  */
-const anyWordOf = (sql: Sql, message: string) => sql`
+const asked = (sql: Sql, message: string) => sql`
   (
-    select to_tsquery('simple', string_agg(quote_literal(lexeme), ' | '))
-    from unnest(to_tsvector('french', ${searchable(message)}))
+    select tsvector_to_array(stemmed) as words,
+      (
+        select to_tsquery('simple', string_agg(quote_literal(lexeme), ' | '))
+        from unnest(stemmed)
+      ) as any_word
+    from (select to_tsvector('french', ${searchable(message)}) as stemmed) question
   )
 `;
 
+/** How many of the question's words the text holds. */
+const sharedWith = (sql: Sql, column: ReturnType<Sql>) => sql`
+  (
+    select count(*)::int from unnest(question.words) word
+    where word = any (tsvector_to_array(${column}))
+  )
+`;
+
+type Match = { id: string; shared: number; asked: number };
+
 async function matchingNodes(sql: Sql, versions: string[], message: string) {
-  const rows = await sql<{ id: string }[]>`
-    select node.id
-    from node, lateral (select ${anyWordOf(sql, message)} as words) query
+  const rows = await sql<Match[]>`
+    select node.id, cardinality(question.words) as asked,
+      ${sharedWith(sql, sql`node.search`)} as shared
+    from node, ${asked(sql, message)} question
     where node.programme_version_id in ${sql(versions)}
-      and node.search @@ query.words
-    -- At equal rank a notion comes before the chapter or theme that holds it.
-    order by ts_rank(node.search, query.words) desc,
-      (node.type in ('theme', 'chapter')), node.code
-    limit ${MAX_MATCHED_NODES}
+      and node.search @@ question.any_word
+    -- The most words shared first; at equal count a notion comes before the
+    -- chapter or theme that holds it.
+    order by shared desc, (node.type in ('theme', 'chapter')), node.code
+    limit ${MAX_MATCHED_NODES * 4}
   `;
-  return rows.map((row) => row.id);
+  return rows.filter((row) => isMatch(row.shared, row.asked)).slice(0, MAX_MATCHED_NODES);
 }
 
 /**
@@ -102,18 +145,20 @@ async function matchingNodes(sql: Sql, versions: string[], message: string) {
  * student does not follow never reaches the model.
  */
 async function matchingItems(sql: Sql, versions: string[], message: string) {
-  const matched = await sql<{ item_id: string; version_id: string }[]>`
-    select version.item_id, version.id as version_id
+  const rows = await sql<(Match & { item_id: string })[]>`
+    select version.id, version.item_id, cardinality(question.words) as asked,
+      ${sharedWith(sql, sql`version.search`)} as shared
     from content_item_version version
     join content_item item on item.id = version.item_id,
-      lateral (select ${anyWordOf(sql, message)} as words) query
+      ${asked(sql, message)} question
     where version.status = 'approved'
       and item.programme_version_id in ${sql(versions)}
       and item.withdrawn_at is null
-      and version.search @@ query.words
-    order by ts_rank(version.search, query.words) desc, item.ref
+      and version.search @@ question.any_word
+    order by shared desc, item.ref
     limit ${ITEM_POOL}
   `;
+  const matched = rows.filter((row) => isMatch(row.shared, row.asked));
   if (matched.length === 0) return [];
   const served = await servedVersions(sql, {
     itemIds: matched.map((row) => row.item_id),
@@ -122,7 +167,7 @@ async function matchingItems(sql: Sql, versions: string[], message: string) {
   // Only the version students receive counts: an older approved version
   // that matched says nothing of what is served now.
   return matched
-    .map((row) => served.find((entry) => entry.id === row.version_id))
+    .map((row) => served.find((entry) => entry.id === row.id))
     .filter((row) => row !== undefined)
     .slice(0, MAX_EXCERPTS);
 }
@@ -130,15 +175,16 @@ async function matchingItems(sql: Sql, versions: string[], message: string) {
 /**
  * What the tutor is grounded on for one question. `first` names nodes to put
  * ahead of the matches: those of the exercise in hand, then those the
- * conversation has already cited. Every node returned belongs to one of the
- * given programme versions, whatever `first` holds.
+ * conversation has already cited. They are strong by what they are: the
+ * exchange is about them. Every node returned belongs to one of the given
+ * programme versions, whatever `first` holds.
  */
 export async function retrieve(
   sql: Sql,
   input: { versions: string[]; message: string; first: string[] },
 ): Promise<Retrieved> {
   if (input.versions.length === 0) return { candidates: [], excerpts: [] };
-  const [nodeIds, items] = await Promise.all([
+  const [nodes, items] = await Promise.all([
     matchingNodes(sql, input.versions, input.message),
     matchingItems(sql, input.versions, input.message),
   ]);
@@ -151,25 +197,34 @@ export async function retrieve(
           where tag.item_id in ${sql(items.map((item) => item.item_id))}
           order by node.code
         `;
+  const strong = new Set([
+    ...input.first,
+    ...nodes.filter((row) => isStrongMatch(row.shared, row.asked)).map((row) => row.id),
+  ]);
   const wanted = [
-    ...new Set([...input.first, ...nodeIds, ...tags.map((tag) => tag.node_id)]),
+    ...new Set([
+      ...input.first,
+      ...nodes.map((row) => row.id),
+      ...tags.map((tag) => tag.node_id),
+    ]),
   ];
   if (wanted.length === 0) return { candidates: [], excerpts: [] };
 
   // Each node with the nodes above it, the theme first.
   const rows = await sql<
-    { origin: string; code: string; wording: string; depth: number }[]
+    { origin: string; programme: string; code: string; wording: string; depth: number }[]
   >`
     with recursive up as (
-      select id as origin, id, parent_id, code, wording, 0 as depth
+      select id as origin, programme_version_id as programme, id, parent_id, code,
+        wording, 0 as depth
       from node
       where id in ${sql(wanted)} and programme_version_id in ${sql(input.versions)}
       union all
-      select up.origin, parent.id, parent.parent_id, parent.code, parent.wording,
-        up.depth + 1
+      select up.origin, up.programme, parent.id, parent.parent_id, parent.code,
+        parent.wording, up.depth + 1
       from node parent join up on up.parent_id = parent.id
     )
-    select origin, code, wording, depth from up order by depth desc
+    select origin, programme, code, wording, depth from up order by depth desc
   `;
   const candidates = wanted
     .map((id): Candidate | null => {
@@ -177,6 +232,8 @@ export async function retrieve(
       if (!own) return null;
       return {
         id,
+        programmeId: own.programme,
+        strong: strong.has(id),
         code: own.code,
         wording: own.wording,
         ancestors: rows

@@ -757,7 +757,12 @@ export type App = {
    * reply. The stream carries only what the model wrote: a reply the server
    * wrote itself arrives whole, with the outcome.
    */
-  askTutor(sessionToken: string | undefined, input: unknown): Promise<AskTutorResult>;
+  askTutor(
+    sessionToken: string | undefined,
+    input: unknown,
+    /** `signal` cancels the calls to the model when the one who asked has gone away. */
+    options?: { signal?: AbortSignal },
+  ): Promise<AskTutorResult>;
   /**
    * One of the caller's own conversations, oldest message first: by its id,
    * or by the exercise it is about.
@@ -994,8 +999,10 @@ export type UsageLimits = {
   /** Tutor messages a student may send in one day, Paris time. */
   tutorMessagesPerDay: number;
   /**
-   * Essay or long-answer feedbacks per student per week. Stored and shown;
-   * enforced when that feature exists.
+   * Detailed feedbacks per student per week, Paris time: replies on the
+   * stronger model to a substantial piece of the student's own writing or
+   * to an exam-format task. Past it such a message is answered on the
+   * cheaper model, with a note.
    */
   essayFeedbackPerWeek: number;
   /** Grand oral simulations per student per week. Stored and shown likewise. */
@@ -1050,8 +1057,16 @@ export type TutorOutcome =
       /** How many messages the student may still send today (Paris time). */
       remaining: number;
     }
-  /** The model gave no whole reply: nothing was stored. */
-  | { ok: false; reason: "tutor-unavailable" };
+  /**
+   * The model gave no whole reply. When it failed midway, what the student
+   * was shown is stored, marked incomplete, and given back here so that it
+   * can still be reported; otherwise nothing was stored.
+   */
+  | {
+      ok: false;
+      reason: "tutor-unavailable";
+      partial?: { conversationId: string; reply: TutorReply };
+    };
 
 export type TutorReply = {
   id: string;
@@ -1071,6 +1086,8 @@ export type TutorReply = {
    * distress: the lesson stopped, and this is not a lesson reply.
    */
   safetyMessage: boolean;
+  /** True for a reply that failed midway: what is kept is what was shown. */
+  incomplete: boolean;
   /**
    * On an exercise in progress, the level of help the reply gave: 0 when it
    * only asked for an attempt, then 1 nudge, 2 concept pointer, 3 next step,
