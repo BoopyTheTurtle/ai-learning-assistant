@@ -24,6 +24,11 @@ Use npm. Node 24 runs the TypeScript scripts directly.
   `npx playwright install chromium`.
 - `npm run typecheck` runs `tsc --noEmit`.
 - `npm run db:migrate` applies `migrations/*.sql` to `DATABASE_URL`.
+- `npm run eval -- --subject maths --yes` runs the tutor's quality gates against the real
+  model on a throwaway database of its own (needs `ANTHROPIC_API_KEY` and
+  `maths-checker/.venv`; never reads `DATABASE_URL`). `--dry-run` uses the scripted
+  model. Exit 0 passed, 1 a gate failed or the sets settle nothing, 2 could not start or
+  was cut by an outage. Reports go to `.eval/`. Formats and rules: `sources/eval/README.md`.
 - `npm run jobs:retention` runs the retention job once (`scripts/retention.ts`). Schedule
   it daily. It needs `DATABASE_URL`, `BASE_URL`, and `EMAIL_TRANSPORT`, prints its counts
   as JSON, and writes one stderr line when a warning or a deletion failed.
@@ -72,6 +77,23 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
   writes only itself; `closeCheckpoint` writes the learning events (kind `checkpoint`,
   unassisted, dated at each answer), the error entries, and the reschedules.
   `accountForSession` closes a checkpoint past its time limit.
+- `src/server/item-checks.ts` runs the draft checks (maths answers, duplicates in a
+  chapter, terms outside it) on every new item version. `content.ts` writes a `pending`
+  row with the version, runs the checks after the import commits, and prechecks an edit;
+  the maths checker is never called inside a transaction. `pending` and `failed` block
+  approval, a verdict once given stands through an outage, and a failed verdict on the
+  served version withdraws the item. `programme-terms.ts` is the term list: a draft, read
+  for maths programmes only.
+- `src/server/coverage.ts` holds the content targets as data. A chapter is a node of type
+  `chapter`, or a top-level node when the programme has none. The gate's scope is the
+  next session's exam spec.
+- `src/server/evaluation/` is the evaluation harness: `test-sets.ts`, `scoring.ts` (the
+  gates and the leakage rule as pure functions), `harness.ts` (`runEvaluation` drives
+  `askTutor` on an `App` and refuses a database that already holds a programme), and
+  `runs.ts` (the admin summary). Test-set questions never enter the item tables.
+- `src/server/prompt-version.ts` hashes everything that shapes a model request. Add any
+  new prompt text, cap, or lookup parameter to `promptInputs`, and raise `PROMPT_VERSION`
+  in `tutor-prompt.ts` when the tutor's behaviour changes on purpose.
 - `src/server/jobs.ts` (`createJobs(deps)`) holds scheduled jobs behind their own entry
   point. No page, action, or route imports it.
 - `src/server/account-data.ts` holds export and deletion. `removeAccount(tx, account)` is
@@ -137,13 +159,17 @@ Work test-first: one failing test, then the code that passes it.
   values worked out by hand.
 - Expected values come from the spec or a worked example, never from recomputing them
   the way the code does.
+- Importing items runs the draft checks, so `t.mathsChecker.calls` then holds their calls
+  (reset it after setup when counting a student's). Approving or editing an item into a
+  word-for-word duplicate of another in its chapter needs `confirmDuplicate: true`.
 - `t.jobs.runRetention()` runs the retention job. `t.tutorModel.hold(purpose)` returns a
   release function, for making something happen while the model answers. Sessions last
   30 days: a test that advances the clock further signs in again.
 - Browser tests in `e2e/` cover the main path of each feature once. The e2e database
   persists between runs, so use unique addresses and keys (`Date.now()`). A spec that
-  loads a programme picks a subject no other spec uses (`llcer-specialite` belongs to
-  `checkpoint.spec.ts`). Next's route announcer has `role="alert"`: filter alerts by text.
+  loads a programme picks a subject no other spec's programme or student uses (taken:
+  maths, physique-chimie, svt, ses, hggsp, llcer, nsi, si, maths-expertes,
+  maths-complementaires). Next's route announcer has `role="alert"`: filter alerts by text.
 - Before finishing: `npm run typecheck`, `npm test`, and `npm run test:e2e` all pass.
 
 No production email transport exists yet. `EMAIL_TRANSPORT=file` is for development
