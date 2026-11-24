@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signIn } from "./helpers.ts";
+import { expectAccessible, signIn } from "./helpers.ts";
 
 test("an admin reads the alpha's dashboard; a student is turned away", async ({ page, browser }) => {
   await signIn(page, "admin-e2e@example.test");
@@ -25,6 +25,14 @@ test("an admin reads the alpha's dashboard; a student is turned away", async ({ 
   // The page says where its figures come from, and names no one.
   await expect(page.getByText("aucun service de mesure d'audience n'est utilisé")).toBeVisible();
   await expect(page.locator("main")).not.toContainText("@");
+  // On a phone the tables scroll inside their own box, which the keyboard reaches.
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    ),
+  ).toBe(false);
+  await expectAccessible(page);
   // Nothing is asked of another origin.
   const origins = await page.evaluate(() =>
     performance.getEntriesByType("resource").map((entry) => new URL(entry.name).origin),

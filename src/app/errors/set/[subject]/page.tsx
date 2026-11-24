@@ -1,9 +1,12 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getApp } from "../../../../server/runtime.ts";
-import { AttemptPanel } from "../../../practice/attempt.tsx";
+import { AttemptFocus, AttemptPanel } from "../../../practice/attempt.tsx";
 import { readSessionToken } from "../../../session.ts";
 import { errorTypeLabels } from "../../labels.ts";
+
+export const metadata: Metadata = { title: "Série ciblée" };
 
 /**
  * The targeted set of one subject, one question at a time: the first of the
@@ -33,7 +36,10 @@ export default async function TargetedSet({
     if (!found.ok) redirect(found.reason === "not-found" ? here : "/");
     return (
       <>
-        <h1>Série ciblée</h1>
+        <h1 id="step" tabIndex={-1}>
+          Série ciblée
+        </h1>
+        <AttemptFocus attempt={found.attempt} />
         <AttemptPanel
           attempt={found.attempt}
           origin={{ set: subject }}

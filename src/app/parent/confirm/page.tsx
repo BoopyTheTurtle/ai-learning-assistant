@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { PARENT_NOTICE } from "../../../server/app.ts";
 import { confirmParentalConsent } from "../../actions.ts";
+
+export const metadata: Metadata = { title: "Accord parental" };
 
 export default async function ParentConfirm({
   searchParams,

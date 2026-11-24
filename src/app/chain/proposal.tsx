@@ -37,19 +37,29 @@ export function Proposal({
       <form action={action}>
         {fields}
         {message && (
-          <p className="error" role="alert">
+          <p className="error" role="alert" id="step-proposal-error">
             {message}
           </p>
         )}
         {state.wrongStep !== null && (
-          <p className="error" role="alert">
+          <p className="error" role="alert" id="step-proposal-wrong">
             <strong>Première erreur : l&apos;étape {state.wrongStep}.</strong> Ce
             n&apos;est pas le résultat attendu à cette étape. Reprends ton calcul et
             propose-la de nouveau : la suite n&apos;est pas vérifiée tant que cette
             étape n&apos;est pas juste.
           </p>
         )}
-        <MathsField id="step-proposal" label={`Ta proposition pour l'étape ${stepNumber}`} />
+        <MathsField
+          id="step-proposal"
+          label={`Ta proposition pour l'étape ${stepNumber}`}
+          errorId={
+            message
+              ? "step-proposal-error"
+              : state.wrongStep !== null
+                ? "step-proposal-wrong"
+                : undefined
+          }
+        />
         <button type="submit" disabled={pending}>
           Vérifier cette étape
         </button>

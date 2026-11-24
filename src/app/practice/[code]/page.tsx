@@ -1,8 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getApp } from "../../../server/runtime.ts";
 import { readSessionToken } from "../../session.ts";
-import { AttemptPanel } from "../attempt.tsx";
+import { AttemptFocus, AttemptPanel } from "../attempt.tsx";
+
+export const metadata: Metadata = { title: "Entraînement" };
 
 export default async function Practice({
   params,
@@ -62,7 +65,10 @@ export default async function Practice({
 
   return (
     <>
-      <h1>Entraînement</h1>
+      <h1 id="step" tabIndex={-1}>
+        Entraînement
+      </h1>
+      <AttemptFocus attempt={found.attempt} />
       <AttemptPanel
         attempt={found.attempt}
         origin={{ code, again }}

@@ -1,8 +1,11 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { CoverageCategory } from "../../../server/app.ts";
 import { getApp } from "../../../server/runtime.ts";
 import { readSessionToken } from "../../session.ts";
+
+export const metadata: Metadata = { title: "Rapport de couverture" };
 
 const categories: { key: CoverageCategory; label: string }[] = [
   { key: "review-questions", label: "Questions de révision" },

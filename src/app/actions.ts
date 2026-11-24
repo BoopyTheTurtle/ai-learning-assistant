@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getApp } from "../server/runtime.ts";
 import type { ProposalState } from "./chain/messages.ts";
@@ -80,6 +81,20 @@ export async function changeStudyChoices(form: FormData): Promise<void> {
     options: strings(form, "option"),
   });
   redirect(result.ok ? "/settings?saved=1" : `/settings?error=${result.reason}`);
+}
+
+/** The display form's one checkbox: ticked or not. */
+export async function setDisplayPreference(form: FormData): Promise<void> {
+  const result = await getApp().setDisplayPreference(await readSessionToken(), {
+    dyslexiaFriendly: form.get("dyslexiaFriendly") === "on",
+  });
+  if (result.ok) {
+    // The layout carries the display: it is rendered again, on every page.
+    revalidatePath("/", "layout");
+    redirect("/settings?display=saved");
+  }
+  if (result.reason === "not-signed-in") redirect("/sign-in");
+  redirect("/");
 }
 
 /**

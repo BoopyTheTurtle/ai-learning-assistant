@@ -16,7 +16,7 @@ import {
   type CheckpointRefusal,
 } from "./messages.ts";
 
-export const metadata: Metadata = { title: "Test de la semaine · Assistant Terminale" };
+export const metadata: Metadata = { title: "Test de la semaine" };
 
 const closingTime = new Intl.DateTimeFormat("fr-FR", {
   timeZone: "Europe/Paris",
@@ -27,14 +27,14 @@ const closingTime = new Intl.DateTimeFormat("fr-FR", {
 type Question = CheckpointView["questions"][number];
 
 /** The control that fits the question. No confidence is asked, and no help is offered. */
-function AnswerControl({ question }: { question: Question }) {
+function AnswerControl({ question, errorId }: { question: Question; errorId?: string }) {
   if (question.answerInput === "maths") return <MathsQuestion position={question.position} />;
   if (question.answerInput === "choice") {
     const { choices } = question.item.body as { choices: { key: string; text: string }[] };
     return (
       <form action={answerCheckpoint}>
         <input type="hidden" name="position" value={question.position} />
-        <fieldset>
+        <fieldset aria-describedby={errorId}>
           <legend>Ta réponse</legend>
           {choices.map((choice) => (
             <label className="check" key={choice.key}>
@@ -60,6 +60,8 @@ function AnswerControl({ question }: { question: Question }) {
           type="text"
           maxLength={500}
           autoComplete="off"
+          aria-describedby={errorId}
+          aria-invalid={errorId ? true : undefined}
           required
         />
       </div>
@@ -87,7 +89,7 @@ function Open({ checkpoint, error }: { checkpoint: CheckpointView; error?: strin
         comme une erreur.
       </p>
       {message && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" id="checkpoint-error">
           {message}
         </p>
       )}
@@ -105,7 +107,11 @@ function Open({ checkpoint, error }: { checkpoint: CheckpointView; error?: strin
             </span>
           </p>
           {/* A form of its own for each question. */}
-          <AnswerControl key={question.position} question={question} />
+          <AnswerControl
+            key={question.position}
+            question={question}
+            errorId={message && "checkpoint-error"}
+          />
         </>
       )}
       <form action={finishCheckpoint}>

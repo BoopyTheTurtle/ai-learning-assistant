@@ -1,9 +1,12 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { EvaluationReportProblem, EvaluationRun } from "../../../server/app.ts";
 import { configuredModelIds, getApp } from "../../../server/runtime.ts";
 import { recordEvaluationRun } from "../../actions.ts";
 import { readSessionToken } from "../../session.ts";
+
+export const metadata: Metadata = { title: "Évaluation du tuteur" };
 
 const dateTime = new Intl.DateTimeFormat("fr-FR", {
   dateStyle: "medium",

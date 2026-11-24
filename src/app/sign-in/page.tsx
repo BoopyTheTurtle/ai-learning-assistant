@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import type { RequestLinkResult, SignInResult } from "../../server/app.ts";
 import { requestLink } from "../actions.ts";
+
+export const metadata: Metadata = { title: "Se connecter" };
 
 type Refusal = Extract<RequestLinkResult | SignInResult, { ok: false }>["reason"];
 
@@ -26,7 +29,7 @@ export default async function SignIn({
         de passe à retenir.
       </p>
       {message && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" id="sign-in-error">
           {message}
         </p>
       )}
@@ -37,6 +40,8 @@ export default async function SignIn({
           name="email"
           type="email"
           autoComplete="email"
+          aria-describedby={message && "sign-in-error"}
+          aria-invalid={error === "invalid-email" ? true : undefined}
           required
         />
         <button type="submit">Recevoir le lien</button>

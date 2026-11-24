@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { LINK_LIFETIME_MINUTES } from "../../../server/app.ts";
+
+export const metadata: Metadata = { title: "Lien de connexion envoyé" };
 
 export default function Sent() {
   return (

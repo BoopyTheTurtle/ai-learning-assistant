@@ -5,6 +5,7 @@ import { chainOperations } from "./chains.ts";
 import { checkpointOperations } from "./checkpoint.ts";
 import { contentOperations } from "./content.ts";
 import { dashboardOperations } from "./dashboard.ts";
+import { displayOperations } from "./display.ts";
 import { distressOperations } from "./distress.ts";
 import { errorOperations } from "./errors.ts";
 import { evaluationOperations } from "./evaluation/runs.ts";
@@ -67,11 +68,11 @@ export type App = {
    * Everything the app holds on the caller's own account, as plain data
    * that serialises to JSON: the profile, the learning events, the error
    * log, the sessions and their reflections, the tutor conversations still
-   * stored, the checkpoints, the flags sent, and the rest. Any signed-in
-   * account may ask, whatever its status. It holds nothing of another
-   * account and no answer key: of each item, only the question the student
-   * was shown and what they answered. A checkpoint still open has no
-   * learning event yet.
+   * stored, the checkpoints, the flags sent, the display preference, and the
+   * rest. Any signed-in account may ask, whatever its status. It holds
+   * nothing of another account and no answer key: of each item, only the
+   * question the student was shown and what they answered. A checkpoint
+   * still open has no learning event yet.
    */
   exportMyData(
     sessionToken: string | undefined,
@@ -1190,6 +1191,20 @@ export type App = {
     | AdminRefusal
   >;
   /**
+   * How the caller wants pages displayed. Anyone may ask: a visitor who is
+   * not signed in gets the default. The layout reads it on every page.
+   */
+  displayPreference(sessionToken: string | undefined): Promise<DisplayPreference>;
+  /**
+   * Turns the dyslexia-friendly display on or off for the caller's account,
+   * on every device. `preference` arrives untrusted: `{ dyslexiaFriendly }`,
+   * true or false. Any active account may set it, staff included.
+   */
+  setDisplayPreference(
+    sessionToken: string | undefined,
+    preference: unknown,
+  ): Promise<SetDisplayPreferenceResult>;
+  /**
    * Admin only. The figures the alpha exists to measure, for the last eight
    * calendar weeks in Paris (Monday to Sunday), the current one first, and
    * the month's AI spend against the ceiling. Aggregates only: counts,
@@ -1200,6 +1215,18 @@ export type App = {
     sessionToken: string | undefined,
   ): Promise<{ ok: true; weeks: DashboardWeek[]; spend: MonthSpend } | AdminRefusal>;
 };
+
+export type DisplayPreference = {
+  /**
+   * True for the dyslexia-friendly display: another font, and more space
+   * between letters, words, lines, and paragraphs.
+   */
+  dyslexiaFriendly: boolean;
+};
+
+export type SetDisplayPreferenceResult =
+  | { ok: true }
+  | { ok: false; reason: "not-signed-in" | "not-active" | "invalid-preference" };
 
 /** Where the month's AI spend stands against the ceiling. */
 export type MonthSpend = {
@@ -1388,6 +1415,7 @@ export type DataExport = {
     tutorMessages: { day: string; messages: number }[];
     detailedFeedbacks: { week: string; feedbacks: number }[];
   };
+  display: DisplayPreference;
 };
 
 /** A checkpoint that is over, and its score. */
@@ -2748,5 +2776,6 @@ export function createApp(deps: AppDeps): App {
     ...accountDataOperations(deps),
     ...evaluationOperations(deps),
     ...dashboardOperations(deps),
+    ...displayOperations(deps),
   };
 }

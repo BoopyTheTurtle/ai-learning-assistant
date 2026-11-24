@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getApp } from "../../../../server/runtime.ts";
@@ -9,6 +10,8 @@ import {
   itemTypeLabels,
   poolLabels,
 } from "../labels.ts";
+
+export const metadata: Metadata = { title: "Historique d'un contenu" };
 
 export default async function ItemHistory({
   params,

@@ -6,7 +6,7 @@ import type { PastSession, StartTodayResult, TodayPhase } from "../../server/app
 import { getApp } from "../../server/runtime.ts";
 import { endToday, startToday } from "../actions.ts";
 import { FocusOnArrival } from "../focus.tsx";
-import { AttemptPanel } from "../practice/attempt.tsx";
+import { AttemptFocus, AttemptPanel } from "../practice/attempt.tsx";
 import { readSessionToken } from "../session.ts";
 import { ReflectionForm } from "./reflection-form.tsx";
 
@@ -61,7 +61,7 @@ export async function generateMetadata({
   searchParams: Promise<Query>;
 }): Promise<Metadata> {
   const found = await load((await searchParams).attempt);
-  return { title: `${headingOf(found)} · Assistant Terminale` };
+  return { title: headingOf(found) };
 }
 
 /** The session ended today: what was done, and the reflection. */
@@ -177,16 +177,12 @@ export default async function Today({ searchParams }: { searchParams: Promise<Qu
     );
   }
 
-  const graded = attempt.result !== null;
   return (
     <>
       <h1 id="step" tabIndex={-1}>
         {heading}
       </h1>
-      <FocusOnArrival
-        target={graded ? "verdict" : "step"}
-        when={`${attempt.id} ${attempt.confidence} ${graded}`}
-      />
+      <AttemptFocus attempt={attempt} />
       <p className="muted">
         Ma séance du jour · environ {plural(session.estimatedMinutes, "minute", "minutes")}
       </p>

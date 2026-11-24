@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { linkSentTo, signIn } from "./helpers.ts";
+import { expectAccessible, linkSentTo, signIn } from "./helpers.ts";
 
 async function fillProfile(page: Page, age: number) {
   await expect(page.getByRole("heading", { name: "Ton profil" })).toBeVisible();
@@ -18,17 +18,28 @@ test("a student signs in with an emailed link, creates a profile, then signs out
   page,
 }) => {
   const address = `eleve-${Date.now()}@example.test`;
+  // Each core screen passes the automated accessibility checks as it is met.
+  await page.goto("/sign-in");
+  await expectAccessible(page);
   const link = await signIn(page, address);
 
   await fillProfile(page, 17);
+  await expectAccessible(page);
   await page.getByRole("button", { name: "Créer mon profil" }).click();
   await expect(page.getByRole("heading", { name: "Bonjour Léa" })).toBeVisible();
+  await expectAccessible(page);
   await expect(page.getByText(address)).toBeVisible();
 
   // The sign-in link is single-use.
   await page.goto(link);
   await page.getByRole("button", { name: "Continuer" }).click();
   await expect(page.getByText("Ce lien a déjà été utilisé")).toBeVisible();
+  // The refusal is tied to the field it is about.
+  await expect(page.getByLabel("Adresse e-mail")).toHaveAttribute(
+    "aria-describedby",
+    "sign-in-error",
+  );
+  await expectAccessible(page);
 
   // Settings keep the choices and accept a correction.
   await page.goto("/settings");
@@ -36,6 +47,7 @@ test("a student signs in with an emailed link, creates a profile, then signs out
   await page.getByLabel("Deuxième spécialité").selectOption("ses");
   await page.getByRole("button", { name: "Enregistrer" }).click();
   await expect(page.getByText("Tes choix sont enregistrés")).toBeVisible();
+  await expectAccessible(page);
 
   await page.goto("/");
   await page.getByRole("button", { name: "Se déconnecter" }).click();
@@ -54,6 +66,16 @@ test("a student under 15 stays locked until a parent confirms", async ({
   await fillProfile(page, 13);
   await page.getByRole("button", { name: "Créer mon profil" }).click();
   await expect(page.getByText("Tu as moins de 15 ans : indique")).toBeVisible();
+  // The refusal is tied to the field it is about, beside the field's own hint.
+  await expect(page.getByLabel("Adresse e-mail d'un parent")).toHaveAttribute(
+    "aria-describedby",
+    "profile-error parentEmail-hint",
+  );
+  await expect(page.getByLabel("Adresse e-mail d'un parent")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  await expectAccessible(page);
 
   await fillProfile(page, 13);
   await page.getByLabel("Adresse e-mail d'un parent").fill(parent);
@@ -188,6 +210,7 @@ test("a student with the maths spécialité sees the signed-off programme on a p
   await expect(notion).toBeVisible();
   await expect(notion.locator(".katex")).toBeVisible();
   await expect(page.getByText("$u_n$")).toHaveCount(0);
+  await expectAccessible(page);
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
   );

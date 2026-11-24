@@ -4,10 +4,15 @@ import { OPTIONS, SPECIALITIES } from "../server/catalogue.ts";
 export function ChoicesFields({
   specialities = [],
   options = [],
+  error,
 }: {
   specialities?: string[];
   options?: string[];
+  /** The refusal shown on the page, and the id of its message. */
+  error?: { reason: string; id: string };
 }) {
+  const on = (reason: keyof typeof choiceErrors) =>
+    error?.reason === reason ? error.id : undefined;
   return (
     <>
       {[0, 1].map((index) => (
@@ -19,6 +24,8 @@ export function ChoicesFields({
             id={`speciality-${index}`}
             name="speciality"
             defaultValue={specialities[index] ?? ""}
+            aria-describedby={on("invalid-specialities")}
+            aria-invalid={on("invalid-specialities") ? true : undefined}
             required
           >
             <option value="" disabled>
@@ -32,7 +39,7 @@ export function ChoicesFields({
           </select>
         </div>
       ))}
-      <fieldset>
+      <fieldset aria-describedby={on("invalid-options")}>
         <legend>Options (facultatif)</legend>
         {Object.entries(OPTIONS).map(([code, label]) => (
           <label className="check" key={code}>

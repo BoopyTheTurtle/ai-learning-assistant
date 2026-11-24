@@ -1,9 +1,12 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import type { CompleteProfileResult } from "../../server/app.ts";
 import { openSessionYears } from "../../server/app.ts";
 import { completeProfile } from "../actions.ts";
 import { ChoicesFields, choiceErrors } from "../choices-fields.tsx";
 import { requireAccount } from "../gate.ts";
+
+export const metadata: Metadata = { title: "Ton profil" };
 
 type Refusal = Extract<CompleteProfileResult, { ok: false }>["reason"];
 
@@ -41,6 +44,11 @@ export default async function Onboarding({
   await requireAccount("needs-profile");
   const { error } = await searchParams;
   const message = error ? errors[error as Refusal] : undefined;
+  // The message is tied to the field it is about.
+  const on = (...reasons: Refusal[]) =>
+    message && reasons.includes(error as Refusal) ? "profile-error" : undefined;
+  const described = (hint: string, ...reasons: Refusal[]) =>
+    on(...reasons) ? `profile-error ${hint}` : hint;
   const now = new Date();
   const thisYear = now.getUTCFullYear();
   const birthYears = Array.from({ length: 30 }, (_, i) => thisYear - 10 - i);
@@ -57,7 +65,7 @@ export default async function Onboarding({
         la recommencer.
       </p>
       {message && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" id="profile-error">
           {message}
         </p>
       )}
@@ -72,11 +80,12 @@ export default async function Onboarding({
             name="displayName"
             type="text"
             maxLength={30}
-            aria-describedby="displayName-hint"
+            aria-describedby={described("displayName-hint", "invalid-display-name")}
+            aria-invalid={on("invalid-display-name") ? true : undefined}
             required
           />
         </div>
-        <fieldset>
+        <fieldset aria-describedby={on("invalid-birth-date")}>
           <legend>Mois et année de naissance</legend>
           <label htmlFor="birthMonth">Mois</label>
           <select id="birthMonth" name="birthMonth" defaultValue="" required>
@@ -103,7 +112,13 @@ export default async function Onboarding({
         </fieldset>
         <div className="field">
           <label htmlFor="sessionYear">Année du bac</label>
-          <select id="sessionYear" name="sessionYear" required>
+          <select
+            id="sessionYear"
+            name="sessionYear"
+            aria-describedby={on("invalid-session-year")}
+            aria-invalid={on("invalid-session-year") ? true : undefined}
+            required
+          >
             {openSessionYears(now).map((year) => (
               <option key={year} value={year}>
                 Juin {year}
@@ -111,7 +126,9 @@ export default async function Onboarding({
             ))}
           </select>
         </div>
-        <ChoicesFields />
+        <ChoicesFields
+          error={message && error ? { reason: error, id: "profile-error" } : undefined}
+        />
         <div className="field">
           <label htmlFor="parentEmail">Adresse e-mail d&apos;un parent</label>
           <p className="hint" id="parentEmail-hint">
@@ -122,11 +139,23 @@ export default async function Onboarding({
             id="parentEmail"
             name="parentEmail"
             type="email"
-            aria-describedby="parentEmail-hint"
+            aria-describedby={described(
+              "parentEmail-hint",
+              "parent-email-required",
+              "invalid-parent-email",
+            )}
+            aria-invalid={
+              on("parent-email-required", "invalid-parent-email") ? true : undefined
+            }
           />
         </div>
         <label className="check">
-          <input type="checkbox" name="consent" required />
+          <input
+            type="checkbox"
+            name="consent"
+            aria-describedby={on("consent-required")}
+            required
+          />
           J&apos;accepte que ces informations et mes réponses aux exercices
           soient enregistrées pour suivre mes révisions.
         </label>

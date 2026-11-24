@@ -30,10 +30,13 @@ export function MathsField({
   id,
   label,
   disabled = false,
+  errorId,
 }: {
   id: string;
   label: string;
   disabled?: boolean;
+  /** The id of the error message shown for this field, when there is one. */
+  errorId?: string;
 }) {
   const [value, setValue] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -116,7 +119,8 @@ export function MathsField({
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
-          aria-describedby={syntax}
+          aria-describedby={errorId ? `${errorId} ${syntax}` : syntax}
+          aria-invalid={errorId ? true : undefined}
           disabled={disabled}
           required
         />

@@ -110,12 +110,14 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
           consented_at: Date | null;
           parent_email: string | null;
           parent_confirmed_at: Date | null;
+          dyslexia_display: boolean;
         }[]
       >`
         select created_at, last_active_at, inactivity_warned_at,
           waitlisted_at, admitted_at,
           display_name, birth_year, birth_month, session_year, specialities,
-          options, consented_at, parent_email, parent_confirmed_at
+          options, consented_at, parent_email, parent_confirmed_at,
+          dyslexia_display
         from account where id = ${id}
       `;
       // Deleted between the two reads.
@@ -441,6 +443,7 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
           tutorMessages: [...tutorDays],
           detailedFeedbacks: [...feedbackWeeks],
         },
+        display: { dyslexiaFriendly: row.dyslexia_display },
       };
       return { ok: true, data };
     },

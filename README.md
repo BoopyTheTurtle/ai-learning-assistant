@@ -72,6 +72,25 @@ without an attempt, flagged items, week-over-week return). The server computes t
 its own tables, by calendar week in Paris; no analytics service is involved. The page
 shows aggregates only and states each definition; `src/server/dashboard.ts` holds them.
 
+## Accessibility and install
+
+The browser tests run axe-core's WCAG 2.1 A and AA checks on every core screen
+(`expectAccessible` in `e2e/helpers.ts`), and `e2e/accessibility.spec.ts` completes the
+core flows by keyboard alone. `test/contrast.test.ts` holds every colour pair of
+`src/app/globals.css` to 4.5:1 for text and 3:1 for borders and focus outlines: declare
+a new colour in the `:root` block and add its pairs to that test.
+
+A student turns on the dyslexia-friendly display in settings. The preference is stored
+on the account, and the server sets the class `dyslexia` on `<body>`. The font is
+OpenDyslexic, from the npm package `@fontsource/opendyslexic`, under the SIL Open Font
+License 1.1 (`node_modules/@fontsource/opendyslexic/LICENSE`). Next bundles the font
+files and serves them from the site's own origin.
+
+The site installs as a web app: `src/app/manifest.ts` serves `/manifest.webmanifest`,
+and `node tools/icons/generate.ts` draws the icons in `public/icons/`. The site
+registers no service worker and caches no page for offline use: a signed-in page must
+not stay on a shared phone.
+
 ## Test it
 
 ```sh

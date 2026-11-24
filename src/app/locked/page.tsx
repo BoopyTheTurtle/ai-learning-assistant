@@ -1,7 +1,10 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import type { ChangeParentEmailResult } from "../../server/app.ts";
 import { changeParentEmail, signOut } from "../actions.ts";
 import { requireAccount } from "../gate.ts";
+
+export const metadata: Metadata = { title: "En attente de l'accord d'un parent" };
 
 type Refusal = Extract<ChangeParentEmailResult, { ok: false }>["reason"];
 

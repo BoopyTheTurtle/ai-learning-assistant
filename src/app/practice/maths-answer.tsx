@@ -32,11 +32,16 @@ export function MathsAnswer({
     <form action={action}>
       <AttemptFields attempt={attempt} origin={origin} />
       {message && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" id="maths-answer-error">
           {message}
         </p>
       )}
-      <MathsField id="maths-answer" label="Ta réponse" disabled={disabled} />
+      <MathsField
+        id="maths-answer"
+        label="Ta réponse"
+        disabled={disabled}
+        errorId={message && "maths-answer-error"}
+      />
       <button type="submit" disabled={disabled || pending}>
         Valider
       </button>

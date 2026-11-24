@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getApp } from "../../../server/runtime.ts";
@@ -5,6 +6,8 @@ import { resolveTutorFlag } from "../../actions.ts";
 import { Maths } from "../../maths.tsx";
 import { readSessionToken } from "../../session.ts";
 import { dateTime } from "../items/labels.ts";
+
+export const metadata: Metadata = { title: "Réponses du tuteur signalées" };
 
 const percent = new Intl.NumberFormat("fr-FR", {
   style: "percent",

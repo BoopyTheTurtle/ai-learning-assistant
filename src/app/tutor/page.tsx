@@ -10,7 +10,7 @@ import { Helplines } from "./helplines.tsx";
 import { isTutorRefusal, tutorErrors, type TutorRefusal } from "./messages.ts";
 import { ReplyView } from "./reply-view.tsx";
 
-export const metadata: Metadata = { title: "Tuteur · Assistant Terminale" };
+export const metadata: Metadata = { title: "Tuteur" };
 
 type Query = {
   conversation?: string;

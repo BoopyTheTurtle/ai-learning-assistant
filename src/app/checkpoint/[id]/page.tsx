@@ -8,7 +8,7 @@ import { readSessionToken } from "../../session.ts";
 import { frenchDay, frenchNumber } from "../messages.ts";
 
 export const metadata: Metadata = {
-  title: "Résultat du test de la semaine · Assistant Terminale",
+  title: "Résultat du test de la semaine",
 };
 
 /** The verdict in words: never by colour alone. */

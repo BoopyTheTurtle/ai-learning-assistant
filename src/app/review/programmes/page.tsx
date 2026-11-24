@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { LoadProgrammeResult } from "../../../server/app.ts";
@@ -7,6 +8,8 @@ import { readProblems } from "../../flash.ts";
 import { Problems } from "../problems.tsx";
 import { currentAccount, readSessionToken } from "../../session.ts";
 import { statusLabels } from "./labels.ts";
+
+export const metadata: Metadata = { title: "Programmes officiels" };
 
 type Refusal =
   | Extract<LoadProgrammeResult, { ok: false }>["reason"]

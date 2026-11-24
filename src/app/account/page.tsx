@@ -5,7 +5,7 @@ import type { DeleteAccountResult } from "../../server/app.ts";
 import { deleteAccount } from "../actions.ts";
 import { currentAccount } from "../session.ts";
 
-export const metadata: Metadata = { title: "Mes données · Assistant Terminale" };
+export const metadata: Metadata = { title: "Mes données" };
 
 type Refusal = Extract<DeleteAccountResult, { ok: false }>["reason"];
 
@@ -36,7 +36,7 @@ export default async function AccountData({
       <h1>Mes données et mon compte</h1>
       <p className="muted">Compte : {account.email}</p>
       {message && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" id="confirmation-error">
           {message}
         </p>
       )}
@@ -80,6 +80,8 @@ export default async function AccountData({
               name="confirmation"
               type="email"
               autoComplete="off"
+              aria-describedby={message && "confirmation-error"}
+              aria-invalid={message ? true : undefined}
               required
             />
           </div>

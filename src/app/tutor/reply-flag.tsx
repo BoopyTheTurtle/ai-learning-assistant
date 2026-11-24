@@ -28,7 +28,7 @@ export function ReplyFlagForm({ message, flagged }: { message: string; flagged: 
       <form action={action}>
         <input type="hidden" name="message" value={message} />
         {error && (
-          <p className="error" role="alert">
+          <p className="error" role="alert" id={`${id}-error`}>
             {error}
           </p>
         )}
@@ -52,7 +52,8 @@ export function ReplyFlagForm({ message, flagged }: { message: string; flagged: 
             minLength={3}
             maxLength={500}
             defaultValue={state.reason}
-            aria-describedby={`${id}-hint`}
+            aria-describedby={error ? `${id}-error ${id}-hint` : `${id}-hint`}
+            aria-invalid={error ? true : undefined}
             required
           />
         </div>

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { Programme, ProgrammeNode } from "../../server/app.ts";
@@ -6,6 +7,8 @@ import { Maths } from "../maths.tsx";
 import { confidenceLabels } from "../practice/messages.ts";
 import { readSessionToken } from "../session.ts";
 import { errorTypeLabels, percentOf, verdictLabels } from "./labels.ts";
+
+export const metadata: Metadata = { title: "Mes erreurs" };
 
 const day = new Intl.DateTimeFormat("fr-FR", {
   dateStyle: "medium",

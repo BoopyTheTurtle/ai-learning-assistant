@@ -1,9 +1,13 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { signOut } from "./actions.ts";
 import { requireAccount } from "./gate.ts";
 import type { CheckpointOverview } from "../server/app.ts";
 import { getApp } from "../server/runtime.ts";
 import { currentAccount, readSessionToken } from "./session.ts";
+
+// The layout's template names the pages below it, not the one beside it.
+export const metadata: Metadata = { title: { absolute: "Accueil · Assistant Terminale" } };
 
 /** Where this week's checkpoint stands, in words. */
 const checkpointStatus: Record<CheckpointOverview["status"], string> = {
@@ -69,9 +73,6 @@ export default async function Home({
               Tuteur
             </Link>
           </p>
-          <p>
-            <Link href="/settings">Réglages</Link>
-          </p>
         </>
       )}
       {account.role !== "student" && (
@@ -98,6 +99,10 @@ export default async function Home({
           <Link href="/admin">Administration</Link>
         </p>
       )}
+      {/* For everyone: the display setting is a staff member's too. */}
+      <p>
+        <Link href="/settings">Réglages</Link>
+      </p>
       <form action={signOut}>
         <button type="submit">Se déconnecter</button>
       </form>

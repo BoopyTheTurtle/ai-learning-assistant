@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { Role, SetRoleResult } from "../../server/app.ts";
@@ -5,6 +6,8 @@ import { getApp } from "../../server/runtime.ts";
 import { setReviewSettings, setRole } from "../actions.ts";
 import { readSessionToken } from "../session.ts";
 import { UsagePanel } from "./usage.tsx";
+
+export const metadata: Metadata = { title: "Administration" };
 
 type Refusal =
   | Extract<SetRoleResult, { ok: false }>["reason"]

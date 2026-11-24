@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { signIn } from "./helpers.ts";
+import { expectAccessible, signIn } from "./helpers.ts";
 
 const upload = (name: string, document: unknown) => ({
   name,
@@ -270,7 +270,9 @@ test("a student states confidence, answers a QCM, a text, a maths, and a recall 
   await expect(right).toBeDisabled();
   await expect(studentPage.getByRole("button", { name: "Valider", exact: true })).toBeDisabled();
   await noOverflow(studentPage);
+  await expectAccessible(studentPage);
   await stateConfidence(studentPage, "Assez sûr");
+  await expectAccessible(studentPage);
   await right.check();
   await studentPage.getByRole("button", { name: "Valider", exact: true }).click();
   await expect(verdict).toHaveText("Bonne réponse");
@@ -279,6 +281,7 @@ test("a student states confidence, answers a QCM, a text, a maths, and a recall 
   await expect(feedback).toContainText("Elle dépasse tout réel");
   await expect(feedback.locator(".katex").first()).toBeVisible();
   await noOverflow(studentPage);
+  await expectAccessible(studentPage);
   await next();
 
   // The text answer, wrong this time.
@@ -304,6 +307,8 @@ test("a student states confidence, answers a QCM, a text, a maths, and a recall 
     expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
   await noOverflow(studentPage);
+  // The maths field and its keypad, ready to be used.
+  await expectAccessible(studentPage);
   // The keys work from the keyboard too, and keep the focus to be pressed again.
   await insert("pi").focus();
   await studentPage.keyboard.press("Enter");
@@ -323,6 +328,13 @@ test("a student states confidence, answers a QCM, a text, a maths, and a recall 
     studentPage.getByRole("alert").filter({ hasText: "Je n'arrive pas à lire" }),
   ).toBeVisible();
   await expect(field).toHaveValue("6*2^(");
+  // The refusal is tied to the field, before the reminder of the syntax.
+  await expect(field).toHaveAttribute(
+    "aria-describedby",
+    "maths-answer-error maths-answer-syntax",
+  );
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expectAccessible(studentPage);
   await insert("n").click();
   await field.pressSequentially("-1");
   await insert(")").click();

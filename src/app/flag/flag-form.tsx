@@ -29,7 +29,7 @@ export function FlagForm({ item, flagged }: { item: string; flagged: boolean }) 
       <form action={action}>
         <input type="hidden" name="item" value={item} />
         {message && (
-          <p className="error" role="alert">
+          <p className="error" role="alert" id={`${id}-error`}>
             {message}
           </p>
         )}
@@ -42,7 +42,8 @@ export function FlagForm({ item, flagged }: { item: string; flagged: boolean }) 
             minLength={3}
             maxLength={500}
             defaultValue={state.reason}
-            aria-describedby={`${id}-hint`}
+            aria-describedby={message ? `${id}-error ${id}-hint` : `${id}-hint`}
+            aria-invalid={message ? true : undefined}
             required
           />
         </div>

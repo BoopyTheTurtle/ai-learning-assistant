@@ -20,11 +20,15 @@ export function MathsQuestion({ position }: { position: number }) {
     <form action={action}>
       <input type="hidden" name="position" value={position} />
       {message && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" id="maths-answer-error">
           {message}
         </p>
       )}
-      <MathsField id="maths-answer" label="Ta réponse" />
+      <MathsField
+        id="maths-answer"
+        label="Ta réponse"
+        errorId={message && "maths-answer-error"}
+      />
       <button type="submit" disabled={pending}>
         Valider
       </button>

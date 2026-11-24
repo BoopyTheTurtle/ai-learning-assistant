@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { signIn } from "./helpers.ts";
+import { expectAccessible, signIn } from "./helpers.ts";
 
 const upload = (name: string, document: unknown) => ({
   name,
@@ -176,12 +176,15 @@ test("a student goes through a Today session, leaves and resumes it, saves the r
   await expect(studentPage.getByText("Dans une pile")).toBeVisible();
   await expect(studentPage.getByText("Vérifié par un enseignant")).toBeVisible();
   await noOverflow(studentPage);
+  await expectAccessible(studentPage);
   await stateConfidence(studentPage, "Assez sûr");
+  await expectAccessible(studentPage);
   await studentPage.getByRole("radio", { name: "le dernier entré" }).check();
   await validate.click();
   await expect(feedback.getByRole("heading")).toHaveText("Bonne réponse");
   await expect(feedback).toBeFocused();
   await expect(progress).toContainText("Question 1 sur 3");
+  await expectAccessible(studentPage);
   await onwards.click();
 
   // The second question: the student states a confidence, then leaves.
@@ -221,6 +224,7 @@ test("a student goes through a Today session, leaves and resumes it, saves the r
   await expect(progress).toBeFocused();
   await expect(hardest).toBeVisible();
   await noOverflow(studentPage);
+  await expectAccessible(studentPage);
   await hardest.fill("   ");
   await next.fill("Les files.");
   await save.click();
@@ -237,6 +241,7 @@ test("a student goes through a Today session, leaves and resumes it, saves the r
   await expect(studentPage.getByText("Le plus difficile : Distinguer pile et file.")).toBeVisible();
   await expect(studentPage.getByText("À revoir ensuite : Les files.")).toBeVisible();
   await noOverflow(studentPage);
+  await expectAccessible(studentPage);
   await studentPage.getByRole("link", { name: "Retour à l'accueil" }).click();
   await expect(studentPage.getByRole("heading", { name: "Bonjour Léa" })).toBeVisible();
 

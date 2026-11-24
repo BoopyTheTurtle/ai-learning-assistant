@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { signIn } from "./helpers.ts";
+import { expectAccessible, signIn } from "./helpers.ts";
 
 const upload = (name: string, document: unknown) => ({
   name,
@@ -168,6 +168,7 @@ test("a student takes the weekly checkpoint with the tutor off, then reads the s
   await checkpointLink.click();
   await expect(studentPage.getByText("Tu as 45 minutes")).toBeVisible();
   await noOverflow(studentPage);
+  await expectAccessible(studentPage);
   await studentPage.getByRole("button", { name: "Commencer le test" }).click();
   const progress = studentPage.getByRole("heading", { level: 1 });
   await expect(progress).toHaveText("Test de la semaine · Question 1 sur 3");
@@ -175,6 +176,7 @@ test("a student takes the weekly checkpoint with the tutor off, then reads the s
   await expect(studentPage.getByText("Sans tuteur, sans indice")).toBeVisible();
   await expect(studentPage.getByRole("link", { name: /tuteur/i })).toHaveCount(0);
   await noOverflow(studentPage);
+  await expectAccessible(studentPage);
 
   // The tutor is closed while it lasts: the page says so, and the route refuses.
   await studentPage.goto("/tutor");
@@ -219,6 +221,7 @@ test("a student takes the weekly checkpoint with the tutor off, then reads the s
   await expect(studentPage.getByText("La bonne réponse : FIFO")).toBeVisible();
   await expect(studentPage.getByText("Explication : First in, first out.")).toBeVisible();
   await noOverflow(studentPage);
+  await expectAccessible(studentPage);
 
   // Week after week: one line so far, and no second test this week.
   await studentPage.getByRole("link", { name: "Mes résultats semaine après semaine" }).click();
@@ -231,6 +234,8 @@ test("a student takes the weekly checkpoint with the tutor off, then reads the s
   await expect(row.getByRole("link", { name: /Voir la correction/ })).toBeVisible();
   await expect(studentPage.getByRole("button", { name: "Commencer le test" })).toHaveCount(0);
   await noOverflow(studentPage);
+  // The table of results, week after week.
+  await expectAccessible(studentPage);
   await studentPage.goto("/");
   await expect(studentPage.getByText("fait cette semaine")).toBeVisible();
 

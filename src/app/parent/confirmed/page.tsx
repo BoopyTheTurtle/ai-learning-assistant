@@ -1,3 +1,7 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = { title: "Accord parental enregistré" };
+
 export default function ParentConfirmed() {
   return (
     <>

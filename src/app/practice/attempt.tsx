@@ -3,6 +3,7 @@ import type { AttemptView, ErrorType } from "../../server/app.ts";
 import { chooseErrorType, stateConfidence, submitAnswer } from "../actions.ts";
 import { errorTypeLabels } from "../errors/labels.ts";
 import { FlagForm } from "../flag/flag-form.tsx";
+import { FocusOnArrival } from "../focus.tsx";
 import { Maths } from "../maths.tsx";
 import { AttemptFields } from "./attempt-fields.tsx";
 import { MathsAnswer } from "./maths-answer.tsx";
@@ -158,9 +159,12 @@ function Feedback({
 function AnswerControl({
   attempt,
   origin,
+  errorId,
 }: {
   attempt: AttemptView;
   origin: AttemptOrigin;
+  /** The id of the error message shown above, when it is about the answer. */
+  errorId?: string;
 }) {
   const locked = attempt.confidence === null;
   const fields = <AttemptFields attempt={attempt.id} origin={origin} />;
@@ -195,7 +199,7 @@ function AnswerControl({
       return (
         <form action={submitAnswer}>
           {fields}
-          <fieldset disabled={locked}>
+          <fieldset disabled={locked} aria-describedby={errorId}>
             <legend>Ta réponse</legend>
             {choices.map((choice) => (
               <label className="check" key={choice.key}>
@@ -225,6 +229,8 @@ function AnswerControl({
               maxLength={500}
               autoComplete="off"
               disabled={locked}
+              aria-describedby={errorId}
+              aria-invalid={errorId ? true : undefined}
               required
             />
           </div>
@@ -236,6 +242,21 @@ function AnswerControl({
     case "maths":
       return <MathsAnswer attempt={attempt.id} origin={origin} disabled={locked} />;
   }
+}
+
+/**
+ * Where the keyboard focus goes when a question's page arrives or comes
+ * back: to the verdict once the answer is graded, to the page's heading
+ * before. The heading carries `id="step"` and `tabIndex={-1}`.
+ */
+export function AttemptFocus({ attempt }: { attempt: AttemptView }) {
+  const graded = attempt.result !== null;
+  return (
+    <FocusOnArrival
+      target={graded ? "verdict" : "step"}
+      when={`${attempt.id} ${attempt.confidence} ${graded}`}
+    />
+  );
 }
 
 /**
@@ -275,7 +296,7 @@ export function AttemptPanel({
       </p>
 
       {message && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" id="attempt-error">
           {message}
         </p>
       )}
@@ -283,7 +304,7 @@ export function AttemptPanel({
       {attempt.confidence === null ? (
         <form action={stateConfidence}>
           <AttemptFields attempt={attempt.id} origin={origin} />
-          <fieldset>
+          <fieldset aria-describedby={message && "attempt-error"}>
             <legend>Avant de répondre : es-tu sûr de toi ?</legend>
             {([1, 2, 3, 4] as const).map((level) => (
               <label className="check" key={level}>
@@ -301,7 +322,11 @@ export function AttemptPanel({
       )}
 
       {attempt.result === null ? (
-        <AnswerControl attempt={attempt} origin={origin} />
+        <AnswerControl
+          attempt={attempt}
+          origin={origin}
+          errorId={message && attempt.confidence !== null ? "attempt-error" : undefined}
+        />
       ) : (
         <Feedback attempt={attempt} origin={origin} result={attempt.result} next={next} />
       )}

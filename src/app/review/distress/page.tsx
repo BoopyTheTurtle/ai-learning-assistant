@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { DistressWordingVersion } from "../../../server/app.ts";
@@ -6,6 +7,8 @@ import { approveDistressWording, editDistressWording } from "../../actions.ts";
 import { readSessionToken } from "../../session.ts";
 import { AMBIGUOUS_PATTERNS, CERTAIN_PATTERNS } from "../../../server/distress-list.ts";
 import { dateTime } from "../items/labels.ts";
+
+export const metadata: Metadata = { title: "Message d'aide en cas de détresse" };
 
 type Refusal =
   | "invalid-wording"

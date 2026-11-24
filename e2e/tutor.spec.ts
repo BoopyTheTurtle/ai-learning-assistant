@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { signIn } from "./helpers.ts";
+import { expectAccessible, signIn } from "./helpers.ts";
 
 const upload = (name: string, document: unknown) => ({
   name,
@@ -192,6 +192,7 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
     studentPage.getByText("Il te reste 29 messages au tuteur aujourd'hui, sur 30."),
   ).toBeVisible();
   await noOverflow(studentPage);
+  await expectAccessible(studentPage);
 
   // The student reports the first reply.
   await replies.first().getByText("Signaler cette réponse").click();

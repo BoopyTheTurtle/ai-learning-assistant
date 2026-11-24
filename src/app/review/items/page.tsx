@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type {
@@ -23,6 +24,8 @@ import { typeLabels } from "../programmes/labels.ts";
 import { Body, bodyAs } from "./body.tsx";
 import { CheckRules, Checks } from "./checks.tsx";
 import { dateTime, itemStatusLabels, itemTypeLabels, poolLabels } from "./labels.ts";
+
+export const metadata: Metadata = { title: "Relecture des contenus" };
 
 type Refusal =
   | Extract<ReviewItemResult, { ok: false }>["reason"]

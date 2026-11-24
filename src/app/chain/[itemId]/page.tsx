@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import type { ChainStep, ChainView } from "../../../server/app.ts";
@@ -9,6 +10,8 @@ import { Maths } from "../../maths.tsx";
 import { stageLabels } from "../../review/items/labels.ts";
 import { readSessionToken } from "../../session.ts";
 import { Proposal } from "../proposal.tsx";
+
+export const metadata: Metadata = { title: "Exemple guidé" };
 
 /** How a step behind the cursor was passed, in words. */
 const stepLabels: Record<Exclude<ChainStep["status"], "current" | "pending">, string | null> = {

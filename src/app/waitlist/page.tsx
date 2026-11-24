@@ -1,6 +1,9 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { signOut } from "../actions.ts";
 import { requireAccount } from "../gate.ts";
+
+export const metadata: Metadata = { title: "Liste d'attente" };
 
 export default async function Waitlist() {
   const account = await requireAccount("waitlisted");

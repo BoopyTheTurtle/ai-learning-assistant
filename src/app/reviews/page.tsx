@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { DueItem, Programme, ProgrammeNode } from "../../server/app.ts";
@@ -5,6 +6,8 @@ import { getApp } from "../../server/runtime.ts";
 import { plainText } from "../maths-parts.ts";
 import { Maths } from "../maths.tsx";
 import { readSessionToken } from "../session.ts";
+
+export const metadata: Metadata = { title: "Mes révisions" };
 
 type Group = { code: string; wording: string; items: DueItem[] };
 

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { signIn } from "./helpers.ts";
+import { expectAccessible, signIn } from "./helpers.ts";
 
 test("a student downloads their data from settings, deletes the account, and signs up again from nothing", async ({
   page,
@@ -26,6 +26,7 @@ test("a student downloads their data from settings, deletes the account, and sig
   await page.getByRole("link", { name: "Réglages" }).click();
   await page.getByRole("link", { name: "Mes données et mon compte" }).click();
   await expect(page.getByRole("heading", { name: "Mes données", exact: true })).toBeVisible();
+  await expectAccessible(page);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,

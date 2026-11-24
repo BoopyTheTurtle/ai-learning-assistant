@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { formulaHtml, plainText, splitMaths } from "../src/app/maths-parts.ts";
+import { Maths } from "../src/app/maths.tsx";
 
 describe("a wording as plain text, for a label or a title", () => {
   test.each([
@@ -131,6 +134,34 @@ describe("rendering a formula", () => {
     expect(html).toContain('class="katex"');
     expect(html).toContain("<math");
     expect(html).toContain("mfrac");
+  });
+
+  test("the page gives a screen reader the formula as MathML, and hides the drawing from it", () => {
+    const html = renderToStaticMarkup(
+      createElement(Maths, { text: "La suite $u_n = \\frac{1}{n}$ tend vers $0$." }),
+    );
+
+    // The plain text stays text, around the two formulas.
+    expect(html.startsWith("La suite <span")).toBe(true);
+    expect(html.endsWith("</span>.")).toBe(true);
+    // Each formula: MathML first, which a screen reader reads; then the
+    // drawn HTML, hidden from it so that the formula is not read twice.
+    const formulas = html.match(/<span class="maths">/g) ?? [];
+    expect(formulas).toHaveLength(2);
+    expect(html.match(/<span class="katex-mathml"><math xmlns="[^"]*MathML">/g)).toHaveLength(2);
+    expect(html.match(/<span class="katex-html" aria-hidden="true">/g)).toHaveLength(2);
+    expect(html.indexOf("katex-mathml")).toBeLessThan(html.indexOf("katex-html"));
+    // The first one: u, index n, equals, the fraction 1 over n. The source
+    // goes with it as an annotation.
+    expect(html).toContain(
+      "<msub><mi>u</mi><mi>n</mi></msub><mo>=</mo><mfrac><mn>1</mn><mi>n</mi></mfrac>",
+    );
+    expect(html).toContain(
+      '<annotation encoding="application/x-tex">u_n = \\frac{1}{n}</annotation>',
+    );
+    // Nothing of the MathML is hidden from assistive technology.
+    expect(html).not.toMatch(/<math[^>]*aria-hidden/);
+    expect(html).not.toMatch(/katex-mathml[^>]*aria-hidden/);
   });
 
   test("markup inside a formula comes out inert", () => {

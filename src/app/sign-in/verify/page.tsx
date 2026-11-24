@@ -1,5 +1,8 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { confirmSignIn } from "../../actions.ts";
+
+export const metadata: Metadata = { title: "Confirmer la connexion" };
 
 /**
  * Landing page for the emailed link. The token is consumed only when the

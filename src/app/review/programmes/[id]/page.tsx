@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import type { ProgrammeNode, SignOffResult } from "../../../../server/app.ts";
@@ -6,6 +7,8 @@ import { signOffProgramme } from "../../../actions.ts";
 import { Maths } from "../../../maths.tsx";
 import { currentAccount, readSessionToken } from "../../../session.ts";
 import { statusLabels, typeLabels } from "../labels.ts";
+
+export const metadata: Metadata = { title: "Programme officiel" };
 
 type Refusal = Extract<SignOffResult, { ok: false }>["reason"];
 

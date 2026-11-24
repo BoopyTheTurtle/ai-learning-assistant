@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type {
@@ -13,6 +14,8 @@ import { plainText } from "../maths-parts.ts";
 import { Maths } from "../maths.tsx";
 import { typeLabels } from "../review/programmes/labels.ts";
 import { readSessionToken } from "../session.ts";
+
+export const metadata: Metadata = { title: "Mon programme" };
 
 type Requirement = { code: string; wording: string; level: string };
 

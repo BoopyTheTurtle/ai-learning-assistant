@@ -165,7 +165,7 @@ export function TutorChat({
         {busy ? "Le tuteur écrit sa réponse…" : ""}
       </p>
       {refusal && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" id="tutor-error">
           {tutorErrors[refusal]}
         </p>
       )}
@@ -192,7 +192,9 @@ export function TutorChat({
                 ref={field}
                 rows={4}
                 maxLength={2000}
-                aria-describedby="tutor-message-hint"
+                aria-describedby={
+                  refusal ? "tutor-error tutor-message-hint" : "tutor-message-hint"
+                }
                 required
               />
             </div>

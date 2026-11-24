@@ -1,9 +1,31 @@
+/*
+ * Every colour of the site. test/contrast.test.ts reads this block and holds
+ * each pair in use to WCAG 2.1 AA: 4.5:1 for text, 3:1 for the borders of
+ * controls, the focus outline, and the marks that carry meaning.
+ */
 :root {
   --text: #1a1a1a;
-  --muted: #555;
-  --bg: #fff;
+  --muted: #555555;
+  --bg: #ffffff;
   --accent: #1d4ed8;
+  --on-accent: #ffffff;
   --error: #b00020;
+  /* The border of a field, a button, a box. */
+  --border: #767676;
+  /* A rule between two parts: decoration, it carries no meaning. */
+  --rule: #c8c8c8;
+  /* The background of a boxed note and of the maths keys. */
+  --tint: #f3f6fd;
+  --key: #eef1f8;
+  /* A formula transcribed by hand, in the reviewer's console. */
+  --note: #fff8e1;
+  --note-border: #b26a00;
+  /* The states of the map; each also has a symbol and words. */
+  --ok: #1b6e3c;
+  --warn: #8a4b00;
+  /* A control that cannot be used yet. */
+  --disabled-text: #595959;
+  --disabled-bg: #e9e9e9;
 }
 
 * {
@@ -17,12 +39,44 @@ body {
   line-height: 1.5;
   color: var(--text);
   background: var(--bg);
+  /* A long word, an address for one, breaks instead of widening the page. */
+  overflow-wrap: break-word;
+}
+
+/* Hidden above the page until the Tab key reaches it: the first stop. */
+.skip-link {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 10;
+  padding: 0.5rem 0.75rem;
+  font-weight: 600;
+  background: var(--bg);
+  border: 2px solid var(--accent);
+  border-radius: 0.375rem;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus {
+  transform: none;
+}
+
+.site-header {
+  max-width: 28rem;
+  margin: 0 auto;
+  padding: 0.75rem 1rem 0;
+  font-size: 0.9375rem;
 }
 
 main {
   max-width: 28rem;
   margin: 0 auto;
-  padding: 2rem 1rem;
+  padding: 1rem 1rem 2rem;
+}
+
+/* The skip link lands here: the whole page needs no outline. */
+main:focus {
+  outline: none;
 }
 
 h1 {
@@ -42,7 +96,7 @@ select {
   width: 100%;
   padding: 0.75rem;
   font: inherit;
-  border: 1px solid #767676;
+  border: 1px solid var(--border);
   border-radius: 0.375rem;
 }
 
@@ -51,7 +105,7 @@ button {
   padding: 0.75rem 1.25rem;
   font: inherit;
   font-weight: 600;
-  color: #fff;
+  color: var(--on-accent);
   background: var(--accent);
   border: 0;
   border-radius: 0.375rem;
@@ -72,6 +126,12 @@ a {
   font-weight: 600;
 }
 
+/* An error is marked by a sign as well as by its colour. The sign is not read aloud. */
+.error::before {
+  content: "\26A0\FE0E\00A0";
+  content: "\26A0\FE0E\00A0" / "";
+}
+
 .muted {
   color: var(--muted);
 }
@@ -83,7 +143,7 @@ fieldset {
 
 fieldset {
   padding: 0.75rem;
-  border: 1px solid #767676;
+  border: 1px solid var(--border);
   border-radius: 0.375rem;
 }
 
@@ -124,7 +184,7 @@ input[type="file"] {
 ul.tree {
   list-style: none;
   padding-left: 1rem;
-  border-left: 1px solid #ccc;
+  border-left: 1px solid var(--rule);
 }
 
 li.node {
@@ -132,8 +192,8 @@ li.node {
 }
 
 li.transcribed {
-  background: #fff8e1;
-  outline: 1px solid #b26a00;
+  background: var(--note);
+  outline: 1px solid var(--note-border);
   padding: 0.25rem 0.5rem;
 }
 
@@ -150,7 +210,7 @@ textarea {
   width: 100%;
   padding: 0.75rem;
   font: inherit;
-  border: 1px solid #767676;
+  border: 1px solid var(--border);
   border-radius: 0.375rem;
 }
 
@@ -158,14 +218,14 @@ input[type="number"] {
   width: 6rem;
   padding: 0.75rem;
   font: inherit;
-  border: 1px solid #767676;
+  border: 1px solid var(--border);
   border-radius: 0.375rem;
 }
 
 article.item {
   margin: 1.5rem 0;
   padding: 0 0.75rem 0.75rem;
-  border: 1px solid #767676;
+  border: 1px solid var(--border);
   border-radius: 0.375rem;
   overflow-wrap: anywhere;
 }
@@ -184,7 +244,7 @@ ul.official {
   margin: 0;
   padding: 0.5rem 0.75rem;
   border-left: 4px solid var(--accent);
-  background: #f3f6fd;
+  background: var(--tint);
 }
 
 .content {
@@ -220,7 +280,7 @@ ul.official {
 .checked {
   padding: 0.5rem 0.75rem;
   border-left: 4px solid var(--accent);
-  background: #f3f6fd;
+  background: var(--tint);
   font-size: 0.9375rem;
   overflow-wrap: anywhere;
 }
@@ -228,7 +288,7 @@ ul.official {
 .feedback {
   margin-top: 1.25rem;
   padding: 0 0.75rem 0.25rem;
-  border: 1px solid #767676;
+  border: 1px solid var(--border);
   border-radius: 0.375rem;
   overflow-wrap: anywhere;
 }
@@ -252,15 +312,25 @@ ul.official {
   margin: 0;
   min-height: 2.75rem;
   padding: 0.25rem;
+  overflow-wrap: anywhere;
   color: var(--text);
-  background: #eef1f8;
-  border: 1px solid #767676;
+  background: var(--key);
+  border: 1px solid var(--border);
   font-weight: 600;
 }
 
+/*
+ * A control that cannot be used yet stays readable: its own colours, held to
+ * 4.5:1 like any text, and a dashed border, so that the state does not rest
+ * on colour alone.
+ */
 button:disabled,
-input:disabled {
-  opacity: 0.55;
+input:disabled,
+select:disabled,
+textarea:disabled {
+  color: var(--disabled-text);
+  background: var(--disabled-bg);
+  border: 1px dashed var(--border);
   cursor: not-allowed;
 }
 
@@ -284,7 +354,7 @@ code {
 .countdown {
   padding: 0.5rem 0.75rem;
   border-left: 4px solid var(--accent);
-  background: #f3f6fd;
+  background: var(--tint);
   overflow-wrap: anywhere;
 }
 
@@ -296,15 +366,16 @@ code {
   border-radius: 0.375rem;
   font-size: 0.875rem;
   font-weight: 600;
-  white-space: nowrap;
+  /* Whole on its line where it fits; on a narrow screen it may wrap. */
+  max-width: 100%;
 }
 
 .state-solid {
-  color: #1b6e3c;
+  color: var(--ok);
 }
 
 .state-shaky {
-  color: #8a4b00;
+  color: var(--warn);
 }
 
 .state-untouched {
@@ -327,7 +398,7 @@ ul.legend li {
 .lock {
   margin: 0.25rem 0;
   padding: 0.25rem 0.5rem;
-  border: 1px dashed #767676;
+  border: 1px dashed var(--border);
   border-radius: 0.375rem;
   font-size: 0.9375rem;
 }
@@ -345,7 +416,7 @@ ul.reviews {
 ul.reviews li {
   margin: 1rem 0;
   padding: 0.5rem 0.75rem;
-  border: 1px solid #767676;
+  border: 1px solid var(--border);
   border-radius: 0.375rem;
   overflow-wrap: anywhere;
 }
@@ -355,7 +426,7 @@ a.primary {
   display: inline-block;
   padding: 0.75rem 1.25rem;
   font-weight: 600;
-  color: #fff;
+  color: var(--on-accent);
   background: var(--accent);
   border-radius: 0.375rem;
   text-decoration: none;
@@ -393,7 +464,7 @@ h1:focus,
 .error-type {
   margin: 0.75rem 0;
   padding-top: 0.25rem;
-  border-top: 1px solid #c8c8c8;
+  border-top: 1px solid var(--rule);
 }
 
 ol.ranking {
@@ -418,7 +489,7 @@ table {
 th,
 td {
   padding: 0.375rem 0.5rem;
-  border: 1px solid #767676;
+  border: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
 }
@@ -454,7 +525,7 @@ td {
 .tutor-message {
   margin: 1rem 0;
   padding: 0 0.75rem 0.5rem;
-  border: 1px solid #767676;
+  border: 1px solid var(--border);
   border-radius: 0.375rem;
   overflow-wrap: anywhere;
 }
@@ -473,7 +544,7 @@ td {
 .helplines {
   margin: 1.5rem 0;
   padding: 0 0.75rem;
-  border: 1px solid #767676;
+  border: 1px solid var(--border);
   border-radius: 0.375rem;
   overflow-wrap: anywhere;
 }
@@ -509,4 +580,58 @@ td {
 
 .help {
   margin: 1.25rem 0;
+}
+
+/*
+ * The dyslexia-friendly display, a setting of the account: the body carries
+ * the class when the server renders the page. A font drawn for dyslexic
+ * readers, more space between letters, words, lines, and paragraphs, and
+ * text aligned on the left, never justified. `:where` keeps these rules
+ * weaker than a class, so that a hint or a label keeps its own margins.
+ */
+body.dyslexia {
+  font-family: "OpenDyslexic", Verdana, Tahoma, "Trebuchet MS", sans-serif;
+  /* Modest: the font already sets its letters and words well apart. */
+  letter-spacing: 0.03em;
+  word-spacing: 0.08em;
+  line-height: 1.8;
+  text-align: left;
+  hyphens: manual;
+}
+
+:where(body.dyslexia) p {
+  margin-block: 1.5em;
+}
+
+:where(body.dyslexia) :is(h1, h2, h3) {
+  line-height: 1.5;
+}
+
+/* Fields and buttons do not inherit spacing by themselves. */
+body.dyslexia :is(input, textarea, select, button) {
+  letter-spacing: inherit;
+  word-spacing: inherit;
+}
+
+/* The font is wider: four keys to a row. */
+body.dyslexia .keypad {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+/* A formula keeps KaTeX's own fonts and spacing, in either display. */
+.katex {
+  letter-spacing: normal;
+  word-spacing: normal;
+}
+
+/* Nothing moves for a student who asked the system for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
