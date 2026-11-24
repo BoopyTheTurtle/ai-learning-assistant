@@ -9,6 +9,7 @@ import type {
   ProgrammeNode,
   ProgrammeStatus,
 } from "./app.ts";
+import { isSubject } from "./catalogue.ts";
 import { staffFor } from "./roles.ts";
 
 type ProgrammeOperations = Pick<
@@ -134,6 +135,11 @@ function checkDocument(input: unknown): Document | string[] {
     sourceUrl: text("sourceUrl"),
   };
 
+  if (head.subject && !isSubject(head.subject)) {
+    problems.push(
+      "subject: a known subject is required, such as maths-specialite or philosophie.",
+    );
+  }
   if (head.level && !LEVELS.includes(head.level)) {
     problems.push(`level: one of ${LEVELS.join(", ")} is required.`);
   }

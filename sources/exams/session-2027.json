@@ -1,0 +1,14 @@
+{
+  "specs": [
+    {
+      "sessionYear": 2027,
+      "subject": "maths-specialite",
+      "coefficient": 16,
+      "writtenExamDate": "2027-06-16",
+      "durationMinutes": 240,
+      "format": "Épreuve écrite de spécialité",
+      "calculatorRule": "Selon l'indication portée sur le sujet",
+      "notes": "Les épreuves de spécialité ont lieu les 16, 17 et 18 juin 2027 ; la date exacte dépend de la convocation. Coefficient et dates vérifiés le 23 novembre 2026 sur des sources secondaires ; à confirmer sur le Bulletin officiel."
+    }
+  ]
+}

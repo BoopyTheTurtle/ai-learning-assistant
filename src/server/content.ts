@@ -651,6 +651,12 @@ export async function nodesUnder(sql: Sql, rootIds: string[]): Promise<string[]>
   return rows.map((row) => row.id);
 }
 
+/**
+ * The types of item a student answers and has graded here: the ones that
+ * produce learning events. `practice.ts` says how each is answered.
+ */
+export const ANSWERED_TYPES: readonly ItemType[] = ["recall", "short-answer", "qcm"];
+
 /** The approved version of an item that students receive, with its item. */
 export type ServedRow = VersionRow & { item_id: string; ref: string; type: ItemType };
 

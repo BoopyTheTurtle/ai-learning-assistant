@@ -20,6 +20,7 @@ import {
   shuffledChoices,
   type ServedRow,
 } from "./content.ts";
+import { lockedItems, lockedNodes } from "./learner.ts";
 import { isNodeCode, isRecord, isUuid, versionsFollowed } from "./programme.ts";
 
 type PracticeOperations = Pick<
@@ -206,7 +207,8 @@ export function practiceOperations({
   /**
    * The student's own attempt, provided its item is still one the gate
    * serves them: a withdrawn item, a closed pool, or a programme they no
-   * longer follow stops an attempt wherever it stands. A newer approved
+   * longer follow stops an attempt wherever it stands, and so does a lock
+   * that has come down on every node the item is tagged to. A newer approved
    * version does not: the attempt stays on the version that was served.
    */
   const liveAttempt = async (
@@ -215,11 +217,14 @@ export function practiceOperations({
   ): Promise<AttemptRow | null> => {
     const attempt = await attemptOf(student, attemptId);
     if (!attempt) return null;
+    const followed = await followedBy(student);
     const served = await servedVersions(sql, {
       itemId: attempt.item_id,
-      versions: await followedBy(student),
+      versions: followed,
     });
-    return served.length > 0 ? attempt : null;
+    if (served.length === 0) return null;
+    const locked = await lockedItems(sql, student.id, followed, [attempt.item_id]);
+    return locked.has(attempt.item_id) ? null : attempt;
   };
 
   /**
@@ -308,13 +313,14 @@ export function practiceOperations({
       if (typeof itemId !== "string" || !isUuid(itemId)) {
         return { ok: false, reason: "not-found" };
       }
-      const [row] = await servedVersions(sql, {
-        itemId,
-        versions: await followedBy(student),
-      });
+      const followed = await followedBy(student);
+      const [row] = await servedVersions(sql, { itemId, versions: followed });
       if (!row) return { ok: false, reason: "not-found" };
       const input = answerInputOf(row);
       if (!input) return { ok: false, reason: "not-answerable" };
+      if ((await lockedItems(sql, student.id, followed, [itemId])).has(itemId)) {
+        return { ok: false, reason: "locked" };
+      }
       return open(student, row, input);
     },
 
@@ -329,11 +335,32 @@ export function practiceOperations({
         where programme_version_id in ${sql(followed)} and code = ${nodeCode}
       `;
       if (roots.length === 0) return { ok: false, reason: "unknown-node" };
+      // A node opens once its prerequisites are solid.
+      const locked = await lockedNodes(
+        sql,
+        student.id,
+        followed,
+        roots.map((row) => row.id),
+      );
+      if (roots.every((row) => locked.get(row.id))) {
+        return { ok: false, reason: "locked" };
+      }
       const under = await nodesUnder(sql, roots.map((row) => row.id));
-      const rows = (await servedVersions(sql, { under })).filter(
+      const answerable = (await servedVersions(sql, { under })).filter(
         (row) => answerInputOf(row) !== null,
       );
-      if (rows.length === 0) return { ok: false, reason: "nothing-to-practise" };
+      if (answerable.length === 0) {
+        return { ok: false, reason: "nothing-to-practise" };
+      }
+      // Questions that sit only on locked nodes beneath this one wait.
+      const waiting = await lockedItems(
+        sql,
+        student.id,
+        followed,
+        answerable.map((row) => row.item_id),
+      );
+      const rows = answerable.filter((row) => !waiting.has(row.item_id));
+      if (rows.length === 0) return { ok: false, reason: "locked" };
       // The student's last answer to each item since midnight in Paris.
       const answered = await sql<{ item_id: string; last: Date }[]>`
         select item_id, max(created_at) as last from learning_event

@@ -47,6 +47,11 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
 - Each area implements its operations in its own module (`sign-in.ts`, `profile.ts`,
   `roles.ts`, `programme.ts`, `content.ts`, `practice.ts`) as a function
   `xxxOperations(deps)` returning `Pick<App, ...>`; `createApp` spreads them together.
+- `src/server/learner.ts` is the learner model, and the only place that knows the
+  mastery formula. Callers use what it returns (state, mastery, locked) and never its
+  thresholds or internals, so the formula can be replaced after the alpha.
+- `src/server/exam-spec.ts` holds exam rules as data (date, coefficient, examinable
+  nodes), loaded by an admin; `sources/exams/` holds the documents.
 - `src/server/ports.ts` declares what the app needs from outside: the email sender, the
   clock, and the maths checker. Tests fake all three; `src/server/runtime.ts` wires the
   real ones from environment variables (`DATABASE_URL`, `BASE_URL`, `EMAIL_TRANSPORT`,

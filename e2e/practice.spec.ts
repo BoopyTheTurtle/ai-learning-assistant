@@ -20,7 +20,7 @@ async function stateConfidence(page: Page, label: string) {
   await expect(page.getByText(`Ta confiance : ${label}`)).toBeVisible();
 }
 
-test("a student states confidence, answers a QCM, a text, a maths, and a recall question, and sees each graded", async ({
+test("a student states confidence, answers a QCM, a text, a maths, and a recall question, sees each graded, and finds the map updated", async ({
   page,
   browser,
 }) => {
@@ -61,9 +61,32 @@ test("a student states confidence, answers a QCM, a text, a maths, and a recall 
               },
             ],
           },
+          {
+            code: "SU.2",
+            type: "chapter",
+            wording: "Suites et récurrence",
+            children: [
+              { code: "SU.2.C1", type: "notion", wording: "Raisonnement par récurrence." },
+            ],
+          },
         ],
       },
     ],
+    prerequisites: [{ node: "SU.2", requires: "SU.1" }],
+  };
+  // Made-up exam specs for the maths expertes option, one per session a new
+  // student may choose. The last day of a year to come is never behind us.
+  const year = new Date().getFullYear();
+  const exams = {
+    specs: [year, year + 1, year + 2].map((sessionYear) => ({
+      sessionYear,
+      subject: "maths-expertes",
+      coefficient: 2,
+      writtenExamDate: `${sessionYear}-12-31`,
+      durationMinutes: 60,
+      format: "Épreuve d'essai",
+      calculatorRule: "Sans objet",
+    })),
   };
   const credits = {
     nodes: ["SU.1.C1"],
@@ -142,6 +165,22 @@ test("a student states confidence, answers a QCM, a text, a maths, and a recall 
   await teacherPage.getByRole("button", { name: "Valider le programme" }).click();
   await expect(teacherPage.getByText(`Validé par ${teacher}`)).toBeVisible();
 
+  // The admin records the exam: its date and coefficient are data.
+  await page.goto("/review/programmes");
+  await page.getByLabel("Fichier des épreuves").setInputFiles(upload("epreuves.json", exams));
+  await page.getByRole("button", { name: "Enregistrer les épreuves" }).click();
+  await expect(page.getByText("Les épreuves sont enregistrées")).toBeVisible();
+  // A file with a bad field is refused, and the page says where.
+  await page
+    .getByLabel("Fichier des épreuves")
+    .setInputFiles(
+      upload("epreuves.json", { specs: [{ ...exams.specs[0], coefficient: 0 }] }),
+    );
+  await page.getByRole("button", { name: "Enregistrer les épreuves" }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Rien n'a été enregistré" }),
+  ).toContainText("specs[0].coefficient");
+
   await page.goto("/review/items");
   await page.getByLabel("Fichier du lot").setInputFiles(upload("lot.json", batch));
   await page.getByRole("button", { name: "Importer le lot" }).click();
@@ -175,7 +214,43 @@ test("a student states confidence, answers a QCM, a text, a maths, and a recall 
   await studentPage.getByRole("link", { name: "Mon programme" }).click();
   await expect(studentPage.getByRole("heading", { name: `Programme ${key}` })).toBeVisible();
   await noOverflow(studentPage);
-  await studentPage.getByRole("link", { name: "S'entraîner : Suites numériques" }).click();
+
+  // The map before any answer: the countdown, the states in words, the lock.
+  const subject = studentPage
+    .locator("section")
+    .filter({ has: studentPage.getByRole("heading", { name: `Programme ${key}` }) });
+  const countdown = subject.locator(".countdown");
+  // The innermost node of the tree that holds the text.
+  const node = (text: string) => subject.locator("li.node").filter({ hasText: text }).last();
+  const practise = studentPage.getByRole("link", { name: "S'entraîner : Suites numériques" });
+  const chapterState = subject
+    .locator("li.node")
+    .filter({ has: practise })
+    .last()
+    .locator("summary .state")
+    .first();
+  // The days left change with the date, and on the day the wording does
+  // too: only what holds on any day is checked.
+  await expect(countdown).toContainText("l'épreuve écrite");
+  await expect(countdown).toContainText(
+    "· coefficient 2 · 2 notions pas encore travaillées",
+  );
+  await expect(studentPage.getByRole("heading", { name: "Légende" })).toBeVisible();
+  await expect(studentPage.locator("ul.legend .state")).toHaveText([
+    /Solide/,
+    /Fragile/,
+    /Pas encore travaillé/,
+    /À revoir/,
+  ]);
+  await expect(node("tend vers").locator(".state")).toHaveText(/Pas encore travaillé/);
+  await expect(chapterState).toHaveText(/Pas encore travaillé/);
+  await expect(node("Suites et récurrence")).toContainText(
+    "Verrouillé : maîtrise d'abord Suites numériques",
+  );
+  await expect(
+    studentPage.getByRole("link", { name: "S'entraîner : Suites et récurrence" }),
+  ).toHaveCount(0);
+  await practise.click();
 
   const next = () => studentPage.getByRole("link", { name: "Question suivante" }).click();
   // The verdict is a status region: a screen reader announces it.
@@ -276,4 +351,16 @@ test("a student states confidence, answers a QCM, a text, a maths, and a recall 
   await studentPage.getByRole("link", { name: "Recommencer" }).click();
   await expect(studentPage.getByText("La suite")).toBeVisible();
   await expect(studentPage.getByText("Avant de répondre")).toBeVisible();
+
+  // Back on the map: two right and two wrong answers leave the notion and
+  // its chapter fragile, and one notion is still to be started.
+  await studentPage.getByRole("link", { name: "Retour au programme" }).click();
+  await expect(node("tend vers").locator(".state")).toHaveText(/Fragile/);
+  await expect(chapterState).toHaveText(/Fragile/);
+  await expect(countdown).toContainText("1 notion pas encore travaillée");
+  await expect(node("Raisonnement par récurrence").locator(".state")).toHaveText(
+    /Pas encore travaillé/,
+  );
+  await expect(node("Suites et récurrence")).toContainText("Verrouillé");
+  await noOverflow(studentPage);
 });

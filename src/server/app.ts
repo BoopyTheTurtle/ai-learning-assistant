@@ -1,6 +1,8 @@
 import type { Sql } from "postgres";
 import type { Option, Speciality } from "./catalogue.ts";
 import { contentOperations } from "./content.ts";
+import { examSpecOperations } from "./exam-spec.ts";
+import { learnerOperations } from "./learner.ts";
 import type { Clock, EmailSender, MathsChecker } from "./ports.ts";
 import { practiceOperations } from "./practice.ts";
 import { profileOperations } from "./profile.ts";
@@ -274,7 +276,12 @@ export type App = {
     | StudentRefusal
     | {
         ok: false;
-        reason: "unknown-node" | "nothing-to-practise" | "all-answered-today";
+        reason:
+          | "unknown-node"
+          | "nothing-to-practise"
+          | "all-answered-today"
+          /** A prerequisite of the node is not yet solid. */
+          | "locked";
       }
   >;
   /**
@@ -315,6 +322,105 @@ export type App = {
   myLearningEvents(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; events: LearningEvent[] } | StudentRefusal>;
+
+  /**
+   * Where an active student stands on each programme they follow: the state
+   * of every node, what is locked and by what, and the countdown to the
+   * written exam. Subjects with the highest exam coefficient come first.
+   */
+  progress(
+    sessionToken: string | undefined,
+  ): Promise<
+    | {
+        ok: true;
+        /** The bac session the exam specs were read for. */
+        sessionYear: number;
+        subjects: SubjectProgress[];
+      }
+    | StudentRefusal
+  >;
+
+  /**
+   * Admin only. Saves the exam rules of one or more subjects and sessions,
+   * replacing the spec already held for the same session and subject. All
+   * or nothing.
+   */
+  saveExamSpecs(
+    sessionToken: string | undefined,
+    document: unknown,
+  ): Promise<SaveExamSpecsResult>;
+  /** Reviewer or admin. Every exam spec, by session then subject. */
+  listExamSpecs(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; specs: ExamSpec[] } | AdminRefusal>;
+};
+
+/** The rules of one subject's written exam at one bac session. */
+export type ExamSpec = {
+  sessionYear: number;
+  /** A programme subject, e.g. `maths-specialite`. */
+  subject: string;
+  coefficient: number;
+  /** `YYYY-MM-DD`, or null until the date is published. */
+  writtenExamDate: string | null;
+  durationMinutes: number;
+  format: string;
+  calculatorRule: string;
+  notes: string;
+  /**
+   * The nodes the exam may bear on, by code, in one programme version. Null
+   * when the whole programme is examinable.
+   */
+  examinable: { programme: string; nodes: string[] } | null;
+};
+
+export type SaveExamSpecsResult =
+  | { ok: true; saved: number }
+  | AdminRefusal
+  | { ok: false; reason: "invalid-document"; problems: string[] };
+
+/**
+ * - `untouched`: no answer on the node or beneath it.
+ * - `solid`: unassisted mastery has reached 0.8.
+ * - `shaky`: answered, not yet solid.
+ * - `due`: a review of the node has fallen due; it shows before the others.
+ */
+export type NodeState = "solid" | "shaky" | "untouched" | "due";
+
+export type NodeProgress = {
+  state: NodeState;
+  /** From 0 to 1; 0.5 while nothing is known. */
+  mastery: number;
+  /** From 0 to 1; 1 while nothing is known. */
+  uncertainty: number;
+  /** True while a prerequisite, of the node or of a node above it, is not solid. */
+  locked: boolean;
+  /** The prerequisites still to master, in official wording. */
+  lockedBy: { code: string; wording: string }[];
+  /**
+   * False when the exam spec of the student's session lists what the exam
+   * may bear on and this node is neither listed, nor under a listed node,
+   * nor above one.
+   */
+  examinable: boolean;
+};
+
+export type SubjectProgress = {
+  subject: string;
+  programmeId: string;
+  /** From the exam spec of the student's session; null when there is none. */
+  coefficient: number | null;
+  /** `YYYY-MM-DD`, or null when unknown. */
+  writtenExamDate: string | null;
+  /** Calendar days in Paris; 0 on the day; null after it or when unknown. */
+  daysToExam: number | null;
+  /**
+   * The notions with no answer yet. When the exam spec lists what is
+   * examinable, only the notions listed or under a listed node.
+   */
+  untouchedNotions: number;
+  /** By node code. */
+  nodes: Record<string, NodeProgress>;
 };
 
 /** Only an active student with a profile practises. */
@@ -335,7 +441,14 @@ export type AnswerInput = "self-grade" | "choice" | "text" | "maths";
 export type StartAttemptResult =
   | { ok: true; attemptId: string; answerInput: AnswerInput; item: PracticeItem }
   | StudentRefusal
-  | { ok: false; reason: "not-found" | "not-answerable" };
+  | {
+      ok: false;
+      reason:
+        | "not-found"
+        | "not-answerable"
+        /** Every node the item is tagged to waits on a prerequisite. */
+        | "locked";
+    };
 
 /** The correct answer, shown once the student's own is graded. */
 export type Solution =
@@ -778,5 +891,7 @@ export function createApp(deps: AppDeps): App {
     ...programmeOperations(deps),
     ...contentOperations(deps),
     ...practiceOperations(deps),
+    ...learnerOperations(deps),
+    ...examSpecOperations(deps),
   };
 }

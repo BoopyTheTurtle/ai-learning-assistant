@@ -225,6 +225,11 @@ export default async function Practice({
               </Link>
             </p>
           </>
+        ) : started.reason === "locked" ? (
+          <p>
+            Cette partie est verrouillée : elle s&apos;ouvre quand ce qu&apos;il faut
+            maîtriser d&apos;abord est solide. Le programme indique quoi.
+          </p>
         ) : (
           <p>Aucune question n&apos;est encore disponible pour cette partie.</p>
         )}

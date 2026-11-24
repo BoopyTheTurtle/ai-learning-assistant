@@ -117,6 +117,23 @@ export async function loadProgramme(form: FormData): Promise<void> {
   );
 }
 
+export async function saveExamSpecs(form: FormData): Promise<void> {
+  const file = form.get("document");
+  let document: unknown = null;
+  if (file instanceof File && file.size <= MAX_PROGRAMME_BYTES) {
+    try {
+      document = JSON.parse(await file.text());
+    } catch {
+      document = null;
+    }
+  }
+  const result = await getApp().saveExamSpecs(await readSessionToken(), document);
+  if (result.ok) redirect("/review/programmes?exams=saved");
+  if (result.reason !== "invalid-document") redirect("/");
+  await writeProblems(result.problems);
+  redirect("/review/programmes?error=invalid-exam-specs");
+}
+
 export async function signOffProgramme(form: FormData): Promise<void> {
   const id = String(form.get("id") ?? "");
   const result = await getApp().signOffProgramme(await readSessionToken(), id);
