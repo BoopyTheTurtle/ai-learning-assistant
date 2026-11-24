@@ -34,7 +34,7 @@ export function emailFromEnv(): EmailSender {
  * "unavailable" and the rest of the site is unaffected. The key is read here
  * and handed to the adapter: it is never logged and never sent to a browser.
  */
-function tutorModelFromEnv(): TutorModel {
+export function tutorModelFromEnv(): TutorModel {
   if (process.env.TUTOR_MODEL === "fake") {
     if (process.env.NODE_ENV === "production") {
       throw new Error("TUTOR_MODEL=fake is for development only");

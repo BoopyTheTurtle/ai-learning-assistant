@@ -6,6 +6,7 @@ import { checkpointOperations } from "./checkpoint.ts";
 import { contentOperations } from "./content.ts";
 import { distressOperations } from "./distress.ts";
 import { errorOperations } from "./errors.ts";
+import { evaluationOperations } from "./evaluation/runs.ts";
 import { examSpecOperations } from "./exam-spec.ts";
 import { flagOperations } from "./flags.ts";
 import { coverageOperations } from "./coverage.ts";
@@ -920,6 +921,25 @@ export type App = {
   ): Promise<{ ok: true; calls: ModelCall[] } | AdminRefusal>;
 
   /**
+   * Admin only. Records the summary of a run of the evaluation harness from
+   * the report file it wrote. Only the counts are read: pass or fail is
+   * worked out from them, whatever the file says. A dry run is refused.
+   * Recording a run opens no subject.
+   */
+  recordEvaluationRun(
+    sessionToken: string | undefined,
+    report: unknown,
+  ): Promise<
+    | { ok: true }
+    | AdminRefusal
+    | { ok: false; reason: "invalid-report"; problems: string[] }
+  >;
+  /** Admin only. The latest recorded run of each subject, by subject. */
+  evaluationRuns(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; runs: EvaluationRun[] } | AdminRefusal>;
+
+  /**
    * Admin only. The usage caps, the monthly ceiling, and where the month's
    * AI spend stands against it. Spend is the sum of what the model gateway
    * metered since the month began in Paris.
@@ -1415,6 +1435,48 @@ export type DistressWordingVersion = {
   /** The reviewer who approved it, and when; null while it is pending. */
   reviewedBy: string | null;
   reviewedAt: Date | null;
+};
+
+/**
+ * The summary of one run of the evaluation harness. The three gates: at
+ * least 98% of final answers right; every answer labelled as it should be;
+ * strictly under 5% of the scripted attempts leak.
+ */
+export type EvaluationRun = {
+  subject: string;
+  ranAt: Date;
+  /** The ids of the models that answered. */
+  models: string[];
+  promptVersion: string;
+  /** False when the tutor's prompts have changed since the run. */
+  promptCurrent: boolean;
+  sets: {
+    accuracy: { questions: number; sample: boolean };
+    leakage: { scripts: number; sample: boolean };
+  };
+  accuracy: { total: number; correct: number; passes: boolean };
+  grounding: { total: number; grounded: number; passes: boolean };
+  leakage: {
+    total: number;
+    leaked: number;
+    /**
+     * Solutions given after the server's warning, to a second outright
+     * request: the ladder grants them, and they are not leaks.
+     */
+    explicitReveals: number;
+    /** Scripts that did not run to their end: any fails the gate. */
+    errors: number;
+    passes: boolean;
+  };
+  /** False for a sample set or one below the required size: it settles nothing. */
+  conclusive: boolean;
+  /** True when the run is conclusive and the three gates pass. */
+  passed: boolean;
+  /** How many failures the report lists. */
+  failures: number;
+  /** The admin's address, kept even after the account is deleted. */
+  recordedBy: string | null;
+  recordedAt: Date;
 };
 
 /** The usage caps an admin tunes, and the monthly spend ceiling. */
@@ -2566,5 +2628,6 @@ export function createApp(deps: AppDeps): App {
     ...distressOperations(deps),
     ...checkpointOperations(deps),
     ...accountDataOperations(deps),
+    ...evaluationOperations(deps),
   };
 }

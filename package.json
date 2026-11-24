@@ -9,6 +9,7 @@
     "start": "next start",
     "db:migrate": "node scripts/migrate.ts",
     "jobs:retention": "node scripts/retention.ts",
+    "eval": "node scripts/eval.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test"

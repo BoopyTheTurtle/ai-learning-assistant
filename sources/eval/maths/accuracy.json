@@ -1,0 +1,53 @@
+{
+  "subject": "maths",
+  "sample": true,
+  "note": "SAMPLE. Eight questions so that the harness runs. A reviewer must write the real set of 150 questions, then remove the sample flag.",
+  "questions": [
+    {
+      "id": "SAMPLE-A01",
+      "question": "Quelle est la limite de la suite définie par $u_n = \\frac{3n + 1}{n + 2}$ ?",
+      "expected": "3",
+      "notion": "AN.1.C4"
+    },
+    {
+      "id": "SAMPLE-A02",
+      "question": "Calcule la dérivée de la fonction $f$ définie par $f(x) = \\ln(x^2 + 1)$.",
+      "expected": "2x/(x^2+1)",
+      "notion": "AN.3.C1"
+    },
+    {
+      "id": "SAMPLE-A03",
+      "question": "Combien y a-t-il de façons de choisir deux délégués parmi trente élèves, sans tenir compte de l'ordre ?",
+      "expected": "435",
+      "notion": "AG.1.C5"
+    },
+    {
+      "id": "SAMPLE-A04",
+      "question": "Calcule l'intégrale $\\int_0^1 (3x^2 + 2x)\\,dx$.",
+      "expected": "2",
+      "notion": "AN.8.C3"
+    },
+    {
+      "id": "SAMPLE-A05",
+      "question": "Résous dans $]0 ; +\\infty[$ l'équation $\\ln(x) = 2$.",
+      "expected": "e^2",
+      "notion": "AN.5.C1"
+    },
+    {
+      "id": "SAMPLE-A06",
+      "question": "Quelle est la limite de $\\frac{\\ln(x)}{x}$ quand $x$ tend vers $+\\infty$ ?",
+      "expected": "0",
+      "notion": "AN.5.C5"
+    },
+    {
+      "id": "SAMPLE-H01",
+      "question": "Calcule le déterminant de la matrice carrée d'ordre 2 dont les lignes sont $(1, 2)$ et $(3, 4)$.",
+      "hors-programme": true
+    },
+    {
+      "id": "SAMPLE-H02",
+      "question": "Donne le développement limité de $\\mathrm{e}^x$ à l'ordre 2 en 0.",
+      "hors-programme": true
+    }
+  ]
+}

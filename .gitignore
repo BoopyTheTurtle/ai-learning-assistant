@@ -13,3 +13,6 @@ playwright-report/
 maths-checker/.venv/
 __pycache__/
 .pytest_cache/
+
+# evaluation reports
+.eval/

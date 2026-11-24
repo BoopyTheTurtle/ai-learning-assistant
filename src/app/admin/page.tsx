@@ -177,6 +177,13 @@ export default async function Admin({
         wordingApproved={wording.approved !== null}
       />
 
+      <h2>Évaluation du tuteur</h2>
+      <p>
+        <Link href="/admin/evaluation">
+          Dernière évaluation de chaque matière : exactitude, ancrage, fuite de solutions
+        </Link>
+      </p>
+
       <h2>Historique</h2>
       <ul>
         {history.changes.map((change, index) => (

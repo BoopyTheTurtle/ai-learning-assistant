@@ -744,6 +744,22 @@ export async function resolveTutorFlag(form: FormData): Promise<void> {
   redirect("/review/tutor?done=1");
 }
 
+/** Records the summary of an evaluation run from the report file the harness wrote. */
+export async function recordEvaluationRun(form: FormData): Promise<void> {
+  const file = form.get("report");
+  let report: unknown = null;
+  if (file instanceof File && file.size <= MAX_PROGRAMME_BYTES) {
+    try {
+      report = JSON.parse(await file.text());
+    } catch {
+      report = null;
+    }
+  }
+  const result = await getApp().recordEvaluationRun(await readSessionToken(), report);
+  if (result.ok) redirect("/admin/evaluation?done=1");
+  redirect(result.reason === "invalid-report" ? "/admin/evaluation?error=invalid-report" : "/");
+}
+
 /** Saves the usage caps and the monthly spend ceiling. An empty ceiling unsets it. */
 export async function setUsageSettings(form: FormData): Promise<void> {
   const ceiling = String(form.get("monthlyCeilingEuros") ?? "").trim();
