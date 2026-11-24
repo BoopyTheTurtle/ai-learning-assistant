@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { getApp } from "../server/runtime.ts";
+import type { ProposalState } from "./chain/messages.ts";
 import { writeProblems } from "./flash.ts";
 import type { MathsAnswerState } from "./practice/messages.ts";
 import type { ReflectionState } from "./today/messages.ts";
@@ -396,6 +397,71 @@ export async function submitMathsAnswer(
   if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
   if (result.reason === "not-found") redirect(answeringPath(form));
   return { error: result.reason };
+}
+
+/** The page of the chain attempt the form was shown on. */
+function backToChain(form: FormData): never {
+  const item = encodeURIComponent(String(form.get("item") ?? ""));
+  const chain = encodeURIComponent(String(form.get("chain") ?? ""));
+  redirect(`/chain/${item}?attempt=${chain}`);
+}
+
+/** Leaves the worked example, or the half-worked one once it is complete. */
+export async function advanceChain(form: FormData): Promise<void> {
+  const result = await getApp().advanceChain(
+    await readSessionToken(),
+    String(form.get("chain") ?? ""),
+  );
+  if (!result.ok) {
+    if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+    if (result.reason === "not-found") redirect("/programme");
+  }
+  // Moved now or earlier: the chain's page shows where it stands.
+  backToChain(form);
+}
+
+/**
+ * Checks a proposed step. An accepted step sends the page back to the chain
+ * as it now stands; a wrong one, or one the checker could not judge, comes
+ * back as the form's state, so that the field keeps what was typed.
+ */
+export async function proposeChainStep(
+  previous: ProposalState,
+  form: FormData,
+): Promise<ProposalState> {
+  const result = await getApp().proposeStep(
+    await readSessionToken(),
+    String(form.get("chain") ?? ""),
+    String(form.get("text") ?? ""),
+  );
+  if (result.ok) {
+    if (result.accepted) backToChain(form);
+    return {
+      error: null,
+      wrongStep: result.firstWrongStep.step + 1,
+      canReveal: result.canReveal,
+    };
+  }
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  if (result.reason === "not-found") redirect("/programme");
+  // The chain moved on from another tab: show it as it stands.
+  if (result.reason === "nothing-to-propose" || result.reason === "out-of-date") {
+    backToChain(form);
+  }
+  return { ...previous, error: result.reason, wrongStep: null };
+}
+
+/** Shows the current step, once two proposals on it were wrong. */
+export async function revealChainStep(form: FormData): Promise<void> {
+  const result = await getApp().revealStep(
+    await readSessionToken(),
+    String(form.get("chain") ?? ""),
+  );
+  if (!result.ok) {
+    if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+    if (result.reason === "not-found") redirect("/programme");
+  }
+  backToChain(form);
 }
 
 /**

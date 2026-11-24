@@ -63,8 +63,8 @@ const grades: Record<Rating, Exclude<FsrsRating, FsrsRating.Manual>> = {
 /** What a graded answer says, as far as the rating needs it. */
 export type Graded = {
   correct: boolean;
-  /** 1 "je ne sais pas" to 4 "certain". */
-  confidence: number;
+  /** 1 "je ne sais pas" to 4 "certain"; null when none was asked. */
+  confidence: number | null;
   hintLevel: number;
   assisted: boolean;
   solutionRevealed: boolean;
@@ -74,13 +74,15 @@ export type Graded = {
  * The FSRS rating of a graded answer. An error is "again". A correct answer
  * given with help (a hint, assistance, or a revealed solution) is "hard",
  * and so is one the student was not sure of (confidence 1 or 2); "assez sûr"
- * is "good" and "certain" is "easy".
+ * is "good" and "certain" is "easy". Without a stated confidence, as for a
+ * worked-example chain, a correct answer without help is "good".
  */
 export function ratingOf(answer: Graded): Rating {
   if (!answer.correct) return "again";
   if (answer.hintLevel > 0 || answer.assisted || answer.solutionRevealed) {
     return "hard";
   }
+  if (answer.confidence === null) return "good";
   if (answer.confidence >= 4) return "easy";
   return answer.confidence === 3 ? "good" : "hard";
 }

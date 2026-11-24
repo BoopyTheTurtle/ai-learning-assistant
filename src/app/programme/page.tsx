@@ -20,6 +20,8 @@ type Context = {
   requires: Map<string, Requirement[]>;
   /** The codes of the nodes that have questions to practise. */
   practisable: Set<string>;
+  /** The codes of the nodes that have worked-example chains to start. */
+  guided: Set<string>;
   /** Where the student stands on each node, by code. */
   progress: Record<string, NodeProgress>;
   /** True under a locked node: the lock above is explained there. */
@@ -209,6 +211,16 @@ function Branch({ node, context }: { node: ProgrammeNode; context: Context }) {
             </Link>
           </p>
         )}
+      {node.type === "chapter" && context.guided.has(node.code) && !progress?.locked && (
+        <p>
+          <Link
+            href={`/chains/${encodeURIComponent(node.code)}`}
+            aria-label={`Exemples guidés : ${node.wording}`}
+          >
+            Exemples guidés
+          </Link>
+        </p>
+      )}
     </li>
   );
 }
@@ -283,11 +295,13 @@ function Subject({
   programme,
   progress,
   practisable,
+  guided,
   sessionYear,
 }: {
   programme: Programme;
   progress: SubjectProgress;
   practisable: Set<string>;
+  guided: Set<string>;
   sessionYear: number;
 }) {
   const requires = new Map<string, Requirement[]>();
@@ -303,6 +317,7 @@ function Subject({
   const context: Context = {
     requires,
     practisable,
+    guided,
     progress: progress.nodes,
     underLock: false,
     sessionYear,
@@ -328,12 +343,14 @@ function Subject({
 
 export default async function ProgrammeMap() {
   const session = await readSessionToken();
-  const [map, nodes, progress] = await Promise.all([
+  const [map, nodes, chains, progress] = await Promise.all([
     getApp().programmeMap(session),
     getApp().practiceNodes(session),
+    getApp().chainNodes(session),
     getApp().progress(session),
   ]);
-  if (!map.ok || !nodes.ok || !progress.ok) redirect("/");
+  if (!map.ok || !nodes.ok || !chains.ok || !progress.ok) redirect("/");
+  const guided = new Set(chains.codes);
   const waiting = progress.reviewsDue;
   const practisable = new Set(nodes.codes);
   const programmes = new Map(map.subjects.map((programme) => [programme.id, programme]));
@@ -368,6 +385,7 @@ export default async function ProgrammeMap() {
                   programme={programme}
                   progress={subject}
                   practisable={practisable}
+                  guided={guided}
                   sessionYear={progress.sessionYear}
                 />
               )

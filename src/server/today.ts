@@ -465,12 +465,15 @@ const sessionsOf = (sql: Sql, accountId: string) => sql<SessionRow[]>`
   order by started_at desc, id
 `;
 
-/** Every graded answer of one student. */
+/**
+ * Every graded answer of one student. A completed worked-example chain is
+ * not one: chains are not part of the session.
+ */
 const eventsOf = (sql: Sql, accountId: string) => sql<EventRow[]>`
   select event.item_id, item.type, event.duration_ms, event.created_at
   from learning_event event
   join content_item item on item.id = event.item_id
-  where event.account_id = ${accountId}
+  where event.account_id = ${accountId} and event.kind = 'answer'
 `;
 
 /**

@@ -14,6 +14,11 @@ export type FakeMathsChecker = {
   script(student: string, expected: string, outcome: MathsOutcome): void;
   /** Every check the app has asked for, oldest first. */
   calls: { student: string; expected: string }[];
+  /**
+   * Holds every check from now on, once it is listed in `calls`, until the
+   * returned function is called: two requests can then be made to meet.
+   */
+  hold(): () => void;
 };
 
 export type TestApp = {
@@ -68,11 +73,22 @@ export async function createTestApp(
   let now = new Date("2027-01-18T08:00:00Z").getTime();
 
   const scripted = new Map<string, MathsOutcome>();
+  let held: Promise<void> | null = null;
   const mathsChecker: FakeMathsChecker = {
     script(student, expected, outcome) {
       scripted.set(`${student}|${expected}`, outcome);
     },
     calls: [],
+    hold() {
+      let release = () => {};
+      held = new Promise((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        held = null;
+        release();
+      };
+    },
   };
   const spaceless = (text: string) => text.replace(/\s+/g, "");
 
@@ -87,6 +103,7 @@ export async function createTestApp(
     mathsChecker: {
       async check(student, expected) {
         mathsChecker.calls.push({ student, expected });
+        if (held) await held;
         return (
           scripted.get(`${student}|${expected}`) ??
           (spaceless(student) === spaceless(expected) ? "equivalent" : "different")

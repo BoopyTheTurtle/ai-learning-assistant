@@ -44,6 +44,18 @@ const MAX_ANSWER = 500;
 /** An active student with a profile. */
 export type Student = Account & { profile: Profile };
 
+/** The active student behind the session, or why there is none. */
+export async function activeStudent(
+  sql: Sql,
+  clock: Clock,
+  sessionToken: string | undefined,
+): Promise<Student | StudentRefusal["reason"]> {
+  const account = await accountForSession(sql, clock, sessionToken);
+  if (!account) return "not-signed-in";
+  if (account.status !== "active" || !account.profile) return "not-active";
+  return account as Student;
+}
+
 type ShortAnswerBody = Extract<ItemBody, { accept: unknown }>;
 
 /** How the item is answered, or null for a type not answered here. */
@@ -232,15 +244,8 @@ export function practiceOperations({
   clock,
   mathsChecker,
 }: AppDeps): PracticeOperations {
-  /** The active student behind the session, or why there is none. */
-  const studentFor = async (
-    sessionToken: string | undefined,
-  ): Promise<Student | StudentRefusal["reason"]> => {
-    const account = await accountForSession(sql, clock, sessionToken);
-    if (!account) return "not-signed-in";
-    if (account.status !== "active" || !account.profile) return "not-active";
-    return account as Student;
-  };
+  const studentFor = (sessionToken: string | undefined) =>
+    activeStudent(sql, clock, sessionToken);
 
   /** The ids of the programme versions the student follows. */
   const followedBy = async (student: Student) =>
@@ -553,15 +558,19 @@ export function practiceOperations({
         {
           item_id: string;
           version: number;
+          kind: "answer" | "chain";
           correct: boolean;
-          confidence: Confidence;
+          confidence: Confidence | null;
+          solution_revealed: boolean;
+          answer: { wrongProposals?: number };
           duration_ms: number;
           self_graded: boolean;
           assisted: boolean;
           created_at: Date;
         }[]
       >`
-        select event.item_id, version.version, event.correct, event.confidence,
+        select event.item_id, version.version, event.kind, event.correct,
+          event.confidence, event.solution_revealed, event.answer,
           event.duration_ms, event.self_graded, event.assisted, event.created_at
         from learning_event event
         join content_item_version version on version.id = event.item_version_id
@@ -574,8 +583,12 @@ export function practiceOperations({
           (row): LearningEvent => ({
             itemId: row.item_id,
             version: row.version,
+            kind: row.kind,
             correct: row.correct,
             confidence: row.confidence,
+            solutionRevealed: row.solution_revealed,
+            wrongProposals:
+              row.kind === "chain" ? (row.answer.wrongProposals ?? 0) : null,
             durationMs: row.duration_ms,
             selfGraded: row.self_graded,
             assisted: row.assisted,

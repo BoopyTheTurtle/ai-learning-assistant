@@ -1,5 +1,6 @@
 import type { Sql } from "postgres";
 import type { Option, Speciality } from "./catalogue.ts";
+import { chainOperations } from "./chains.ts";
 import { contentOperations } from "./content.ts";
 import { examSpecOperations } from "./exam-spec.ts";
 import { learnerOperations } from "./learner.ts";
@@ -324,6 +325,83 @@ export type App = {
   myLearningEvents(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; events: LearningEvent[] } | StudentRefusal>;
+
+  /**
+   * The codes of the nodes with, on them or beneath them, at least one
+   * worked-example chain `startChain` would accept from this student.
+   */
+  chainNodes(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; codes: string[] } | StudentRefusal>;
+  /**
+   * The worked-example chains an active student may start on a node of
+   * their programme or beneath it, in the order of their refs.
+   */
+  chains(
+    sessionToken: string | undefined,
+    nodeCode: string,
+  ): Promise<
+    | { ok: true; chains: ChainSummary[] }
+    | StudentRefusal
+    | { ok: false; reason: "unknown-node" }
+  >;
+  /**
+   * Opens a chain attempt on a chain item the gate serves this student, on
+   * its worked stage, or returns the one they have open as it stands.
+   */
+  startChain(
+    sessionToken: string | undefined,
+    itemId: string,
+  ): Promise<StartChainResult>;
+  /**
+   * One of the caller's own chain attempts as far as it has gone: the stages
+   * reached, and of each step only what the student was shown or produced.
+   */
+  chain(
+    sessionToken: string | undefined,
+    chainAttemptId: string,
+  ): Promise<
+    | { ok: true; chain: ChainView }
+    | StudentRefusal
+    | { ok: false; reason: "not-found" }
+  >;
+  /**
+   * Leaves the worked stage for the half-worked one, or the half-worked one
+   * for the solo one once each of its steps is behind.
+   */
+  advanceChain(
+    sessionToken: string | undefined,
+    chainAttemptId: string,
+  ): Promise<
+    | { ok: true; stage: ChainStageKind }
+    | StudentRefusal
+    | {
+        ok: false;
+        reason: "not-found" | "stage-incomplete" | "already-completed";
+      }
+  >;
+  /**
+   * Checks a proposal against the current step through the maths checker.
+   * Equivalent to it: the step is confirmed. Equivalent to a later step the
+   * student must produce in the same stage: accepted as a valid shortcut,
+   * and the steps skipped are covered. Otherwise the current step is the
+   * first wrong one: no correction is given and nothing later is judged.
+   * Without a verdict nothing changes. Confirming the last step of the solo
+   * stage completes the chain and records its one learning event.
+   */
+  proposeStep(
+    sessionToken: string | undefined,
+    chainAttemptId: string,
+    text: string,
+  ): Promise<ProposeStepResult>;
+  /**
+   * Shows the solution of the current step and moves on, once two proposals
+   * on it were wrong. The chain then counts as done with a revealed solution.
+   */
+  revealStep(
+    sessionToken: string | undefined,
+    chainAttemptId: string,
+  ): Promise<RevealStepResult>;
 
   /**
    * Where an active student stands on each programme they follow: the state
@@ -698,13 +776,158 @@ export type AttemptView = {
   result: { correct: boolean; solution: Solution } | null;
 };
 
-/** One graded answer, as the learner model reads it. */
+/** A worked-example chain a student may start. */
+export type ChainSummary = {
+  itemId: string;
+  title: string;
+  /** The nodes it is tagged to, by code. */
+  nodes: string[];
+  /** True when the student has an open chain attempt on it. */
+  inProgress: boolean;
+  /** True once the student has completed it at least once. */
+  completed: boolean;
+};
+
+export type StartChainResult =
+  | { ok: true; chainAttemptId: string; resumed: boolean }
+  | StudentRefusal
+  | {
+      ok: false;
+      reason:
+        | "not-found"
+        | "not-a-chain"
+        /** Every node the item is tagged to waits on a prerequisite. */
+        | "locked";
+    };
+
+/**
+ * A step as the student sees it.
+ * - `shown`: a step of the worked example.
+ * - `given`: a step of the half-worked stage that is shown.
+ * - `confirmed`: produced by the student and accepted.
+ * - `covered`: skipped by a valid shortcut.
+ * - `revealed`: its solution was shown after two wrong proposals.
+ * - `current`: the step to produce now; `pending`: one that comes later.
+ * The expected expression leaves the server only for a step that was
+ * shown, confirmed, covered, or revealed.
+ */
+export type ChainStep =
+  | {
+      status: "shown" | "given" | "confirmed" | "covered" | "revealed";
+      text: string;
+      expected?: string;
+    }
+  | { status: "current" | "pending" };
+
+export type ChainView = {
+  id: string;
+  item: {
+    id: string;
+    /** The version served when the chain was started. */
+    version: number;
+    title: string;
+    /** Every served item has been approved by a reviewer. */
+    teacherChecked: true;
+    source: string;
+    licence: string;
+    attribution: string;
+  };
+  /**
+   * The stages reached so far, in order: the last one is the current one.
+   * The solo stage lists the steps behind and the current one only: how
+   * many are left is not said.
+   */
+  stages: {
+    kind: ChainStageKind;
+    statement: string;
+    steps: ChainStep[];
+    /** True once every step is behind; always true for the worked stage. */
+    complete: boolean;
+  }[];
+  /** The step to produce now; null when there is none. */
+  current: {
+    stage: ChainStageKind;
+    /** The place of the step in its stage, from 0. */
+    step: number;
+    /** Wrong proposals on this step so far. */
+    wrongProposals: number;
+    /** True once `revealStep` is accepted. */
+    canReveal: boolean;
+  } | null;
+  completed: boolean;
+  /** True once any step was revealed. */
+  solutionRevealed: boolean;
+  /** Wrong proposals over the whole chain. */
+  wrongProposals: number;
+};
+
+export type ProposeStepResult =
+  | {
+      ok: true;
+      accepted: true;
+      /** How many steps the proposal skipped as a valid shortcut. */
+      covered: number;
+      stageComplete: boolean;
+      /** True when the solo stage is complete: the event is recorded. */
+      completed: boolean;
+    }
+  | {
+      ok: true;
+      accepted: false;
+      /** The step that is wrong: nothing after it was judged. */
+      firstWrongStep: { stage: ChainStageKind; step: number };
+      /** Wrong proposals on this step so far. */
+      wrongProposals: number;
+      canReveal: boolean;
+    }
+  | StudentRefusal
+  | {
+      ok: false;
+      reason:
+        | "not-found"
+        /** The worked stage, a complete stage, or a completed chain. */
+        | "nothing-to-propose"
+        | "invalid-answer"
+        /** The maths checker could not read the expression: retype it. */
+        | "unparseable-answer"
+        /** The maths checker gave no verdict: try again later. */
+        | "checker-unavailable"
+        /** The chain moved on meanwhile: read it again. */
+        | "out-of-date";
+    };
+
+export type RevealStepResult =
+  | {
+      ok: true;
+      step: { text: string; expected: string };
+      stageComplete: boolean;
+      completed: boolean;
+    }
+  | StudentRefusal
+  | {
+      ok: false;
+      reason:
+        | "not-found"
+        | "nothing-to-propose"
+        /** Fewer than two wrong proposals on the current step. */
+        | "reveal-not-allowed"
+        | "out-of-date";
+    };
+
+/** One graded answer or completed chain, as the learner model reads it. */
 export type LearningEvent = {
   itemId: string;
   /** The version of the item that was served and answered. */
   version: number;
+  /** `chain`: a worked-example chain brought to its end. */
+  kind: "answer" | "chain";
   correct: boolean;
-  confidence: Confidence;
+  /** Null for a chain: no confidence is asked. */
+  confidence: Confidence | null;
+  /** True when a solution was shown before the end. */
+  solutionRevealed: boolean;
+  /** For a chain, the proposals that were refused; null otherwise. */
+  wrongProposals: number | null;
   /** From the question being served to the answer, by the server clock. */
   durationMs: number;
   /** True when the student judged their own answer. */
@@ -1107,6 +1330,7 @@ export function createApp(deps: AppDeps): App {
     ...programmeOperations(deps),
     ...contentOperations(deps),
     ...practiceOperations(deps),
+    ...chainOperations(deps),
     ...learnerOperations(deps),
     ...examSpecOperations(deps),
     ...reviewOperations(deps),

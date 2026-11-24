@@ -577,6 +577,10 @@ describe("the rating of an answer", () => {
     [{ ...plain, correct: true, confidence: 4, assisted: true }, "hard"],
     [{ ...plain, correct: true, confidence: 4, solutionRevealed: true }, "hard"],
     [{ ...plain, correct: true, confidence: 3, hintLevel: 3, assisted: true }, "hard"],
+    // No confidence asked, as for a worked-example chain: good without
+    // help, hard once a solution was shown.
+    [{ ...plain, correct: true, confidence: null }, "good"],
+    [{ ...plain, correct: true, confidence: null, solutionRevealed: true, assisted: true }, "hard"],
   ] as const)("%j is rated %s", (graded, rating) => {
     expect(ratingOf(graded)).toBe(rating);
   });

@@ -333,8 +333,10 @@ describe("import", () => {
     ["chain", "body.stages[0].steps[0].text", { title: "T", stages: [{ kind: "worked", statement: "S", steps: [{ expected: "1" }] }, bodies.chain.stages[1], bodies.chain.stages[2]] }],
     ["chain", "body.title", { stages: bodies.chain.stages }],
     ["chain", "body.stages[0].steps[0].given", { title: "T", stages: [{ kind: "worked", statement: "S", steps: [{ text: "Étape", given: "oui" }] }, bodies.chain.stages[1], bodies.chain.stages[2]] }],
-    ["chain", "body.stages[1].steps", { title: "T", stages: [bodies.chain.stages[0], { kind: "half", statement: "S", steps: [{ text: "Une" }, { text: "Deux" }] }, bodies.chain.stages[2]] }],
+    ["chain", "body.stages[1].steps", { title: "T", stages: [bodies.chain.stages[0], { kind: "half", statement: "S", steps: [{ text: "Une", expected: "1" }, { text: "Deux", expected: "2" }] }, bodies.chain.stages[2]] }],
     ["chain", "body.stages[1].steps", { title: "T", stages: [bodies.chain.stages[0], { kind: "half", statement: "S", steps: [{ text: "Une", given: true }, { text: "Deux", given: true }] }, bodies.chain.stages[2]] }],
+    ["chain", "body.stages[1].steps[1].expected", { title: "T", stages: [bodies.chain.stages[0], { kind: "half", statement: "S", steps: [{ text: "Une", given: true }, { text: "Deux" }] }, bodies.chain.stages[2]] }],
+    ["chain", "body.stages[2].steps[0].expected", { title: "T", stages: [bodies.chain.stages[0], bodies.chain.stages[1], { kind: "solo", statement: "S", steps: [{ text: "Une" }, { text: "Deux", expected: "2" }] }] }],
     ["exam-task", "body.durationMinutes", { ...bodies["exam-task"], durationMinutes: 0 }],
     ["exam-task", "body.durationMinutes", { ...bodies["exam-task"], durationMinutes: "40" }],
     ["exam-task", "body.grid", { ...bodies["exam-task"], grid: [] }],
@@ -348,6 +350,53 @@ describe("import", () => {
     expect(result).toMatchObject({ ok: false, reason: "invalid-document" });
     expect((result as { problems: string[] }).problems).toEqual([
       expect.stringContaining(`suites-r1: ${field}`),
+    ]);
+  });
+
+  test("a chain needs no expected expression on the steps it shows: the worked ones and the given ones", async () => {
+    const result = await t.app.importItems(
+      admin,
+      batch(
+        item({
+          type: "chain",
+          body: {
+            title: "T",
+            stages: [
+              { kind: "worked", statement: "S", steps: [{ text: "Une" }] },
+              {
+                kind: "half",
+                statement: "S",
+                steps: [{ text: "Une", given: true }, { text: "Deux", expected: "2" }],
+              },
+              bodies.chain.stages[2],
+            ],
+          },
+        }),
+      ),
+    );
+
+    expect(result).toMatchObject({ ok: true, created: 1 });
+  });
+
+  test("an edit that leaves a step of the solo stage without its expected expression is refused, and names the step", async () => {
+    const id = await approved({ type: "chain", body: bodies.chain });
+
+    const result = await t.app.reviewItem(reviewer, id, {
+      action: "edit",
+      version: 1,
+      body: {
+        ...bodies.chain,
+        stages: [
+          bodies.chain.stages[0],
+          bodies.chain.stages[1],
+          { kind: "solo", statement: "S", steps: [{ text: "Réponse finale" }] },
+        ],
+      },
+    });
+
+    expect(result).toMatchObject({ ok: false, reason: "invalid-item" });
+    expect((result as { problems: string[] }).problems).toEqual([
+      expect.stringContaining("body.stages[2].steps[0].expected"),
     ]);
   });
 

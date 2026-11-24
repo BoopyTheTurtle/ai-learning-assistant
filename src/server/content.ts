@@ -242,6 +242,16 @@ function checkBody(type: ItemType, value: unknown, problems: string[]): ItemBody
               `${where}.steps[${stepIndex}].given: true or false is required.`,
             );
           }
+          // A step the student must produce is checked against its expected
+          // expression: every step of the solo stage, and the steps of the
+          // half-worked stage that are not given.
+          const produced =
+            STAGES[index] === "solo" || (STAGES[index] === "half" && given !== true);
+          if (step.ok && produced && step.get("expected") === undefined) {
+            problems.push(
+              `${where}.steps[${stepIndex}].expected: the expected expression is required for a step the student must produce.`,
+            );
+          }
           step.end();
           return {
             text,

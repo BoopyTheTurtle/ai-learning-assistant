@@ -546,8 +546,11 @@ describe("answering", () => {
       {
         itemId,
         version: 1,
+        kind: "answer",
         correct: true,
         confidence: 2,
+        solutionRevealed: false,
+        wrongProposals: null,
         durationMs: 83_500,
         selfGraded: false,
         assisted: false,
