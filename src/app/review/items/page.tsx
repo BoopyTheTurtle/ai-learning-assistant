@@ -52,6 +52,10 @@ const errors: Partial<Record<Refusal, string>> = {
   "invalid-item": "La modification n'est pas valide.",
   "held-by-checks":
     "Bloqué par la vérification des réponses de maths : corrigez le contenu, ou relancez les vérifications.",
+  "checks-pending":
+    "Les vérifications automatiques ne sont pas terminées sur ce contenu : relancez-les, puis approuvez.",
+  "checks-unavailable":
+    "La modification n'est pas enregistrée : le vérificateur de maths ne répond pas. Réessayez dans un instant.",
   "duplicate-unconfirmed":
     "Ce contenu est le doublon d'un autre : cochez la case pour le garder, ou rejetez l'un des deux.",
   "invalid-document": "Le fichier n'est pas un lot de contenus valide.",
@@ -283,7 +287,12 @@ function Item({
 
       {item.latest.status === "pending" && (
         <>
-          {item.checks.held ? (
+          {item.checks.maths.outcome === "pending" ? (
+            <p>
+              <strong>Approbation bloquée :</strong> les vérifications automatiques ne
+              sont pas terminées. Relancez-les si cet état dure.
+            </p>
+          ) : item.checks.held ? (
             <p>
               <strong>Approbation bloquée :</strong> la vérification des réponses de
               maths a échoué. Corrigez le contenu par une modification, ou relancez les
@@ -294,7 +303,9 @@ function Item({
               <FilterFields filter={filter} />
               <input type="hidden" name="id" value={item.id} />
               <input type="hidden" name="version" value={item.latest.version} />
-              {item.checks.duplicates.some((other) => other.kind === "duplicate") && (
+              {item.checks.duplicates.some(
+                (other) => other.kind === "duplicate" && !other.withdrawn,
+              ) && (
                 <label className="check">
                   <input type="checkbox" name="confirmDuplicate" required />
                   J&apos;ai comparé ce contenu avec son doublon et je garde celui-ci.
@@ -360,6 +371,11 @@ function Item({
               ))}
             </select>
           </div>
+          <label className="check">
+            <input type="checkbox" name="confirmDuplicate" />
+            Si la modification fait de ce contenu le doublon d&apos;un autre, je le garde
+            quand même.
+          </label>
           <button type="submit" name="decision" value="edit">
             Enregistrer et approuver
           </button>

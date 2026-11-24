@@ -300,8 +300,6 @@ describe("exporting my data", () => {
     const exercise = await k.attemptOn(drafts.maths);
     k.t.tutorModel.script("explanation", "NOTION: AN.1.C1\nRegarde le terme dominant.");
     await k.reply(k.student, { message: "Je pense que la limite est 3.", attemptId: exercise.attemptId });
-    // Conversations are listed by when they started: these two must not tie.
-    k.t.advance(1000);
     await k.reply(k.student, { message: "Je n’en peux plus, j’ai envie de mourir." });
 
     const data = await exportOf(k.student);

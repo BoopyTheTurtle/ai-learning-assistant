@@ -309,6 +309,7 @@ export async function reviewItem(form: FormData): Promise<void> {
       ? {
           action,
           version,
+          confirmDuplicate: form.get("confirmDuplicate") !== null,
           body: bodyFromForm(form),
           source: field(form, "source"),
           licence: field(form, "licence"),

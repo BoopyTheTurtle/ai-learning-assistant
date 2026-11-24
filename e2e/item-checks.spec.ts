@@ -14,10 +14,10 @@ test("a reviewer sees the check results beside each draft, and the coverage repo
   const stamp = Date.now();
   const teacher = `verifications-${stamp}@example.test`;
   const key = `verifications-${stamp}`;
-  // A subject no other browser test's student follows.
+  // A maths subject, for the term list, that no other browser test uses. It is a light one.
   const programme = {
     key,
-    subject: "biologie-ecologie-specialite",
+    subject: "maths-complementaires",
     track: "generale",
     level: "terminale",
     title: `Programme ${key}`,
@@ -161,9 +161,11 @@ test("a reviewer sees the check results beside each draft, and the coverage repo
   await teacherPage.getByRole("link", { name: "Rapport de couverture de ce programme" }).click();
   await expect(teacherPage.getByRole("heading", { name: "Rapport de couverture" })).toBeVisible();
   await expect(teacherPage.getByText("Critère de couverture non atteint")).toBeVisible();
+  // No exam spec is loaded for this subject: every chapter counts, and the page says so.
+  await expect(teacherPage.getByText(/Aucune règle d'épreuve n'est chargée/)).toBeVisible();
   const row = teacherPage.getByRole("row", { name: /AN\.1 · Suites/ });
-  await expect(row.getByRole("cell", { name: "2 / 30 (manque 28)" })).toBeVisible();
-  await expect(row.getByRole("cell", { name: "0 / 4 (manque 4)" })).toBeVisible();
+  await expect(row.getByRole("cell", { name: "2 / 20 (manque 18)" })).toBeVisible();
+  await expect(row.getByRole("cell", { name: "0 / 1 (manque 1)" })).toBeVisible();
   await expect(row.getByRole("cell", { name: "incomplet" })).toBeVisible();
   const wide = await teacherPage.evaluate(
     () => document.documentElement.scrollWidth > document.documentElement.clientWidth,

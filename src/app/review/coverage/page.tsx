@@ -33,9 +33,10 @@ export default async function Coverage({
       <h1>Rapport de couverture</h1>
       <p className="muted">
         Pour chaque chapitre, les contenus approuvés et en circulation, comparés aux
-        objectifs. Un chapitre est une section du programme officiel ; une partie sans
-        section compte comme un chapitre. Les questions de révision regroupent les
-        questions de rappel, les réponses courtes et les QCM. Un contenu en attente,
+        objectifs. Un chapitre est une section du programme officiel ; dans un programme
+        sans section, chaque partie compte comme un chapitre. Les questions de révision
+        regroupent les questions de rappel, les réponses courtes et les QCM. Un contenu
+        rattaché à plusieurs chapitres compte dans chacun. Un contenu en attente,
         rejeté, retiré ou d&apos;un lot de licence fermé ne compte pas.
       </p>
       {programme && report ? (
@@ -60,9 +61,14 @@ export default async function Coverage({
           <p role="status">
             <strong>
               {report.gatePasses
-                ? "Critère de couverture atteint : chaque chapitre atteint chaque objectif."
+                ? "Critère de couverture atteint : chaque chapitre du périmètre atteint chaque objectif."
                 : "Critère de couverture non atteint : il manque des contenus."}
             </strong>
+          </p>
+          <p>
+            {report.examSpec
+              ? `Périmètre : les chapitres sur lesquels peut porter l'épreuve de la session ${report.examSpec.sessionYear}, d'après les règles d'épreuve chargées. Les autres sont notés « hors périmètre » et ne comptent pas dans le critère.`
+              : "Aucune règle d'épreuve n'est chargée pour cette matière : tous les chapitres comptent dans le critère. Chargez-les pour limiter le périmètre aux chapitres évalués."}
           </p>
           <p>
             Objectifs par chapitre{report.depth === "light" ? " (matière allégée)" : ""} :{" "}
@@ -100,7 +106,10 @@ export default async function Coverage({
                           {chapter.missing[key] > 0 && <> (manque {chapter.missing[key]})</>}
                         </td>
                       ))}
-                      <td>{chapter.complete ? "complet" : "incomplet"}</td>
+                      <td>
+                        {chapter.complete ? "complet" : "incomplet"}
+                        {!chapter.inScope && ", hors périmètre"}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

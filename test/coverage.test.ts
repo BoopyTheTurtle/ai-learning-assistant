@@ -188,6 +188,7 @@ test("the report counts approved items per chapter against the targets", async (
       counts: { "review-questions": 3, chains: 1, "exam-tasks": 1, summaries: 1 },
       missing: { "review-questions": 27, chains: 3, "exam-tasks": 2, summaries: 0 },
       complete: false,
+      inScope: true,
     },
     {
       code: "AN.2",
@@ -195,6 +196,7 @@ test("the report counts approved items per chapter against the targets", async (
       counts: { "review-questions": 1, chains: 0, "exam-tasks": 0, summaries: 0 },
       missing: { "review-questions": 29, chains: 4, "exam-tasks": 3, summaries: 1 },
       complete: false,
+      inScope: true,
     },
   ]);
   expect(found.outsideChapters).toBe(0);
@@ -321,6 +323,113 @@ test("a programme with no chapter does not pass the gate", async () => {
   const found = await report(loaded.id);
   expect(found.chapters.every((chapter) => !chapter.complete)).toBe(true);
   expect(found.gatePasses).toBe(false);
+});
+
+test("beside real chapters, a top-level section without one is not a chapter", async () => {
+  const nodes = [
+    ...(programme("x").nodes as unknown[]),
+    {
+      code: "VL",
+      type: "theme",
+      wording: "Vocabulaire ensembliste et logique",
+      children: [{ code: "VL.K1", type: "expected-skill", wording: "Raisonner par l’absurde." }],
+    },
+  ];
+  const id = await publish(programme("maths-2019", { nodes }));
+  await load("maths-2019", id, [recall("r1", ["VL.K1"])]);
+  const found = await report(id);
+  expect(found.chapters.map((chapter) => chapter.code)).toEqual(["AN.1", "AN.2"]);
+  expect(found.outsideChapters).toBe(1);
+});
+
+/** Everything one chapter needs: 30 review questions, 4 chains, 3 tasks, 1 summary. */
+const fullChapter = () => {
+  const numbered = (count: number) => Array.from({ length: count }, (_, index) => index + 1);
+  return [
+    ...numbered(10).map((n) => recall(`r${n}`)),
+    ...numbered(10).map((n) => qcm(`q${n}`)),
+    ...numbered(10).map((n) => short(`s${n}`)),
+    ...numbered(4).map((n) => chain(`c${n}`)),
+    ...numbered(3).map((n) => examTask(`e${n}`)),
+    summary("f1"),
+  ];
+};
+
+const examSpec = (changes: Record<string, unknown> = {}) => ({
+  sessionYear: 2027,
+  subject: "maths-specialite",
+  coefficient: 16,
+  writtenExamDate: "2027-06-16",
+  durationMinutes: 240,
+  format: "Épreuve écrite",
+  calculatorRule: "Selon le sujet",
+  ...changes,
+});
+
+test("without an exam spec every chapter is in scope, and the report says the spec is missing", async () => {
+  const id = await publish(programme("maths-2019"));
+  await load("maths-2019", id, fullChapter());
+  const found = await report(id);
+  expect(found.examSpec).toBeNull();
+  expect(found.chapters.map((chapter) => chapter.inScope)).toEqual([true, true]);
+  // AN.1 is complete, AN.2 is empty and counts.
+  expect(found.chapters.map((chapter) => chapter.complete)).toEqual([true, false]);
+  expect(found.gatePasses).toBe(false);
+});
+
+test("the gate bears on the chapters the exam spec lists as examinable", async () => {
+  const id = await publish(programme("maths-2019"));
+  await load("maths-2019", id, fullChapter());
+  const saved = await t.app.saveExamSpecs(admin, {
+    specs: [examSpec({ examinable: { programme: "maths-2019", nodes: ["AN.1.C1"] } })],
+  });
+  expect(saved.ok).toBe(true);
+
+  const found = await report(id);
+  expect(found.examSpec).toEqual({ sessionYear: 2027 });
+  // A descendant of AN.1 is examinable; nothing of AN.2 is.
+  expect(found.chapters.map((chapter) => [chapter.code, chapter.inScope])).toEqual([
+    ["AN.1", true],
+    ["AN.2", false],
+  ]);
+  // The chapter out of scope stays listed, with its counts, and leaves the gate.
+  expect(found.chapters[1]).toMatchObject({ complete: false, counts: { "review-questions": 0 } });
+  expect(found.gatePasses).toBe(true);
+});
+
+test("a spec that lists an ancestor puts the chapters beneath it in scope", async () => {
+  const id = await publish(programme("maths-2019"));
+  await t.app.saveExamSpecs(admin, {
+    specs: [examSpec({ examinable: { programme: "maths-2019", nodes: ["AN"] } })],
+  });
+  const found = await report(id);
+  expect(found.chapters.map((chapter) => chapter.inScope)).toEqual([true, true]);
+});
+
+test("a spec that lists no node makes the whole programme examinable", async () => {
+  const id = await publish(programme("maths-2019"));
+  await t.app.saveExamSpecs(admin, { specs: [examSpec()] });
+  const found = await report(id);
+  expect(found.examSpec).toEqual({ sessionYear: 2027 });
+  expect(found.chapters.map((chapter) => chapter.inScope)).toEqual([true, true]);
+});
+
+test("the spec of the next session is the one read", async () => {
+  const id = await publish(programme("maths-2019"));
+  await t.app.saveExamSpecs(admin, {
+    specs: [
+      // Past: ignored.
+      examSpec({ sessionYear: 2026, writtenExamDate: "2026-06-16" }),
+      examSpec({
+        sessionYear: 2028,
+        writtenExamDate: "2028-06-14",
+        examinable: { programme: "maths-2019", nodes: ["AN.2"] },
+      }),
+    ],
+  });
+  const found = await report(id);
+  expect(found.examSpec).toEqual({ sessionYear: 2028 });
+  expect(found.chapters.map((chapter) => chapter.inScope)).toEqual([false, true]);
 });
 
 test("only a reviewer or an admin reads the report", async () => {

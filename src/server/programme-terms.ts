@@ -1,7 +1,8 @@
 /**
  * The maths terms the draft checks look for in an item, as data. A reviewer
  * owns this list: add a term when a draft slips through, remove one that
- * flags too much.
+ * flags too much. DRAFT: no reviewer has read it yet, and the console says
+ * so. It is read for the maths programmes only.
  *
  * - `programme`: a term that names a part of a Terminale programme. An item
  *   that uses it is flagged only when another chapter of the same programme
@@ -47,7 +48,12 @@ export const PROGRAMME_TERMS: readonly ProgrammeTerm[] = [
   { label: "loi des grands nombres", scope: "programme", stems: ["grands nombres"] },
   { label: "inégalité de Bienaymé-Tchebychev", scope: "programme", stems: ["tchebychev"] },
   { label: "dénombrement", scope: "programme", stems: ["denombre"] },
-  { label: "combinaison", scope: "programme", stems: ["combinaison"] },
+  // The binomial law is written with them: the same term under two names.
+  {
+    label: "combinaison",
+    scope: "programme",
+    stems: ["combinaison", "coefficient binomial", "coefficients binomiaux"],
+  },
   { label: "factorielle", scope: "programme", stems: ["factorielle"] },
   { label: "permutation", scope: "programme", stems: ["permutation"] },
   { label: "produit scalaire", scope: "programme", stems: ["produit scalaire"] },
@@ -58,7 +64,12 @@ export const PROGRAMME_TERMS: readonly ProgrammeTerm[] = [
   { label: "coplanaire", scope: "programme", stems: ["coplanaire"] },
 
   { label: "développement limité", scope: "beyond", stems: ["developpement limite"] },
-  { label: "règle de L'Hôpital", scope: "beyond", stems: ["hopital", "hospital"] },
+  // The whole phrase: a word problem may be set in a hospital.
+  {
+    label: "règle de L'Hôpital",
+    scope: "beyond",
+    stems: ["regle de l hopital", "regle de l hospital"],
+  },
   { label: "théorème de Rolle", scope: "beyond", stems: ["rolle"] },
   { label: "accroissements finis", scope: "beyond", stems: ["accroissements finis"] },
   { label: "série entière", scope: "beyond", stems: ["serie entiere", "series entieres"] },

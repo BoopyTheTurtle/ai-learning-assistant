@@ -1,6 +1,7 @@
 import type { App, AppDeps, CoverageCategory, CoverageReport, ItemType } from "./app.ts";
 import { servedVersions } from "./content.ts";
 import { chapterTree, programmeNodes } from "./item-checks.ts";
+import { openSessionYears } from "./profile.ts";
 import { isUuid } from "./programme.ts";
 import { staffFor } from "./roles.ts";
 
@@ -57,6 +58,33 @@ export function coverageOperations({ sql, clock }: AppDeps): CoverageOperations 
       if (!programme) return { ok: false, reason: "not-found" };
 
       const tree = chapterTree(await programmeNodes(sql, programmeId));
+      // The scope of the gate: what the next session's exam may bear on.
+      const [spec] = await sql<{ id: string; session_year: number }[]>`
+        select id, session_year from exam_spec
+        where subject = ${programme.subject}
+          and session_year >= ${openSessionYears(clock.now())[0]}
+        order by session_year limit 1
+      `;
+      const examinable = spec
+        ? (
+            await sql<{ node_id: string }[]>`
+              select listed.node_id from exam_spec_node listed
+              join node on node.id = listed.node_id
+              where listed.exam_spec_id = ${spec.id}
+                and node.programme_version_id = ${programmeId}
+            `
+          ).map((row) => row.node_id)
+        : [];
+      // A spec that lists no node of this programme leaves all of it
+      // examinable, as for the exam papers. Otherwise a chapter is in scope
+      // when a listed node is the chapter, beneath it, or above it.
+      const inScope = (chapterId: string) =>
+        examinable.length === 0 ||
+        examinable.some(
+          (nodeId) =>
+            tree.chapterOf(nodeId) === chapterId ||
+            tree.ancestorsOf(chapterId).some((above) => above.id === nodeId),
+        );
       // What students can be served: approved, in circulation, pool open.
       const served = await servedVersions(sql, { versions: [programmeId] });
       const tags =
@@ -101,17 +129,20 @@ export function coverageOperations({ sql, clock }: AppDeps): CoverageOperations 
           counts: mine,
           missing,
           complete: CATEGORIES.every((category) => missing[category] === 0),
+          inScope: inScope(chapter.id),
         };
       });
+      const scoped = chapters.filter((chapter) => chapter.inScope);
       return {
         ok: true,
         report: {
           programme,
           depth,
+          examSpec: spec ? { sessionYear: spec.session_year } : null,
           targets,
           chapters,
           outsideChapters,
-          gatePasses: chapters.length > 0 && chapters.every((chapter) => chapter.complete),
+          gatePasses: scoped.length > 0 && scoped.every((chapter) => chapter.complete),
         },
       };
     },

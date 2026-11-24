@@ -211,9 +211,12 @@ export type App = {
    * withdrawn item.
    *
    * A version the maths check has failed is held: it is not approved, and an
-   * edit that fails the check is refused. A version that repeats another
-   * item of its chapter word for word is approved only with
-   * `confirmDuplicate`. No verdict from the maths checker stops nothing.
+   * edit that fails the check is refused. A version whose checks have not
+   * finished is not approved either. A version that repeats, word for word,
+   * another item of its chapter that is in circulation or waiting is
+   * approved only with `confirmDuplicate`, and so is an edit that makes it
+   * one. An approval goes through when the maths checker gave no verdict;
+   * an edit, which is approved as it is stored, does not.
    */
   reviewItem(
     sessionToken: string | undefined,
@@ -252,7 +255,9 @@ export type App = {
   /**
    * Reviewer or admin. Runs the automated checks again and stores what they
    * find: on the latest version of one item, or on every draft of a
-   * programme still waiting for review that no check has settled.
+   * programme still waiting for review that no check has settled. A verdict
+   * once given stands when the maths checker gives none on the new run. A
+   * failed verdict on the version students receive pulls the item.
    */
   rerunItemChecks(
     sessionToken: string | undefined,
@@ -2237,33 +2242,41 @@ export type MathsFinding = {
 };
 
 export type ItemChecks = {
-  /** Null while no check has run on this version. */
+  /** Null while the checks have not finished on this version. */
   checkedAt: Date | null;
   /**
+   * - `pending`: the checks have not finished, or were cut short: the
+   *   version cannot be approved until they are run again.
    * - `passed`: everything the checker can recompute agrees.
    * - `failed`: the version is held.
    * - `not-checked`: something could not be settled; see the findings.
    * - `not-applicable`: the item has nothing the checker can recompute.
    */
   maths: {
-    outcome: "passed" | "failed" | "not-checked" | "not-applicable";
+    outcome: "pending" | "passed" | "failed" | "not-checked" | "not-applicable";
     findings: MathsFinding[];
   };
   /**
-   * The other items of the chapter, of the same type, that ask the same
-   * thing: word for word once case, accents, punctuation, and formula
-   * spacing are set aside, or with a similarity of 0.8 or more.
+   * The other items of the chapter that ask the same thing: word for word
+   * once case, accents, punctuation, and formula spacing are set aside, or
+   * with the same formulas and a similarity of 0.8 or more. Recall
+   * questions, short answers, and QCM are compared together; other types
+   * each among themselves. Known even while the checks are pending, when
+   * another item's checks found the pair.
    */
   duplicates: {
     itemId: string;
     ref: string;
     kind: "duplicate" | "near-duplicate";
     similarity: number;
+    /** True when the other item is withdrawn: it then demands no confirmation. */
+    withdrawn: boolean;
   }[];
   /**
    * Listed maths terms the item uses and the official wording of its
    * chapter does not. `chapter` is another chapter that carries the term;
-   * null for a term of no Terminale programme.
+   * null for a term of no Terminale programme. Always empty outside the
+   * maths programmes.
    */
   terms: { term: string; chapter: { code: string; wording: string } | null }[];
   /** True when the maths check failed: the version cannot be approved. */
@@ -2276,6 +2289,12 @@ export type CoverageReport = {
   programme: { id: string; key: string; title: string; subject: string };
   /** `light` for the subjects that get review decks only. */
   depth: "full" | "light";
+  /**
+   * The exam spec the scope is read from: the subject's, for the next bac
+   * session that has one. Null when none is loaded: every chapter is then in
+   * scope.
+   */
+  examSpec: { sessionYear: number } | null;
   targets: Record<CoverageCategory, number>;
   chapters: {
     code: string;
@@ -2285,10 +2304,16 @@ export type CoverageReport = {
     /** How many more each target needs; 0 once it is met. */
     missing: Record<CoverageCategory, number>;
     complete: boolean;
+    /**
+     * True when the exam may bear on the chapter: the exam spec lists it, a
+     * node beneath it, or a node above it, or lists no node at all. A chapter
+     * out of scope is reported and leaves the gate.
+     */
+    inScope: boolean;
   }[];
   /** Approved items in circulation tagged to no chapter: counted nowhere. */
   outsideChapters: number;
-  /** True when the programme has chapters and each one meets every target. */
+  /** True when at least one chapter is in scope and each of those meets every target. */
   gatePasses: boolean;
 };
 
@@ -2317,6 +2342,8 @@ export type ReviewDecision = { version: number } & (
   | { action: "reject"; reason: string }
   | {
       action: "edit";
+      /** The reviewer knows the edit makes the item another's duplicate, and keeps it. */
+      confirmDuplicate?: boolean;
       body?: unknown;
       source?: string;
       licence?: string;
@@ -2352,7 +2379,11 @@ export type ReviewItemResult =
         | "unchanged"
         | "missing-attribution"
         /** The version repeats another item of its chapter word for word. */
-        | "duplicate-unconfirmed";
+        | "duplicate-unconfirmed"
+        /** The checks have not finished on the version: run them again. */
+        | "checks-pending"
+        /** The maths checker gave no verdict on what the edit would store. */
+        | "checks-unavailable";
     }
   /** The maths check failed on the version, or on what the edit would store. */
   | { ok: false; reason: "held-by-checks"; findings: MathsFinding[] }

@@ -1,17 +1,21 @@
--- What the automated draft checks found on one version of an item. Written
--- when the version is created and each time a reviewer runs the checks again.
--- A version with no row has not been checked.
+-- What the automated draft checks found on one version of an item. The row
+-- is written `pending` in the transaction that creates the version, then
+-- filled by the checks, and again each time a reviewer runs them. A version
+-- that is `pending`, or has no row, cannot be approved.
 create table item_check (
   item_version_id uuid primary key
     references content_item_version (id) on delete cascade,
-  -- `failed` holds the version: it cannot be approved.
+  -- `failed` holds the version: it cannot be approved. A verdict once given
+  -- stands: an outage on a later run never replaces `passed` or `failed`.
   maths_outcome text not null check (maths_outcome in (
-    'passed', 'failed', 'not-checked', 'not-applicable'
+    'pending', 'passed', 'failed', 'not-checked', 'not-applicable'
   )),
   maths_findings jsonb not null,
   -- The terms outside the chapter's official wording: a flag, never a block.
   terms jsonb not null,
-  checked_at timestamptz not null
+  -- Null while the checks have not finished.
+  checked_at timestamptz,
+  check (maths_outcome = 'pending' or checked_at is not null)
 );
 
 -- Two versions of different items of one chapter that ask the same thing.

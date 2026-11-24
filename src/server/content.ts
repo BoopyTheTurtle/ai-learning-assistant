@@ -17,7 +17,14 @@ import type {
   ReviewItem,
   Withdrawal,
 } from "./app.ts";
-import { checksFor, mathsCheck, runChecker, runChecks } from "./item-checks.ts";
+import {
+  checksFor,
+  mathsCheck,
+  repeatsAnother,
+  runChecker,
+  runChecks,
+  unsettled,
+} from "./item-checks.ts";
 import { isNodeCode, isRecord, isUuid, versionsFollowed } from "./programme.ts";
 import { staffFor } from "./roles.ts";
 
@@ -930,6 +937,13 @@ export function contentOperations({ sql, clock, mathsChecker }: AppDeps): Conten
               ${draft.pool}, 'pending', ${now})
             returning id
           `;
+          // No verdict yet: the version cannot be approved until the checks
+          // below have run, or are run again should they be cut short.
+          await tx`
+            insert into item_check (item_version_id, maths_outcome,
+              maths_findings, terms)
+            values (${row!.id}, 'pending', '[]', '[]')
+          `;
           added.push(row!.id);
         };
         const insertTags = async (itemId: string, draft: Draft) => {
@@ -976,8 +990,16 @@ export function contentOperations({ sql, clock, mathsChecker }: AppDeps): Conten
           unchanged: count("unchanged"),
         } as const;
       });
-      // Outside the transaction: the maths checker is a network service.
-      if (imported.ok) await runChecks({ sql, clock, mathsChecker }, added);
+      // Outside the transaction: the maths checker is a network service. The
+      // batch is in whatever becomes of the checks: versions they did not
+      // reach stay pending, and a reviewer runs them again.
+      if (imported.ok) {
+        try {
+          await runChecks({ sql, clock, mathsChecker }, added);
+        } catch (error) {
+          console.error("The draft checks stopped; the versions they did not reach stay pending.", error);
+        }
+      }
       return imported;
     },
 
@@ -1239,6 +1261,17 @@ export function contentOperations({ sql, clock, mathsChecker }: AppDeps): Conten
               findings: precheck.findings,
             } as const;
           }
+          // An edit is approved as it is stored: with no verdict on it, it
+          // is not stored. The reviewer tries again once the checker answers.
+          if (precheck === null || unsettled(precheck)) {
+            return { ok: false, reason: "checks-unavailable" } as const;
+          }
+          if (
+            decision.confirmDuplicate !== true &&
+            (await repeatsAnother(tx, item, edited.body))
+          ) {
+            return { ok: false, reason: "duplicate-unconfirmed" } as const;
+          }
           await tx`
             update content_item_version set status = 'superseded'
             where item_id = ${itemId} and status = 'pending'
@@ -1256,6 +1289,14 @@ export function contentOperations({ sql, clock, mathsChecker }: AppDeps): Conten
             returning id
           `;
           written.versionId = stored!.id;
+          // The verdict worked out above is stored with the version; the
+          // rest of the checks follow the commit.
+          await tx`
+            insert into item_check (item_version_id, maths_outcome,
+              maths_findings, terms, checked_at)
+            values (${stored!.id}, ${precheck.outcome},
+              ${tx.json(precheck.findings as postgres.JSONValue)}, '[]', ${now})
+          `;
           await reinstate();
           return { ok: true, version: latest.version + 1, status: "approved" } as const;
         }
@@ -1269,6 +1310,9 @@ export function contentOperations({ sql, clock, mathsChecker }: AppDeps): Conten
         }
         if (decision.action === "approve") {
           const checks = (await checksFor(tx, [latest.id])).get(latest.id)!;
+          if (checks.maths.outcome === "pending") {
+            return { ok: false, reason: "checks-pending" } as const;
+          }
           // Held until an edit fixes it or a new run of the checks passes.
           if (checks.held) {
             return {
@@ -1280,7 +1324,9 @@ export function contentOperations({ sql, clock, mathsChecker }: AppDeps): Conten
           // Nothing is deleted for being a duplicate: the reviewer keeps
           // this one knowingly, or rejects one of the two.
           if (
-            checks.duplicates.some((other) => other.kind === "duplicate") &&
+            checks.duplicates.some(
+              (other) => other.kind === "duplicate" && !other.withdrawn,
+            ) &&
             decision.confirmDuplicate !== true
           ) {
             return { ok: false, reason: "duplicate-unconfirmed" } as const;

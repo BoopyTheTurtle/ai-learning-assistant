@@ -178,7 +178,12 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
       const conversations = await sql<{ id: string; started_at: Date }[]>`
         select id, started_at from tutor_conversation
         where account_id = ${id}
-        order by started_at, id
+        -- Two conversations may start at the same instant: the one whose
+        -- first message was written first comes first.
+        order by started_at,
+          (select min(seq) from tutor_message
+            where conversation_id = tutor_conversation.id),
+          id
       `;
       const messages = await sql<
         {

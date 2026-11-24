@@ -412,10 +412,10 @@ describe("duplicates within a chapter", () => {
     );
     const [first, second] = [await itemByRef("r1"), await itemByRef("r2")];
     expect(first.checks.duplicates).toEqual([
-      { itemId: second.id, ref: "r2", kind: "duplicate", similarity: 1 },
+      { itemId: second.id, ref: "r2", kind: "duplicate", similarity: 1, withdrawn: false },
     ]);
     expect(second.checks.duplicates).toEqual([
-      { itemId: first.id, ref: "r1", kind: "duplicate", similarity: 1 },
+      { itemId: first.id, ref: "r1", kind: "duplicate", similarity: 1, withdrawn: false },
     ]);
   });
 
