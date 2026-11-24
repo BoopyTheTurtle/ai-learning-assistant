@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import postgres from "postgres";
 import { inject } from "vitest";
 import { createApp, type App } from "../src/server/app.ts";
+import { createJobs, type Jobs } from "../src/server/jobs.ts";
 import { TEMPLATE_DATABASE } from "./template.ts";
 import type {
   EmailMessage,
@@ -67,12 +68,16 @@ const MODEL_DEFAULTS: Record<ModelPurpose, string> = {
 
 export type TestApp = {
   app: App;
+  /** The scheduled jobs, on the same database, clock, and email sender. */
+  jobs: Jobs;
   /** Every message the app has sent, oldest first. */
   emails: EmailMessage[];
   /** Moves the fake clock forward. */
   advance(ms: number): void;
   /** From now on, sending an email to this address fails. */
   failEmailTo(address: string): void;
+  /** Undoes `failEmailTo`. */
+  deliverEmailTo(address: string): void;
   mathsChecker: FakeMathsChecker;
   tutorModel: FakeTutorModel;
   close(): Promise<void>;
@@ -180,15 +185,18 @@ export async function createTestApp(
       : { type: "end", model, usage };
   }
 
+  const email = {
+    async send(message: EmailMessage) {
+      if (undeliverable.has(message.to)) throw new Error("Mailbox unavailable");
+      emails.push(message);
+    },
+  };
+  const clock = { now: () => new Date(now) };
+  const jobs = createJobs({ sql, email, clock, baseUrl: "https://app.test" });
   const app = createApp({
     sql,
-    email: {
-      async send(message) {
-        if (undeliverable.has(message.to)) throw new Error("Mailbox unavailable");
-        emails.push(message);
-      },
-    },
-    clock: { now: () => new Date(now) },
+    email,
+    clock,
     mathsChecker: {
       async check(student, expected) {
         mathsChecker.calls.push({ student, expected });
@@ -206,12 +214,16 @@ export async function createTestApp(
 
   return {
     app,
+    jobs,
     emails,
     advance(ms) {
       now += ms;
     },
     failEmailTo(address) {
       undeliverable.add(address);
+    },
+    deliverEmailTo(address) {
+      undeliverable.delete(address);
     },
     mathsChecker,
     tutorModel,

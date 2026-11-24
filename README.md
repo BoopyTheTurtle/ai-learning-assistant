@@ -36,6 +36,14 @@ which also holds the usage caps and the waitlist.
 The local database must be encoded in UTF8. If `npm run dev` stops and says it is not,
 delete `.data/pg` (its data is lost) and start again.
 
+## Retention
+
+`npm run jobs:retention` applies the retention rules once; schedule it daily. It
+needs `DATABASE_URL`, `BASE_URL`, and `EMAIL_TRANSPORT`, like the site. It removes tutor
+messages 90 days after they were written, deletes student accounts whose sign-up was
+never finished after 30 days, warns a student account idle for 335 days, and deletes it
+at 365 days if it stayed idle. It prints counts and no address.
+
 ## Test it
 
 ```sh

@@ -66,9 +66,13 @@ export function signInOperations({
 
         // `xmax` is 0 on a row this statement inserted: the account is new.
         const [account] = await tx<{ id: string; created: boolean }[]>`
-          insert into account (email, created_at)
-          values (${link.email}, ${now})
-          on conflict (email) do update set email = excluded.email
+          insert into account (email, created_at, last_active_at)
+          values (${link.email}, ${now}, ${now})
+          -- A sign-in is activity: it also cancels a pending deletion for
+          -- inactivity.
+          on conflict (email) do update
+          set last_active_at = excluded.last_active_at,
+            inactivity_warned_at = null
           returning id, (xmax = 0) as created
         `;
         // A new account joins the waitlist while the month's AI spend stands

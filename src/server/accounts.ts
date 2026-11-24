@@ -42,7 +42,11 @@ type AccountRow = {
   parent_confirmed_at: Date | null;
   waitlisted_at: Date | null;
   admitted_at: Date | null;
+  last_active_at: Date;
 };
+
+/** How stale the record of an account's last activity may get. */
+const ACTIVITY_GRAIN_MS = 60 * 60_000;
 
 function statusOf(row: AccountRow, now: Date): AccountStatus {
   if (row.role !== "student") return "active";
@@ -85,13 +89,21 @@ export async function accountForSession(
       account.birth_year, account.birth_month,
       account.session_year, account.specialities, account.options,
       account.parent_email, account.parent_confirmed_at,
-      account.waitlisted_at, account.admitted_at
+      account.waitlisted_at, account.admitted_at, account.last_active_at
     from session
     join account on account.id = session.account_id
     where session.token_hash = ${hashOf(sessionToken)}
       and session.expires_at > ${now}
   `;
   if (!row) return null;
+  // Using a session is activity, which the inactivity job reads. Written at
+  // most once an hour: every operation passes through here.
+  if (now.getTime() - row.last_active_at.getTime() >= ACTIVITY_GRAIN_MS) {
+    await sql`
+      update account set last_active_at = ${now}, inactivity_warned_at = null
+      where id = ${row.id} and last_active_at < ${now}
+    `;
+  }
   return {
     id: row.id,
     email: row.email,

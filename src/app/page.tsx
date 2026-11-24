@@ -13,11 +13,19 @@ const checkpointStatus: Record<CheckpointOverview["status"], string> = {
   "nothing-studied": "disponible dès que tu auras répondu à quelques questions",
 };
 
-export default async function Home() {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<{ deleted?: string }>;
+}) {
   if (!(await currentAccount())) {
+    const { deleted } = await searchParams;
     return (
       <>
         <h1>Assistant Terminale</h1>
+        {deleted && (
+          <p role="status">Ton compte et toutes tes données sont supprimés.</p>
+        )}
         <p>Révise le programme de Terminale générale, notion par notion.</p>
         <p>
           <Link href="/sign-in">Se connecter</Link>

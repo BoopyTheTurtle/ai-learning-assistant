@@ -15,7 +15,7 @@ function required(name: string): string {
   return value;
 }
 
-function emailFromEnv(): EmailSender {
+export function emailFromEnv(): EmailSender {
   const transport = process.env.EMAIL_TRANSPORT;
   if (transport === "file") {
     if (process.env.NODE_ENV === "production") {

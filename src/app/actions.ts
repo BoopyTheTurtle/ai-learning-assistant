@@ -81,6 +81,26 @@ export async function changeStudyChoices(form: FormData): Promise<void> {
   redirect(result.ok ? "/settings?saved=1" : `/settings?error=${result.reason}`);
 }
 
+/**
+ * Deletes the student's own account, once they have typed its address
+ * again. The session cookie goes with it.
+ */
+export async function deleteAccount(form: FormData): Promise<void> {
+  const result = await getApp().deleteAccount(
+    await readSessionToken(),
+    String(form.get("confirmation") ?? ""),
+  );
+  if (result.ok) {
+    await clearSessionToken();
+    redirect("/?deleted=1");
+  }
+  if (result.reason === "confirmation-required") {
+    redirect("/settings?error=confirmation-required");
+  }
+  // Signed out, or a staff account, which has no settings page.
+  redirect("/");
+}
+
 export async function setRole(form: FormData): Promise<void> {
   const result = await getApp().setRole(
     await readSessionToken(),

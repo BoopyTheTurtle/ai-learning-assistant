@@ -1,5 +1,6 @@
 import type { Sql } from "postgres";
 import type { Option, Speciality } from "./catalogue.ts";
+import { accountDataOperations } from "./account-data.ts";
 import { chainOperations } from "./chains.ts";
 import { checkpointOperations } from "./checkpoint.ts";
 import { contentOperations } from "./content.ts";
@@ -58,6 +59,31 @@ export type App = {
   currentAccount(sessionToken: string | undefined): Promise<Account | null>;
   /** Ends the session. Unknown tokens are ignored. */
   signOut(sessionToken: string): Promise<void>;
+  /**
+   * Everything the app holds on the caller's own account, as plain data
+   * that serialises to JSON: the profile, the learning events, the error
+   * log, the sessions and their reflections, the tutor conversations still
+   * stored, the checkpoints, the flags sent, and the rest. Any signed-in
+   * account may ask, whatever its status. It holds nothing of another
+   * account and no answer key: of each item, only the question the student
+   * was shown and what they answered. The answers of a checkpoint still
+   * open are left out.
+   */
+  exportMyData(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; data: DataExport } | { ok: false; reason: "not-signed-in" }>;
+  /**
+   * Deletes the caller's account and every record tied to it, at once and
+   * for good. `confirmation` is the account's own address, typed again.
+   * The address can then sign up as a new account, which starts from
+   * nothing. What the AI cost stays in the month's spend, tied to no one.
+   * An account that holds a staff role is refused: an admin first takes
+   * the role away, and what it reviewed keeps its name.
+   */
+  deleteAccount(
+    sessionToken: string | undefined,
+    confirmation: string,
+  ): Promise<DeleteAccountResult>;
 
   /**
    * Records the sign-up profile. A student under 15 must name a parent, who
@@ -1100,6 +1126,120 @@ export type App = {
       }
     | AdminRefusal
   >;
+};
+
+export type DeleteAccountResult =
+  | { ok: true }
+  | {
+      ok: false;
+      reason:
+        | "not-signed-in"
+        /** The address typed is not the account's own. */
+        | "confirmation-required"
+        /** A reviewer or an admin: the role goes first. */
+        | "staff-account";
+    };
+
+/** What a student answered, in words: never the answer key. */
+export type ExportedAnswer =
+  | { text: string }
+  | { choice: string }
+  | { knewIt: boolean }
+  | { wrongProposals: number };
+
+/** Everything held on one account. Lists come oldest first. */
+export type DataExport = {
+  exportedAt: Date;
+  account: {
+    email: string;
+    role: Role;
+    status: AccountStatus;
+    createdAt: Date;
+    lastActiveAt: Date;
+    waitlistedAt: Date | null;
+    admittedAt: Date | null;
+  };
+  profile: {
+    displayName: string;
+    birthYear: number;
+    birthMonth: number;
+    sessionYear: number;
+    specialities: string[];
+    options: string[];
+    consentedAt: Date | null;
+  } | null;
+  /** For an account opened under 15: the record of the parent's consent. */
+  parent: { email: string; consentedAt: Date | null } | null;
+  learningEvents: {
+    at: Date;
+    kind: LearningEvent["kind"];
+    itemId: string;
+    /** The question, or the title of a chain, as it was served. */
+    question: string;
+    version: number;
+    correct: boolean;
+    confidence: Confidence | null;
+    hintLevel: number;
+    solutionRevealed: boolean;
+    assisted: boolean;
+    selfGraded: boolean;
+    durationMs: number;
+    answer: ExportedAnswer;
+  }[];
+  errorLog: {
+    at: Date;
+    itemId: string;
+    question: string;
+    type: ErrorType;
+    /** True when the student picked the type themselves. */
+    chosen: boolean;
+  }[];
+  sessions: {
+    startedAt: Date;
+    endedAt: Date | null;
+    abandonedAt: Date | null;
+    reflection: { hardest: string; next: string | null; at: Date } | null;
+  }[];
+  /** Messages are removed 90 days after they are written. */
+  tutorConversations: {
+    startedAt: Date;
+    messages: {
+      at: Date;
+      role: "student" | "tutor";
+      content: string;
+      /** The student's report of a reply. */
+      report: { kind: "wrong" | "harmful"; reason: string; at: Date } | null;
+    }[];
+  }[];
+  checkpoints: {
+    week: string;
+    startedAt: Date;
+    /** Null, like the score, while it is open. */
+    closedAt: Date | null;
+    correct: number | null;
+    total: number | null;
+  }[];
+  itemFlags: { at: Date; itemId: string; question: string; reason: string }[];
+  reviewSchedule: {
+    itemId: string;
+    question: string;
+    dueAt: Date;
+    lastReviewAt: Date;
+    reviews: number;
+    lapses: number;
+  }[];
+  exercisesInProgress: {
+    kind: "question" | "chain";
+    startedAt: Date;
+    itemId: string;
+    question: string;
+    confidence: Confidence | null;
+    hintLevel: number;
+  }[];
+  usage: {
+    tutorMessages: { day: string; messages: number }[];
+    detailedFeedbacks: { week: string; feedbacks: number }[];
+  };
 };
 
 /** A checkpoint that is over, and its score. */
@@ -2260,5 +2400,6 @@ export function createApp(deps: AppDeps): App {
     ...usageOperations(deps),
     ...distressOperations(deps),
     ...checkpointOperations(deps),
+    ...accountDataOperations(deps),
   };
 }
