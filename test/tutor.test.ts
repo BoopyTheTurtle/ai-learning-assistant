@@ -184,6 +184,8 @@ beforeEach(async () => {
   admin = await signIn(t, ADMIN);
   reviewer = await signIn(t, REVIEWER);
   await t.app.setRole(admin, REVIEWER, "reviewer");
+  // The tutor is off until an admin sets the monthly spend ceiling.
+  await t.app.setUsageSettings(admin, { monthlyCeilingEuros: 100 });
   programmeId = await publish(programme());
   student = await newStudent("lea@example.test");
 });
@@ -219,6 +221,7 @@ describe("asking the tutor", () => {
           flagged: false,
           at: expect.any(Date),
         },
+        remaining: 29,
       },
     });
   });

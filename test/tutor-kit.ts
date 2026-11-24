@@ -150,13 +150,20 @@ export type TutorKit = Awaited<ReturnType<typeof tutorKit>>;
 
 /**
  * A fresh application with an admin, a reviewer, the programme signed off,
- * and one student, "lea@example.test", who follows it.
+ * the monthly spend ceiling set (100 euros unless told otherwise), and one
+ * student, "lea@example.test", who follows the programme.
  */
-export async function tutorKit() {
+export async function tutorKit(options: { ceilingEuros?: number | null } = {}) {
   const t: TestApp = await createTestApp({ firstAdminEmail: ADMIN });
   const admin = await signIn(t, ADMIN);
   const reviewer = await signIn(t, REVIEWER);
   await t.app.setRole(admin, REVIEWER, "reviewer");
+  // The tutor is off until an admin sets the monthly spend ceiling.
+  const ceilingEuros = options.ceilingEuros === undefined ? 100 : options.ceilingEuros;
+  if (ceilingEuros !== null) {
+    const set = await t.app.setUsageSettings(admin, { monthlyCeilingEuros: ceilingEuros });
+    if (!set.ok) throw new Error(`Ceiling refused: ${set.reason}`);
+  }
 
   async function publish(document: Record<string, unknown>): Promise<string> {
     const loaded = await t.app.loadProgramme(admin, document);
@@ -232,6 +239,7 @@ export async function tutorKit() {
     reviewer,
     student,
     programmeId,
+    profile,
     publish,
     newStudent,
     approved,

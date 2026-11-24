@@ -4,8 +4,17 @@ import type { Role, SetRoleResult } from "../../server/app.ts";
 import { getApp } from "../../server/runtime.ts";
 import { setReviewSettings, setRole } from "../actions.ts";
 import { readSessionToken } from "../session.ts";
+import { UsagePanel } from "./usage.tsx";
 
-type Refusal = Extract<SetRoleResult, { ok: false }>["reason"] | "invalid-window";
+type Refusal =
+  | Extract<SetRoleResult, { ok: false }>["reason"]
+  | "invalid-window"
+  | "invalid-tutor-cap"
+  | "invalid-essay-cap"
+  | "invalid-grand-oral-cap"
+  | "invalid-ceiling"
+  | "nothing-to-change"
+  | "not-waiting";
 
 const errors: Partial<Record<Refusal, string>> = {
   "unknown-account":
@@ -13,6 +22,16 @@ const errors: Partial<Record<Refusal, string>> = {
   "last-admin": "Impossible : c'est le dernier administrateur.",
   "invalid-role": "Ce rôle n'existe pas.",
   "invalid-window": "La fenêtre finale doit compter de 1 à 120 jours entiers.",
+  "invalid-tutor-cap":
+    "Rien n'a été enregistré : le nombre de messages au tuteur par jour doit être un entier de 1 à 200.",
+  "invalid-essay-cap":
+    "Rien n'a été enregistré : le nombre de corrections par semaine doit être un entier de 0 à 50.",
+  "invalid-grand-oral-cap":
+    "Rien n'a été enregistré : le nombre de simulations par semaine doit être un entier de 0 à 50.",
+  "invalid-ceiling":
+    "Rien n'a été enregistré : le plafond mensuel doit aller de 0,01 à 100 000 euros, avec deux décimales au plus.",
+  "nothing-to-change": "Rien n'a été enregistré : aucune limite n'a été indiquée.",
+  "not-waiting": "Ce compte n'est pas sur la liste d'attente.",
 };
 
 const roleLabels: Record<Role, string> = {
@@ -30,17 +49,27 @@ const dateTime = new Intl.DateTimeFormat("fr-FR", {
 export default async function Admin({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; done?: string; window?: string }>;
+  searchParams: Promise<{
+    error?: string;
+    done?: string;
+    window?: string;
+    usage?: string;
+    admitted?: string;
+  }>;
 }) {
   const session = await readSessionToken();
-  const [staff, history, reviews] = await Promise.all([
+  const [staff, history, reviews, usage, waitlist] = await Promise.all([
     getApp().listStaff(session),
     getApp().roleHistory(session),
     getApp().reviewSettings(session),
+    getApp().usageSettings(session),
+    getApp().waitlist(session),
   ]);
-  if (!staff.ok || !history.ok || !reviews.ok) redirect("/");
+  if (!staff.ok || !history.ok || !reviews.ok || !usage.ok || !waitlist.ok) redirect("/");
 
-  const { error, done, window: windowSaved } = await searchParams;
+  const { error, done, window: windowSaved, usage: usageSaved, admitted } = await searchParams;
+  // A count, never text from the address.
+  const admittedCount = admitted !== undefined && /^[0-9]{1,6}$/.test(admitted) ? Number(admitted) : null;
   const message = error ? errors[error as Refusal] : undefined;
 
   return (
@@ -48,6 +77,16 @@ export default async function Admin({
       <h1>Administration</h1>
       {done && <p role="status">Le rôle est enregistré.</p>}
       {windowSaved === "saved" && <p role="status">La fenêtre finale est enregistrée.</p>}
+      {usageSaved === "saved" && <p role="status">Les limites du tuteur sont enregistrées.</p>}
+      {admittedCount !== null && (
+        <p role="status">
+          {admittedCount === 0
+            ? "Personne n'attendait."
+            : admittedCount === 1
+              ? "1 compte admis : l'élève est prévenu par e-mail."
+              : `${admittedCount} comptes admis : les élèves sont prévenus par e-mail.`}
+        </p>
+      )}
       {message && (
         <p className="error" role="alert">
           {message}
@@ -104,6 +143,8 @@ export default async function Admin({
         </div>
         <button type="submit">Modifier la fenêtre</button>
       </form>
+
+      <UsagePanel usage={usage} waitlist={waitlist} />
 
       <h2>Historique</h2>
       <ul>

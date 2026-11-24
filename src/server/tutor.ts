@@ -39,6 +39,7 @@ import {
   type Header,
 } from "./tutor-prompt.ts";
 import { retrieve, type Candidate } from "./tutor-retrieval.ts";
+import { budgetAt, reserveTutorMessage } from "./usage.ts";
 
 type TutorOperations = Pick<
   App,
@@ -324,6 +325,13 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       const message = tutorMessage(input.message);
       if (message === null) return { ok: false, reason: "invalid-message" };
 
+      // The budget comes before everything that costs: with no ceiling set
+      // the tutor is off, and at the ceiling it is paused, for everyone.
+      const { tutor } = await budgetAt(sql, clock.now());
+      if (tutor !== "on") {
+        return { ok: false, reason: tutor === "off" ? "tutor-off" : "tutor-paused" };
+      }
+
       const followed = (await versionsFollowed(sql, student.profile, clock.now())).map(
         (version) => version.id,
       );
@@ -360,6 +368,11 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             : { chainAttemptId: exercise.id },
         );
       }
+
+      // The message is counted against the student's day now, before any
+      // call to the model; it is given back if no reply comes of it.
+      const counted = await reserveTutorMessage(sql, student.id, clock.now());
+      if (!counted) return { ok: false, reason: "daily-cap" };
 
       // The exchange so far, for the model, and the notions it has cited.
       const earlier = conversation
@@ -440,7 +453,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
                 callId: null,
                 hintLevel: 0,
               });
-              return { ok: true, ...stored };
+              return { ok: true, ...stored, remaining: counted.remaining };
             }
             if (moved) {
               level = moved.help.level;
@@ -558,12 +571,22 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             callId: outcome.callId,
             hintLevel: level,
           });
-          return { ok: true, ...stored };
+          return { ok: true, ...stored, remaining: counted.remaining };
         } finally {
           out.close();
         }
       };
-      const done = run();
+      // A message that got no reply, whatever the cause, is not counted.
+      const done = run().then(
+        async (outcome) => {
+          if (!outcome.ok) await counted.release();
+          return outcome;
+        },
+        async (error: unknown) => {
+          await counted.release();
+          throw error;
+        },
+      );
       // A caller that only reads the stream must not crash the process.
       done.catch(() => {});
       return { ok: true, stream: out.stream, done };

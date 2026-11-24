@@ -22,6 +22,7 @@ import { roleOperations } from "./roles.ts";
 import { signInOperations } from "./sign-in.ts";
 import { todayOperations } from "./today.ts";
 import { tutorOperations } from "./tutor.ts";
+import { usageOperations } from "./usage.ts";
 
 export type AppDeps = {
   sql: Sql;
@@ -821,7 +822,106 @@ export type App = {
   modelCalls(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; calls: ModelCall[] } | AdminRefusal>;
+
+  /**
+   * Admin only. The usage caps, the monthly ceiling, and where the month's
+   * AI spend stands against it. Spend is the sum of what the model gateway
+   * metered since the month began in Paris.
+   */
+  usageSettings(sessionToken: string | undefined): Promise<
+    | {
+        ok: true;
+        limits: UsageLimits;
+        spend: {
+          /** The month in Paris, `YYYY-MM`. */
+          month: string;
+          spentMicroEur: number;
+          /** Null while no ceiling is set. */
+          ceilingMicroEur: number | null;
+          /** Spend over ceiling; 1 and above once it is reached. */
+          share: number | null;
+          tutor: TutorSwitch;
+          /** True from 80% of the ceiling: new accounts join the waitlist. */
+          waitlisting: boolean;
+        };
+      }
+    | AdminRefusal
+  >;
+  /**
+   * Admin only. Changes the fields named, and only those: tutor messages a
+   * day from 1 to 200, each weekly cap from 0 to 50, the ceiling from 0.01
+   * to 100 000 euros in whole cents, or null to unset it. Takes effect at
+   * once; a change with one bad field changes nothing.
+   */
+  setUsageSettings(
+    sessionToken: string | undefined,
+    change: Partial<UsageLimits>,
+  ): Promise<
+    | { ok: true }
+    | AdminRefusal
+    | {
+        ok: false;
+        reason:
+          | "invalid-tutor-cap"
+          | "invalid-essay-cap"
+          | "invalid-grand-oral-cap"
+          | "invalid-ceiling"
+          | "nothing-to-change";
+      }
+  >;
+  /**
+   * How many tutor messages the student may still send today (Paris time),
+   * and whether the tutor answers at all.
+   */
+  tutorAllowance(
+    sessionToken: string | undefined,
+  ): Promise<
+    | { ok: true; perDay: number; remaining: number; tutor: TutorSwitch }
+    | StudentRefusal
+  >;
+  /** Admin only. The accounts waiting for a place, the oldest first. */
+  waitlist(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; accounts: { email: string; since: Date }[] } | AdminRefusal>;
+  /**
+   * Admin only. Admits one waitlisted account, by its address, or all of
+   * them. Each admitted student is told by email and can then sign up.
+   */
+  admitWaitlisted(
+    sessionToken: string | undefined,
+    who: { email: string } | { all: true },
+  ): Promise<
+    | { ok: true; admitted: number }
+    | AdminRefusal
+    /** No account with that address is waiting. */
+    | { ok: false; reason: "not-found" }
+  >;
 };
+
+/** The usage caps an admin tunes, and the monthly spend ceiling. */
+export type UsageLimits = {
+  /** Tutor messages a student may send in one day, Paris time. */
+  tutorMessagesPerDay: number;
+  /**
+   * Essay or long-answer feedbacks per student per week. Stored and shown;
+   * enforced when that feature exists.
+   */
+  essayFeedbackPerWeek: number;
+  /** Grand oral simulations per student per week. Stored and shown likewise. */
+  grandOralPerWeek: number;
+  /**
+   * The most the AI may cost in one calendar month, in euros with at most
+   * two decimals. Null until an admin sets it: the tutor is off until then.
+   */
+  monthlyCeilingEuros: number | null;
+};
+
+/**
+ * - `on`: the tutor answers.
+ * - `off`: no monthly ceiling is set yet.
+ * - `paused`: the month's spend has reached the ceiling.
+ */
+export type TutorSwitch = "on" | "off" | "paused";
 
 export type AskTutorResult =
   | {
@@ -837,11 +937,23 @@ export type AskTutorResult =
       reason:
         | "invalid-message"
         /** The conversation or the exercise is not one of the caller's. */
-        | "not-found";
+        | "not-found"
+        /** No monthly spend ceiling is set yet: the tutor is off for everyone. */
+        | "tutor-off"
+        /** The month's spend has reached the ceiling: chat is paused for everyone. */
+        | "tutor-paused"
+        /** The student has sent today's last message; refused before any model call. */
+        | "daily-cap";
     };
 
 export type TutorOutcome =
-  | { ok: true; conversationId: string; reply: TutorReply }
+  | {
+      ok: true;
+      conversationId: string;
+      reply: TutorReply;
+      /** How many messages the student may still send today (Paris time). */
+      remaining: number;
+    }
   /** The model gave no whole reply: nothing was stored. */
   | { ok: false; reason: "tutor-unavailable" };
 
@@ -1695,8 +1807,11 @@ export type RoleChange = {
  * - `awaiting-parent`: under 15 at sign-up; locked until a parent confirms.
  * - `active`: may use the app. Reviewers and admins are always active:
  *   they need no student profile.
+ * - `waitlisted`: the account was created while the month's AI spend stood
+ *   at 80% of the ceiling or more. It can do nothing until an admin admits
+ *   it; it then goes on to `needs-profile`.
  */
-export type AccountStatus = "needs-profile" | "awaiting-parent" | "active";
+export type AccountStatus = "needs-profile" | "awaiting-parent" | "active" | "waitlisted";
 
 export type Account = {
   id: string;
@@ -1741,6 +1856,8 @@ export type CompleteProfileResult =
       reason:
         | "not-signed-in"
         | "already-complete"
+        /** The account waits for a place: it cannot sign up yet. */
+        | "waitlisted"
         | "invalid-display-name"
         | "invalid-birth-date"
         | "invalid-session-year"
@@ -1792,5 +1909,6 @@ export function createApp(deps: AppDeps): App {
     ...reviewOperations(deps),
     ...todayOperations(deps),
     ...tutorOperations(deps),
+    ...usageOperations(deps),
   };
 }

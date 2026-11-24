@@ -135,6 +135,7 @@ export function profileOperations({
     async completeProfile(sessionToken, input) {
       const account = await accountForSession(sql, clock, sessionToken);
       if (!account) return { ok: false, reason: "not-signed-in" };
+      if (account.status === "waitlisted") return { ok: false, reason: "waitlisted" };
       if (account.status !== "needs-profile") {
         return { ok: false, reason: "already-complete" };
       }

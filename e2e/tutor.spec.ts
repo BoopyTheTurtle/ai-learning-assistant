@@ -87,6 +87,15 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
   await page.getByLabel("Adresse e-mail du compte").fill(teacher);
   await page.getByRole("button", { name: "Enregistrer" }).click();
   await expect(page.getByText("Le rôle est enregistré")).toBeVisible();
+  // The tutor is closed until an admin sets the monthly spend ceiling. The
+  // scripted model costs nothing, so this ceiling is never approached.
+  await page.getByLabel("Plafond mensuel de dépense d'IA, en euros").fill("1000");
+  await page.getByLabel("Messages au tuteur par élève et par jour (1 à 200)").fill("30");
+  await page.getByRole("button", { name: "Valider les limites" }).click();
+  await expect(page.getByText("Les limites du tuteur sont enregistrées.")).toBeVisible();
+  await expect(page.getByText("Le tuteur répond.")).toBeVisible();
+  await expect(page.getByText(/Dépense d'IA du mois/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Liste d'attente" })).toBeVisible();
   await page.goto("/review/programmes");
   await page
     .getByLabel("Fichier du programme")
@@ -131,6 +140,9 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
   await studentPage.getByRole("link", { name: "Tuteur" }).click();
   await expect(studentPage.getByRole("heading", { name: "Tuteur", level: 1 })).toBeVisible();
   await noOverflow(studentPage);
+  await expect(
+    studentPage.getByText("Il te reste 30 messages au tuteur aujourd'hui, sur 30."),
+  ).toBeVisible();
   const field = studentPage.getByLabel("Ton message");
   const send = studentPage.getByRole("button", { name: "Envoyer", exact: true });
   await field.fill("Pourquoi les océans sont-ils un enjeu de puissance ?");
@@ -148,6 +160,10 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
     /Pourquoi les océans sont-ils un enjeu de puissance \?/,
   );
   await expect(field).toHaveValue("");
+  // The count of the day follows.
+  await expect(
+    studentPage.getByText("Il te reste 29 messages au tuteur aujourd'hui, sur 30."),
+  ).toBeVisible();
   await noOverflow(studentPage);
 
   // The student reports the first reply.

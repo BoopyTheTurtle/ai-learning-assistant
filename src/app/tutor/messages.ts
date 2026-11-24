@@ -11,6 +11,12 @@ export const tutorErrors: Record<TutorRefusal, string> = {
   "invalid-message": "Écris ton message : 1 caractère au moins, 2000 au plus.",
   "not-found":
     "Cette conversation ou cet exercice n'est plus disponible. Recommence depuis ton exercice.",
+  "tutor-off":
+    "Le tuteur n'est pas encore ouvert. Tes exercices, tes révisions et ta séance du jour fonctionnent normalement.",
+  "tutor-paused":
+    "Le tuteur est en pause jusqu'au mois prochain : le budget du mois est atteint. Tes exercices, tes révisions et ta séance du jour fonctionnent normalement.",
+  "daily-cap":
+    "Tu as envoyé tous tes messages au tuteur pour aujourd'hui. Le compteur repart à minuit. Tes exercices et tes révisions restent ouverts.",
   "tutor-unavailable":
     "Le tuteur ne répond pas pour le moment. Ton message n'est pas enregistré : réessaie dans un instant. Tes exercices et tes révisions fonctionnent normalement.",
 };

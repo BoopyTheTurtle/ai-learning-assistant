@@ -1,0 +1,284 @@
+import type { Sql, TransactionSql } from "postgres";
+import { activeStudent } from "./accounts.ts";
+import type { App, AppDeps, TutorSwitch, UsageLimits } from "./app.ts";
+import { parisDay, parisMidnight } from "./paris.ts";
+import type { EmailMessage } from "./ports.ts";
+import { isRecord } from "./programme.ts";
+import { staffFor } from "./roles.ts";
+import { normaliseEmail } from "./tokens.ts";
+
+// Usage caps and the monthly spend ceiling: what keeps the association's
+// bill bounded. The caps and the ceiling are settings an admin tunes; the
+// month's spend is read from what the model gateway metered.
+
+type UsageOperations = Pick<
+  App,
+  "usageSettings" | "setUsageSettings" | "tutorAllowance" | "waitlist" | "admitWaitlisted"
+>;
+
+/** The `setting` row that holds the caps and the ceiling. */
+export const USAGE_SETTINGS = "usage-limits";
+
+/**
+ * The defaults of the spec. The ceiling has none: it is "set by you before
+ * the alpha", and until an admin sets it the tutor is off.
+ */
+export const DEFAULT_LIMITS: UsageLimits = {
+  tutorMessagesPerDay: 30,
+  essayFeedbackPerWeek: 3,
+  grandOralPerWeek: 2,
+  monthlyCeilingEuros: null,
+};
+
+const MAX_TUTOR_CAP = 200;
+const MAX_WEEKLY_CAP = 50;
+const MAX_CEILING_EUROS = 100_000;
+
+/** The share of the ceiling from which new sign-ups wait, in percent. */
+const WAITLIST_AT_PERCENT = 80;
+
+const isCount = (value: unknown, min: number, max: number): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
+
+/** Whole cents, from one cent to the maximum; or null for "not set". */
+const isCeiling = (value: unknown): value is number | null =>
+  value === null ||
+  (typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0.01 &&
+    value <= MAX_CEILING_EUROS &&
+    Math.abs(value * 100 - Math.round(value * 100)) < 1e-6);
+
+/** The caps and the ceiling as they stand: the stored ones over the defaults. */
+export async function usageLimits(sql: Sql | TransactionSql): Promise<UsageLimits> {
+  const [row] = await sql<{ value: Partial<UsageLimits> }[]>`
+    select value from setting where key = ${USAGE_SETTINGS}
+  `;
+  const stored = row?.value ?? {};
+  // Read field by field: a value that would not pass today's validation
+  // falls back to its default.
+  return {
+    tutorMessagesPerDay: isCount(stored.tutorMessagesPerDay, 1, MAX_TUTOR_CAP)
+      ? stored.tutorMessagesPerDay
+      : DEFAULT_LIMITS.tutorMessagesPerDay,
+    essayFeedbackPerWeek: isCount(stored.essayFeedbackPerWeek, 0, MAX_WEEKLY_CAP)
+      ? stored.essayFeedbackPerWeek
+      : DEFAULT_LIMITS.essayFeedbackPerWeek,
+    grandOralPerWeek: isCount(stored.grandOralPerWeek, 0, MAX_WEEKLY_CAP)
+      ? stored.grandOralPerWeek
+      : DEFAULT_LIMITS.grandOralPerWeek,
+    monthlyCeilingEuros:
+      stored.monthlyCeilingEuros !== undefined && isCeiling(stored.monthlyCeilingEuros)
+        ? stored.monthlyCeilingEuros
+        : null,
+  };
+}
+
+export type Budget = {
+  /** The month in Paris, `YYYY-MM`. */
+  month: string;
+  spentMicroEur: number;
+  ceilingMicroEur: number | null;
+  tutor: TutorSwitch;
+  /** True from 80% of the ceiling: accounts created now join the waitlist. */
+  waitlisting: boolean;
+};
+
+/**
+ * Where the month stands against the ceiling. The month is the calendar
+ * month in Paris at `now`; a new month starts from nothing. Compared in
+ * whole millionths of a euro, so that 80% and 100% are exact.
+ */
+export async function budgetAt(sql: Sql | TransactionSql, now: Date): Promise<Budget> {
+  const month = parisDay(now).slice(0, 7);
+  const { monthlyCeilingEuros } = await usageLimits(sql);
+  const [row] = await sql<{ spent: string }[]>`
+    select coalesce(sum(cost_micro_eur), 0)::text as spent from model_call
+    where created_at >= ${parisMidnight(`${month}-01`)}
+  `;
+  const spentMicroEur = Number(row!.spent);
+  if (monthlyCeilingEuros === null) {
+    return { month, spentMicroEur, ceilingMicroEur: null, tutor: "off", waitlisting: false };
+  }
+  const ceilingMicroEur = Math.round(monthlyCeilingEuros * 100) * 10_000;
+  return {
+    month,
+    spentMicroEur,
+    ceilingMicroEur,
+    tutor: spentMicroEur >= ceilingMicroEur ? "paused" : "on",
+    waitlisting: spentMicroEur * 100 >= ceilingMicroEur * WAITLIST_AT_PERCENT,
+  };
+}
+
+/**
+ * Counts one tutor message against the student's day, unless the day is
+ * full: null then. One conditional statement, so that of two messages sent
+ * at once only one can be the last allowed. Returns how many remain.
+ */
+export async function reserveTutorMessage(
+  sql: Sql,
+  accountId: string,
+  now: Date,
+): Promise<{ remaining: number; release: () => Promise<void> } | null> {
+  const day = parisDay(now);
+  const { tutorMessagesPerDay: cap } = await usageLimits(sql);
+  const [row] = await sql<{ messages: number }[]>`
+    insert into tutor_usage (account_id, day, messages)
+    values (${accountId}, ${day}, 1)
+    on conflict (account_id, day) do update
+    set messages = tutor_usage.messages + 1
+    where tutor_usage.messages < ${cap}
+    returning messages
+  `;
+  if (!row) return null;
+  return {
+    remaining: Math.max(cap - row.messages, 0),
+    // For a message that got no reply: it is not counted after all.
+    release: async () => {
+      await sql`
+        update tutor_usage set messages = messages - 1
+        where account_id = ${accountId} and day = ${day} and messages > 0
+      `;
+    },
+  };
+}
+
+/** How many messages the student may still send today. */
+async function remainingToday(sql: Sql, accountId: string, now: Date) {
+  const { tutorMessagesPerDay: perDay } = await usageLimits(sql);
+  const [row] = await sql<{ messages: number }[]>`
+    select messages from tutor_usage
+    where account_id = ${accountId} and day = ${parisDay(now)}
+  `;
+  return { perDay, remaining: Math.max(perDay - (row?.messages ?? 0), 0) };
+}
+
+const admissionMessage = (to: string, baseUrl: string): EmailMessage => ({
+  to,
+  subject: "Ta place est ouverte",
+  text: `Bonjour,\n\nUne place s'est libérée : ton compte est ouvert. Connecte-toi pour créer ton profil et commencer à réviser :\n${baseUrl}\n\nMerci d'avoir attendu.\n`,
+});
+
+export function usageOperations({ sql, clock, email, baseUrl }: AppDeps): UsageOperations {
+  return {
+    async usageSettings(sessionToken) {
+      const admin = await staffFor({ sql, clock }, sessionToken, "admin");
+      if (typeof admin === "string") return { ok: false, reason: admin };
+      const budget = await budgetAt(sql, clock.now());
+      return {
+        ok: true,
+        limits: await usageLimits(sql),
+        spend: {
+          month: budget.month,
+          spentMicroEur: budget.spentMicroEur,
+          ceilingMicroEur: budget.ceilingMicroEur,
+          share:
+            budget.ceilingMicroEur === null
+              ? null
+              : budget.spentMicroEur / budget.ceilingMicroEur,
+          tutor: budget.tutor,
+          waitlisting: budget.waitlisting,
+        },
+      };
+    },
+
+    async setUsageSettings(sessionToken, change) {
+      const admin = await staffFor({ sql, clock }, sessionToken, "admin");
+      if (typeof admin === "string") return { ok: false, reason: admin };
+      if (!isRecord(change)) return { ok: false, reason: "nothing-to-change" };
+      // Only the fields named change; each is checked before anything is
+      // written, so a change with one bad field changes nothing.
+      const next: Partial<UsageLimits> = {};
+      if (change.tutorMessagesPerDay !== undefined) {
+        if (!isCount(change.tutorMessagesPerDay, 1, MAX_TUTOR_CAP)) {
+          return { ok: false, reason: "invalid-tutor-cap" };
+        }
+        next.tutorMessagesPerDay = change.tutorMessagesPerDay;
+      }
+      if (change.essayFeedbackPerWeek !== undefined) {
+        if (!isCount(change.essayFeedbackPerWeek, 0, MAX_WEEKLY_CAP)) {
+          return { ok: false, reason: "invalid-essay-cap" };
+        }
+        next.essayFeedbackPerWeek = change.essayFeedbackPerWeek;
+      }
+      if (change.grandOralPerWeek !== undefined) {
+        if (!isCount(change.grandOralPerWeek, 0, MAX_WEEKLY_CAP)) {
+          return { ok: false, reason: "invalid-grand-oral-cap" };
+        }
+        next.grandOralPerWeek = change.grandOralPerWeek;
+      }
+      if (change.monthlyCeilingEuros !== undefined) {
+        if (!isCeiling(change.monthlyCeilingEuros)) {
+          return { ok: false, reason: "invalid-ceiling" };
+        }
+        next.monthlyCeilingEuros = change.monthlyCeilingEuros;
+      }
+      if (Object.keys(next).length === 0) return { ok: false, reason: "nothing-to-change" };
+      // Merged in one statement: two admins changing different fields at
+      // once both keep their change.
+      await sql`
+        insert into setting (key, value, updated_by, updated_by_email, updated_at)
+        values (${USAGE_SETTINGS}, ${sql.json(next)}, ${admin.id}, ${admin.email},
+          ${clock.now()})
+        on conflict (key) do update
+        set value = setting.value || excluded.value,
+          updated_by = excluded.updated_by,
+          updated_by_email = excluded.updated_by_email,
+          updated_at = excluded.updated_at
+      `;
+      return { ok: true };
+    },
+
+    async tutorAllowance(sessionToken) {
+      const student = await activeStudent(sql, clock, sessionToken);
+      if (typeof student === "string") return { ok: false, reason: student };
+      const now = clock.now();
+      const [{ tutor }, allowance] = await Promise.all([
+        budgetAt(sql, now),
+        remainingToday(sql, student.id, now),
+      ]);
+      return { ok: true, ...allowance, tutor };
+    },
+
+    async waitlist(sessionToken) {
+      const admin = await staffFor({ sql, clock }, sessionToken, "admin");
+      if (typeof admin === "string") return { ok: false, reason: admin };
+      // Staff never wait: a waitlisted account given a role has left the list.
+      const rows = await sql<{ email: string; waitlisted_at: Date }[]>`
+        select email, waitlisted_at from account
+        where waitlisted_at is not null and admitted_at is null and role = 'student'
+        order by waitlisted_at, email
+      `;
+      return {
+        ok: true,
+        accounts: rows.map((row) => ({ email: row.email, since: row.waitlisted_at })),
+      };
+    },
+
+    async admitWaitlisted(sessionToken, who) {
+      const admin = await staffFor({ sql, clock }, sessionToken, "admin");
+      if (typeof admin === "string") return { ok: false, reason: admin };
+      // Untrusted: read as a plain record, whatever its declared type.
+      const request: unknown = who;
+      const all = isRecord(request) && request.all === true;
+      const address =
+        isRecord(request) && typeof request.email === "string"
+          ? normaliseEmail(request.email)
+          : null;
+      if (!all && !address) return { ok: false, reason: "not-found" };
+      // Conditional: of two admissions sent at once, each account is
+      // admitted, and written to, once.
+      const admitted = await sql<{ email: string }[]>`
+        update account
+        set admitted_at = ${clock.now()}, admitted_by_email = ${admin.email}
+        where waitlisted_at is not null and admitted_at is null and role = 'student'
+          ${all ? sql`` : sql`and email = ${address}`}
+        returning email
+      `;
+      if (!all && admitted.length === 0) return { ok: false, reason: "not-found" };
+      // After the update has committed.
+      for (const row of admitted) await email.send(admissionMessage(row.email, baseUrl));
+      return { ok: true, admitted: admitted.length };
+    },
+  };
+}

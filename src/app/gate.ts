@@ -6,6 +6,7 @@ const homeOf: Record<AccountStatus, string> = {
   "needs-profile": "/onboarding",
   "awaiting-parent": "/locked",
   active: "/",
+  waitlisted: "/waitlist",
 };
 
 /**

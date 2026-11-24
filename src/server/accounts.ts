@@ -40,10 +40,14 @@ type AccountRow = {
   options: Option[] | null;
   parent_email: string | null;
   parent_confirmed_at: Date | null;
+  waitlisted_at: Date | null;
+  admitted_at: Date | null;
 };
 
 function statusOf(row: AccountRow, now: Date): AccountStatus {
   if (row.role !== "student") return "active";
+  // Before anything else: a waitlisted account cannot even sign up.
+  if (row.waitlisted_at !== null && row.admitted_at === null) return "waitlisted";
   if (row.display_name === null) return "needs-profile";
   const awaitsParent =
     row.parent_email !== null &&
@@ -80,7 +84,8 @@ export async function accountForSession(
     select account.id, account.email, account.role, account.display_name,
       account.birth_year, account.birth_month,
       account.session_year, account.specialities, account.options,
-      account.parent_email, account.parent_confirmed_at
+      account.parent_email, account.parent_confirmed_at,
+      account.waitlisted_at, account.admitted_at
     from session
     join account on account.id = session.account_id
     where session.token_hash = ${hashOf(sessionToken)}

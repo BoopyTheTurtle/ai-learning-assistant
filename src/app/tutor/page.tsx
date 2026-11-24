@@ -6,7 +6,7 @@ import { getApp } from "../../server/runtime.ts";
 import { Maths } from "../maths.tsx";
 import { readSessionToken } from "../session.ts";
 import { TutorChat } from "./chat.tsx";
-import { isTutorRefusal } from "./messages.ts";
+import { isTutorRefusal, tutorErrors, type TutorRefusal } from "./messages.ts";
 import { ReplyFlagForm } from "./reply-flag.tsx";
 
 export const metadata: Metadata = { title: "Tuteur · Assistant Terminale" };
@@ -123,6 +123,18 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
     backHref = `/chain/${encodeURIComponent(found.chain.item.id)}?attempt=${encodeURIComponent(chainAttemptId)}`;
   }
 
+  // Whether the tutor answers at all, and how many messages are left today.
+  const allowance = await app.tutorAllowance(session);
+  if (!allowance.ok) redirect(allowance.reason === "not-signed-in" ? "/sign-in" : "/");
+  const closed: TutorRefusal | null =
+    allowance.tutor === "off"
+      ? "tutor-off"
+      : allowance.tutor === "paused"
+        ? "tutor-paused"
+        : allowance.remaining === 0
+          ? "daily-cap"
+          : null;
+
   const messages = conversation?.messages ?? [];
   return (
     <>
@@ -157,7 +169,19 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
         <Message key={message.id} message={message} />
       ))}
 
-      <TutorChat
+      {closed ? (
+        <p role="status" className="countdown">
+          {tutorErrors[closed]}
+        </p>
+      ) : (
+        <p className="muted" id="tutor-allowance">
+          {allowance.remaining === 1
+            ? `Il te reste 1 message au tuteur aujourd'hui, sur ${allowance.perDay}.`
+            : `Il te reste ${allowance.remaining} messages au tuteur aujourd'hui, sur ${allowance.perDay}.`}
+        </p>
+      )}
+
+      {!closed && <TutorChat
         conversationId={conversation?.id ?? null}
         attemptId={attemptId}
         chainAttemptId={chainAttemptId}
@@ -167,7 +191,7 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
         }}
         messageCount={messages.length}
         error={isTutorRefusal(query.error) ? query.error : null}
-      />
+      />}
 
       {conversation && statement === null && (
         <p>

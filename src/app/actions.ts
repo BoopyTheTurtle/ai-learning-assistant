@@ -632,3 +632,30 @@ export async function resolveTutorFlag(form: FormData): Promise<void> {
   if (!result.ok && result.reason !== "not-found") redirect("/");
   redirect("/review/tutor?done=1");
 }
+
+/** Saves the usage caps and the monthly spend ceiling. An empty ceiling unsets it. */
+export async function setUsageSettings(form: FormData): Promise<void> {
+  const ceiling = String(form.get("monthlyCeilingEuros") ?? "").trim();
+  const result = await getApp().setUsageSettings(await readSessionToken(), {
+    tutorMessagesPerDay: Number(form.get("tutorMessagesPerDay")),
+    essayFeedbackPerWeek: Number(form.get("essayFeedbackPerWeek")),
+    grandOralPerWeek: Number(form.get("grandOralPerWeek")),
+    monthlyCeilingEuros: ceiling === "" ? null : Number(ceiling.replace(",", ".")),
+  });
+  if (result.ok) redirect("/admin?usage=saved");
+  redirect(
+    result.reason === "forbidden" || result.reason === "not-signed-in"
+      ? "/"
+      : `/admin?error=${result.reason}`,
+  );
+}
+
+/** Admits one waitlisted account, or all of them. */
+export async function admitWaitlisted(form: FormData): Promise<void> {
+  const result = await getApp().admitWaitlisted(
+    await readSessionToken(),
+    form.get("all") ? { all: true } : { email: String(form.get("email") ?? "") },
+  );
+  if (result.ok) redirect(`/admin?admitted=${result.admitted}`);
+  redirect(result.reason === "not-found" ? "/admin?error=not-waiting" : "/");
+}

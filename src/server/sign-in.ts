@@ -2,6 +2,7 @@ import { accountForSession } from "./accounts.ts";
 import type { App, AppDeps, SignInResult } from "./app.ts";
 import { recordRole } from "./roles.ts";
 import { hashOf, newToken, normaliseEmail } from "./tokens.ts";
+import { budgetAt } from "./usage.ts";
 
 export const LINK_LIFETIME_MINUTES = 15;
 const LINK_LIFETIME_MS = LINK_LIFETIME_MINUTES * 60_000;
@@ -63,12 +64,25 @@ export function signInOperations({
           return { ok: false, reason: refused.used ? "used" : "expired" };
         }
 
-        const [account] = await tx<{ id: string }[]>`
+        // `xmax` is 0 on a row this statement inserted: the account is new.
+        const [account] = await tx<{ id: string; created: boolean }[]>`
           insert into account (email, created_at)
           values (${link.email}, ${now})
           on conflict (email) do update set email = excluded.email
-          returning id
+          returning id, (xmax = 0) as created
         `;
+        // A new account joins the waitlist while the month's AI spend stands
+        // at 80% of the ceiling or more. Accounts that exist are never put
+        // on it, and neither is the configured first admin.
+        if (
+          account!.created &&
+          link.email !== firstAdmin &&
+          (await budgetAt(tx, now)).waitlisting
+        ) {
+          await tx`
+            update account set waitlisted_at = ${now} where id = ${account!.id}
+          `;
+        }
         if (link.email === firstAdmin) {
           // The upsert above holds this account's row lock, so two sign-ins
           // by the configured address cannot both see "no admin".

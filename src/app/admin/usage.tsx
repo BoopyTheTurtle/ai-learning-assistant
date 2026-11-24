@@ -1,0 +1,147 @@
+import type { App } from "../../server/app.ts";
+import { admitWaitlisted, setUsageSettings } from "../actions.ts";
+
+type Usage = Extract<Awaited<ReturnType<App["usageSettings"]>>, { ok: true }>;
+type Waitlist = Extract<Awaited<ReturnType<App["waitlist"]>>, { ok: true }>;
+
+const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
+const percent = new Intl.NumberFormat("fr-FR", { style: "percent", maximumFractionDigits: 1 });
+const dateTime = new Intl.DateTimeFormat("fr-FR", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "Europe/Paris",
+});
+
+const tutorStates: Record<Usage["spend"]["tutor"], string> = {
+  on: "Le tuteur répond.",
+  off: "Le tuteur est fermé : aucun plafond mensuel n'est fixé. Fixez-en un pour l'ouvrir.",
+  paused:
+    "Le tuteur est en pause pour tous les élèves : le plafond du mois est atteint. Les exercices, les révisions et la séance du jour continuent.",
+};
+
+/** The usage caps, the month's AI spend against the ceiling, and the waitlist. */
+export function UsagePanel({ usage, waitlist }: { usage: Usage; waitlist: Waitlist }) {
+  const { limits, spend } = usage;
+  return (
+    <>
+      <h2>Tuteur : usage et budget</h2>
+      <p>
+        <strong>Dépense d&apos;IA du mois ({spend.month}) :</strong>{" "}
+        {euros.format(spend.spentMicroEur / 1_000_000)}
+        {spend.ceilingMicroEur !== null && spend.share !== null && (
+          <>
+            {" "}
+            sur {euros.format(spend.ceilingMicroEur / 1_000_000)}, soit{" "}
+            {percent.format(spend.share)} du plafond
+          </>
+        )}
+        .
+      </p>
+      <p role="status">
+        <strong>{tutorStates[spend.tutor]}</strong>
+        {spend.waitlisting &&
+          " Le seuil de 80 % est atteint : les nouveaux inscrits sont placés sur liste d'attente."}
+      </p>
+      <p className="muted">
+        À 80 % du plafond, les nouvelles inscriptions passent sur liste d&apos;attente.
+        À 100 %, le tuteur se met en pause jusqu&apos;au mois suivant. Les prix par
+        modèle sont à confirmer auprès du fournisseur.
+      </p>
+      <form action={setUsageSettings}>
+        <div className="field">
+          <label htmlFor="tutorMessagesPerDay">
+            Messages au tuteur par élève et par jour (1 à 200)
+          </label>
+          <input
+            id="tutorMessagesPerDay"
+            name="tutorMessagesPerDay"
+            type="number"
+            min={1}
+            max={200}
+            step={1}
+            defaultValue={limits.tutorMessagesPerDay}
+            required
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="essayFeedbackPerWeek">
+            Corrections de devoirs rédigés par élève et par semaine (0 à 50)
+          </label>
+          <input
+            id="essayFeedbackPerWeek"
+            name="essayFeedbackPerWeek"
+            type="number"
+            min={0}
+            max={50}
+            step={1}
+            defaultValue={limits.essayFeedbackPerWeek}
+            aria-describedby="later-hint"
+            required
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="grandOralPerWeek">
+            Simulations de Grand oral par élève et par semaine (0 à 50)
+          </label>
+          <input
+            id="grandOralPerWeek"
+            name="grandOralPerWeek"
+            type="number"
+            min={0}
+            max={50}
+            step={1}
+            defaultValue={limits.grandOralPerWeek}
+            aria-describedby="later-hint"
+            required
+          />
+        </div>
+        <p className="hint" id="later-hint">
+          Ces deux limites sont enregistrées dès maintenant ; elles s&apos;appliqueront
+          quand ces fonctions existeront.
+        </p>
+        <div className="field">
+          <label htmlFor="monthlyCeilingEuros">Plafond mensuel de dépense d&apos;IA, en euros</label>
+          <input
+            id="monthlyCeilingEuros"
+            name="monthlyCeilingEuros"
+            type="number"
+            min={0.01}
+            max={100000}
+            step={0.01}
+            defaultValue={limits.monthlyCeilingEuros ?? ""}
+            aria-describedby="ceiling-hint"
+          />
+        </div>
+        <p className="hint" id="ceiling-hint">
+          Laissez vide pour fermer le tuteur.
+        </p>
+        <button type="submit">Valider les limites</button>
+      </form>
+
+      <h2>Liste d&apos;attente</h2>
+      {waitlist.accounts.length === 0 ? (
+        <p>Personne n&apos;attend.</p>
+      ) : (
+        <>
+          <ul>
+            {waitlist.accounts.map((account) => (
+              <li key={account.email}>
+                {account.email}, depuis le {dateTime.format(account.since)}
+                <form action={admitWaitlisted}>
+                  <input type="hidden" name="email" value={account.email} />
+                  <button type="submit" className="secondary">
+                    Admettre {account.email}
+                  </button>
+                </form>
+              </li>
+            ))}
+          </ul>
+          <form action={admitWaitlisted}>
+            <input type="hidden" name="all" value="1" />
+            <button type="submit">Admettre tout le monde</button>
+          </form>
+        </>
+      )}
+    </>
+  );
+}
