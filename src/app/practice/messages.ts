@@ -17,3 +17,9 @@ export const practiceErrors: Partial<Record<PracticeRefusal, string>> = {
 
 /** What the maths answer form remembers between two submissions. */
 export type MathsAnswerState = { error: PracticeRefusal | null };
+
+/**
+ * Where a question is being answered, so that its forms come back there: the
+ * practice page of a node, or the Today session.
+ */
+export type AttemptOrigin = { code: string; again: boolean } | "today";

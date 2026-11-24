@@ -10,6 +10,7 @@ import { reviewOperations } from "./reviews.ts";
 import { programmeOperations } from "./programme.ts";
 import { roleOperations } from "./roles.ts";
 import { signInOperations } from "./sign-in.ts";
+import { todayOperations } from "./today.ts";
 
 export type AppDeps = {
   sql: Sql;
@@ -389,6 +390,153 @@ export type App = {
   listExamSpecs(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; specs: ExamSpec[] } | AdminRefusal>;
+
+  /**
+   * Starts an active student's Today session, or returns the one they have
+   * open. The plan is composed once: an opening recall, the due reviews, one
+   * new notion, then mixed practice, sized to 15 to 20 minutes.
+   *
+   * One session a day: once a session was ended today (Paris time), another
+   * is composed only with `another`. An open session with steps left that
+   * started on an earlier day and has had no graded answer for an hour is
+   * abandoned and a new one composed; one that only awaits its reflection
+   * is never abandoned.
+   */
+  startToday(
+    sessionToken: string | undefined,
+    options?: { another?: boolean },
+  ): Promise<StartTodayResult>;
+  /**
+   * The student's open session as it stands: each step done, skipped, or
+   * pending, and an attempt opened on the current one, the first pending
+   * step. The server alone decides which question is next. Answers go
+   * through `stateConfidence` and `submitAnswer`; a step is done once its
+   * item has a graded answer given after the session started.
+   *
+   * `feedbackFor` names an attempt whose verdict the student has just
+   * received. Its feedback is returned only when the attempt is theirs,
+   * graded after the session started, and on an item of this session;
+   * anything else is ignored.
+   *
+   * Without an open session: `finished-today` with the summary of the
+   * session ended today, or `no-session`.
+   */
+  today(
+    sessionToken: string | undefined,
+    options?: { feedbackFor?: string },
+  ): Promise<
+    | { ok: true; session: TodaySession }
+    | StudentRefusal
+    | { ok: false; reason: "no-session" }
+    | { ok: false; reason: "finished-today"; summary: PastSession }
+  >;
+  /**
+   * Saves the closing reflection and ends the session, once every step is
+   * done or skipped. `hardest` is required; both texts hold 500 characters
+   * at most.
+   */
+  saveReflection(
+    sessionToken: string | undefined,
+    reflection: { hardest: string; next?: string },
+  ): Promise<SaveReflectionResult>;
+  /**
+   * Ends the open session early, without a reflection. Refused until the
+   * opening recall steps are done or skipped.
+   */
+  endToday(
+    sessionToken: string | undefined,
+  ): Promise<
+    | { ok: true }
+    | StudentRefusal
+    | { ok: false; reason: "no-session" | "recall-first" }
+  >;
+  /** The caller's own sessions that are over, newest first. */
+  todayHistory(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; sessions: PastSession[] } | StudentRefusal>;
+};
+
+/**
+ * - `recall`: the opening retrieval, on material already answered.
+ * - `review`: the other reviews that have fallen due.
+ * - `new`: one notion not yet started.
+ * - `mixed`: mastered chapters interleaved with earlier ones.
+ */
+export type TodayPhase = "recall" | "review" | "new" | "mixed";
+
+export type TodayStep = {
+  phase: TodayPhase;
+  itemId: string;
+  /**
+   * - `done`: answered and graded since the session started.
+   * - `skipped`: its item is no longer served to the student.
+   * - `pending`: still to answer.
+   */
+  status: "done" | "skipped" | "pending";
+};
+
+export type TodaySession = {
+  id: string;
+  startedAt: Date;
+  /** The whole plan, from the student's own answering times. */
+  estimatedMinutes: number;
+  steps: TodayStep[];
+  /** The place of the first pending step; null when none is left. */
+  currentIndex: number | null;
+  /** The attempt open on the current step's item. */
+  current: AttemptView | null;
+  /** The graded attempt asked for with `feedbackFor`, and the place of its step. */
+  feedback: { index: number; attempt: AttemptView } | null;
+  /** True once every step is done or skipped: the reflection is next. */
+  awaitingReflection: boolean;
+  /** True once the opening recall is behind: `endToday` is accepted. */
+  recallDone: boolean;
+};
+
+export type StartTodayResult =
+  | { ok: true; sessionId: string; resumed: boolean }
+  | StudentRefusal
+  | {
+      ok: false;
+      reason:
+        /** No question can be served to the student now: no session is created. */
+        | "nothing-to-do"
+        /** A session was ended today: another starts only when asked for. */
+        | "done-today";
+    };
+
+export type SaveReflectionResult =
+  | { ok: true }
+  | StudentRefusal
+  | {
+      ok: false;
+      reason:
+        | "no-session"
+        | "steps-remaining"
+        | "invalid-reflection"
+        | "hardest-required"
+        | "hardest-too-long"
+        | "next-too-long";
+    };
+
+/** A session that is over, as the student's history and the metrics read it. */
+export type PastSession = {
+  id: string;
+  startedAt: Date;
+  /** When the student ended it; null when it was abandoned. */
+  endedAt: Date | null;
+  /** True when it was left open until a later day. */
+  abandoned: boolean;
+  /** The steps answered between its start and its end. */
+  stepsDone: number;
+  stepsPlanned: number;
+  /**
+   * True when the plan began with at least one recall step, or when the
+   * student had no previously answered item when it was composed: nothing
+   * could be recalled, so the session did not put new material first.
+   */
+  openedWithRecall: boolean;
+  reflection: { hardest: string; next: string | null; at: Date } | null;
 };
 
 /** An item whose review has fallen due. */
@@ -962,5 +1110,6 @@ export function createApp(deps: AppDeps): App {
     ...learnerOperations(deps),
     ...examSpecOperations(deps),
     ...reviewOperations(deps),
+    ...todayOperations(deps),
   };
 }

@@ -1248,6 +1248,22 @@ describe("one open attempt per item", () => {
     expect(await events()).toHaveLength(1);
   });
 
+  test("coming back to a question before stating confidence restarts its clock: the time away is not answering time", async () => {
+    const id = await approved(drafts.text);
+    const first = await t.app.startAttempt(student, id);
+    if (!first.ok) throw new Error(first.reason);
+    // Three hours away from the question.
+    t.advance(minutes(180));
+
+    const again = await t.app.startAttempt(student, id);
+
+    expect(again).toEqual(first);
+    await t.app.stateConfidence(student, first.attemptId, 3);
+    t.advance(40_000);
+    await t.app.submitAnswer(student, first.attemptId, { text: "convergente" });
+    expect(await events()).toMatchObject([{ correct: true, durationMs: 40_000 }]);
+  });
+
   test("the next question of a node is the open attempt too, not a fresh one", async () => {
     await approved(drafts.recall);
     const first = await t.app.startNextAttempt(student, "AN.1");

@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { getApp } from "../server/runtime.ts";
 import { writeProblems } from "./flash.ts";
 import type { MathsAnswerState } from "./practice/messages.ts";
+import type { ReflectionState } from "./today/messages.ts";
 import {
   clearSessionToken,
   readSessionToken,
@@ -327,12 +328,19 @@ export async function reinstateItem(form: FormData): Promise<void> {
 const practicePath = (form: FormData) =>
   `/practice/${encodeURIComponent(String(form.get("code") ?? ""))}`;
 
+/**
+ * The page the form was shown on: the Today session, or the practice page
+ * of a node. A flag, never a path taken from the form.
+ */
+const answeringPath = (form: FormData) =>
+  form.get("today") ? "/today" : practicePath(form);
+
 /** Back to the attempt the form was about, with the reason it was refused. */
 function backToAttempt(form: FormData, error?: string): never {
   const query = new URLSearchParams({ attempt: String(form.get("attempt") ?? "") });
-  if (form.get("again")) query.set("again", "1");
+  if (form.get("again") && !form.get("today")) query.set("again", "1");
   if (error) query.set("error", error);
-  redirect(`${practicePath(form)}?${query}`);
+  redirect(`${answeringPath(form)}?${query}`);
 }
 
 export async function stateConfidence(form: FormData): Promise<void> {
@@ -343,7 +351,7 @@ export async function stateConfidence(form: FormData): Promise<void> {
   );
   if (result.ok || result.reason === "already-stated") backToAttempt(form);
   if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
-  if (result.reason === "not-found") redirect(practicePath(form));
+  if (result.reason === "not-found") redirect(answeringPath(form));
   backToAttempt(form, result.reason);
 }
 
@@ -367,7 +375,7 @@ export async function submitAnswer(form: FormData): Promise<void> {
   // Graded now or earlier: the attempt's page shows the feedback.
   if (result.ok || result.reason === "already-answered") backToAttempt(form);
   if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
-  if (result.reason === "not-found") redirect(practicePath(form));
+  if (result.reason === "not-found") redirect(answeringPath(form));
   backToAttempt(form, result.reason);
 }
 
@@ -386,6 +394,47 @@ export async function submitMathsAnswer(
   );
   if (result.ok || result.reason === "already-answered") backToAttempt(form);
   if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
-  if (result.reason === "not-found") redirect(practicePath(form));
+  if (result.reason === "not-found") redirect(answeringPath(form));
   return { error: result.reason };
+}
+
+/**
+ * Starts the Today session: the student's own act, from a button. With
+ * `another`, a further session on a day when one was already ended.
+ */
+export async function startToday(form: FormData): Promise<void> {
+  const result = await getApp().startToday(await readSessionToken(), {
+    another: form.get("another") === "1",
+  });
+  if (result.ok || result.reason === "done-today") redirect("/today");
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  redirect(`/today?error=${result.reason}`);
+}
+
+/**
+ * Saves the closing reflection of the Today session. A refusal comes back as
+ * the form's state, with what was typed, instead of a redirect.
+ */
+export async function saveReflection(
+  _previous: ReflectionState,
+  form: FormData,
+): Promise<ReflectionState> {
+  const hardest = String(form.get("hardest") ?? "");
+  const next = String(form.get("next") ?? "");
+  const result = await getApp().saveReflection(await readSessionToken(), { hardest, next });
+  if (result.ok) redirect("/today");
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  if (result.reason === "no-session" || result.reason === "steps-remaining") {
+    redirect("/today");
+  }
+  return { error: result.reason, hardest, next };
+}
+
+/** Ends the Today session early, once its opening recall is done. */
+export async function endToday(): Promise<void> {
+  const result = await getApp().endToday(await readSessionToken());
+  if (!result.ok && (result.reason === "not-signed-in" || result.reason === "not-active")) {
+    redirect("/");
+  }
+  redirect("/today");
 }

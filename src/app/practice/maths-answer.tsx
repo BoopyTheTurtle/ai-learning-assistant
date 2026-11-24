@@ -3,7 +3,12 @@
 import { useActionState, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { submitMathsAnswer } from "../actions.ts";
-import { practiceErrors, type MathsAnswerState } from "./messages.ts";
+import { AttemptFields } from "./attempt-fields.tsx";
+import {
+  practiceErrors,
+  type AttemptOrigin,
+  type MathsAnswerState,
+} from "./messages.ts";
 
 /** What each key inserts: the tokens the maths checker reads. */
 const KEYS: { token: string; name: string }[] = [
@@ -31,13 +36,11 @@ const initial: MathsAnswerState = { error: null };
  */
 export function MathsAnswer({
   attempt,
-  code,
-  again,
+  origin,
   disabled = false,
 }: {
   attempt: string;
-  code: string;
-  again: boolean;
+  origin: AttemptOrigin;
   disabled?: boolean;
 }) {
   const [state, action, pending] = useActionState(submitMathsAnswer, initial);
@@ -95,9 +98,7 @@ export function MathsAnswer({
 
   return (
     <form action={action}>
-      <input type="hidden" name="attempt" value={attempt} />
-      <input type="hidden" name="code" value={code} />
-      {again && <input type="hidden" name="again" value="1" />}
+      <AttemptFields attempt={attempt} origin={origin} />
       {message && (
         <p className="error" role="alert">
           {message}

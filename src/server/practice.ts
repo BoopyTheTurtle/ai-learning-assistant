@@ -1,10 +1,12 @@
 import type postgres from "postgres";
+import type { Sql } from "postgres";
 import { accountForSession } from "./accounts.ts";
 import type {
   Account,
   AnswerInput,
   App,
   AppDeps,
+  AttemptView,
   Confidence,
   ItemBody,
   LearningEvent,
@@ -21,6 +23,7 @@ import {
   type ServedRow,
 } from "./content.ts";
 import { lockedItems, lockedNodes } from "./learner.ts";
+import type { Clock } from "./ports.ts";
 import { dueAmong, reschedule } from "./review-schedule.ts";
 import { isNodeCode, isRecord, isUuid, versionsFollowed } from "./programme.ts";
 
@@ -38,12 +41,13 @@ type PracticeOperations = Pick<
 /** Longer than any short answer; the maths checker itself stops at 200. */
 const MAX_ANSWER = 500;
 
-type Student = Account & { profile: Profile };
+/** An active student with a profile. */
+export type Student = Account & { profile: Profile };
 
 type ShortAnswerBody = Extract<ItemBody, { accept: unknown }>;
 
 /** How the item is answered, or null for a type not answered here. */
-function answerInputOf(row: ServedRow): AnswerInput | null {
+export function answerInputOf(row: ServedRow): AnswerInput | null {
   switch (row.type) {
     case "recall":
       return "self-grade";
@@ -60,7 +64,7 @@ const isConfidence = (value: unknown): value is Confidence =>
   value === 1 || value === 2 || value === 3 || value === 4;
 
 /** An attempt joined to the version it was opened on. */
-type AttemptRow = ServedRow & {
+export type AttemptRow = ServedRow & {
   attempt_id: string;
   started_at: Date;
   confidence: Confidence | null;
@@ -118,32 +122,28 @@ function solutionOf(attempt: AttemptRow, accountId: string): Solution {
   return { choice, ...explained };
 }
 
-export function practiceOperations({
-  sql,
-  clock,
-  mathsChecker,
-}: AppDeps): PracticeOperations {
-  /** The active student behind the session, or why there is none. */
-  const studentFor = async (
-    sessionToken: string | undefined,
-  ): Promise<Student | StudentRefusal["reason"]> => {
-    const account = await accountForSession(sql, clock, sessionToken);
-    if (!account) return "not-signed-in";
-    if (account.status !== "active" || !account.profile) return "not-active";
-    return account as Student;
-  };
-
-  /** The ids of the programme versions the student follows. */
-  const followedBy = async (student: Student) =>
-    (await versionsFollowed(sql, student.profile, clock.now())).map(
-      (version) => version.id,
-    );
+/**
+ * Server-internal. Opens and reads attempts for a student the caller has
+ * already identified and an item the serving gate has already let through.
+ * The practice operations and the Today session both go through it.
+ */
+export function attemptStore(sql: Sql, clock: Clock) {
+  /** An attempt joined to the version it was opened on and to its verdict. */
+  const attemptQuery = sql`
+    select attempt.id as attempt_id, attempt.started_at, attempt.confidence,
+      attempt.answered_at, event.correct as graded_correct, version.*,
+      item.id as item_id, item.ref, item.type
+    from attempt
+    join content_item_version version on version.id = attempt.item_version_id
+    join content_item item on item.id = attempt.item_id
+    left join learning_event event on event.attempt_id = attempt.id
+  `;
 
   /**
    * The student's open attempt on an item the gate has just let through: the
    * one they already have, as it stands, or a new one. One open attempt per
-   * student and item, so that reopening an item neither resets the clock nor
-   * lets a stated confidence, and a revealed answer, be taken back.
+   * student and item, so that reopening an item never lets a stated
+   * confidence, and a revealed answer, be taken back.
    */
   const open = async (student: Student, row: ServedRow, input: AnswerInput) => {
     for (let tries = 0; ; tries += 1) {
@@ -169,6 +169,16 @@ export function practiceOperations({
       `;
       // It may be on an earlier approved version: the one that was served.
       if (existing) {
+        // Until a confidence is stated nothing was revealed and nothing
+        // answered: the student sees the question afresh, and the time away
+        // is not answering time. Once it is stated the clock keeps running.
+        if (existing.confidence === null) {
+          await sql`
+            update attempt set started_at = ${clock.now()}
+            where id = ${existing.attempt_id} and confidence is null
+              and answered_at is null
+          `;
+        }
         return {
           ok: true,
           attemptId: existing.attempt_id,
@@ -180,17 +190,6 @@ export function practiceOperations({
       if (tries >= 3) throw new Error("Could not open an attempt");
     }
   };
-
-  /** An attempt joined to the version it was opened on and to its verdict. */
-  const attemptQuery = sql`
-    select attempt.id as attempt_id, attempt.started_at, attempt.confidence,
-      attempt.answered_at, event.correct as graded_correct, version.*,
-      item.id as item_id, item.ref, item.type
-    from attempt
-    join content_item_version version on version.id = attempt.item_version_id
-    join content_item item on item.id = attempt.item_id
-    left join learning_event event on event.attempt_id = attempt.id
-  `;
 
   /** One of the student's own attempts with the version it was opened on. */
   const attemptOf = async (
@@ -204,6 +203,52 @@ export function practiceOperations({
     `;
     return row ?? null;
   };
+
+  return { open, attemptOf };
+}
+
+/** An attempt as its student sees it, as far as it has gone. */
+export function attemptViewOf(attempt: AttemptRow, accountId: string): AttemptView {
+  return {
+    id: attempt.attempt_id,
+    // Only answerable items are ever opened.
+    answerInput: answerInputOf(attempt)!,
+    item: practiceItemOf(attempt, accountId),
+    confidence: attempt.confidence,
+    revealed: revealedBy(attempt),
+    // The solution leaves the server only with a verdict.
+    result:
+      attempt.graded_correct === null
+        ? null
+        : {
+            correct: attempt.graded_correct,
+            solution: solutionOf(attempt, accountId),
+          },
+  };
+}
+
+export function practiceOperations({
+  sql,
+  clock,
+  mathsChecker,
+}: AppDeps): PracticeOperations {
+  /** The active student behind the session, or why there is none. */
+  const studentFor = async (
+    sessionToken: string | undefined,
+  ): Promise<Student | StudentRefusal["reason"]> => {
+    const account = await accountForSession(sql, clock, sessionToken);
+    if (!account) return "not-signed-in";
+    if (account.status !== "active" || !account.profile) return "not-active";
+    return account as Student;
+  };
+
+  /** The ids of the programme versions the student follows. */
+  const followedBy = async (student: Student) =>
+    (await versionsFollowed(sql, student.profile, clock.now())).map(
+      (version) => version.id,
+    );
+
+  const { open, attemptOf } = attemptStore(sql, clock);
 
   /**
    * The student's own attempt, provided its item is still one the gate
@@ -498,25 +543,7 @@ export function practiceOperations({
       if (typeof student === "string") return { ok: false, reason: student };
       const attempt = await liveAttempt(student, attemptId);
       if (!attempt) return { ok: false, reason: "not-found" };
-      return {
-        ok: true,
-        attempt: {
-          id: attempt.attempt_id,
-          // Only answerable items are ever opened.
-          answerInput: answerInputOf(attempt)!,
-          item: practiceItemOf(attempt, student.id),
-          confidence: attempt.confidence,
-          revealed: revealedBy(attempt),
-          // The solution leaves the server only with a verdict.
-          result:
-            attempt.graded_correct === null
-              ? null
-              : {
-                  correct: attempt.graded_correct,
-                  solution: solutionOf(attempt, student.id),
-                },
-        },
-      };
+      return { ok: true, attempt: attemptViewOf(attempt, student.id) };
     },
 
     async myLearningEvents(sessionToken) {

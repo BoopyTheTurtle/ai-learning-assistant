@@ -24,6 +24,12 @@ export default async function Home() {
       {account.profile && (
         <>
           <p>
+            {/* The page opens the current question: never ahead of the click. */}
+            <Link href="/today" prefetch={false} className="primary">
+              Ma séance du jour
+            </Link>
+          </p>
+          <p>
             <Link href="/programme">Mon programme</Link>
           </p>
           <p>
