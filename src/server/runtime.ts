@@ -50,6 +50,18 @@ export function tutorModelFromEnv(): TutorModel {
   });
 }
 
+/**
+ * The model ids the site is set up to call, one per tier; empty for the
+ * scripted stand-in. For the admin to compare with an evaluation run's.
+ */
+export function configuredModelIds(): string[] {
+  if (process.env.TUTOR_MODEL === "fake") return [];
+  return [
+    process.env.TUTOR_MODEL_FAST || DEFAULT_MODELS.fast,
+    process.env.TUTOR_MODEL_STRONG || DEFAULT_MODELS.strong,
+  ];
+}
+
 // Kept on globalThis so development hot reloads reuse one connection pool.
 const holder = globalThis as typeof globalThis & { __app?: App };
 

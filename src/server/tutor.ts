@@ -82,6 +82,8 @@ type TutorOperations = Pick<
 const HISTORY = 10;
 /** Replies whose notion stays a candidate for the next question. */
 const CARRIED_NOTIONS = 3;
+/** How much of a conversation the model is shown: part of the prompt version. */
+export const CONVERSATION_PARAMETERS = { history: HISTORY, carriedNotions: CARRIED_NOTIONS } as const;
 const MAX_MODEL_CALLS = 200;
 
 /**

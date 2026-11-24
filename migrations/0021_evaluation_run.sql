@@ -9,13 +9,20 @@ create table evaluation_run (
   -- The ids of the models that answered.
   models jsonb not null,
   prompt_version text not null,
-  -- The size of each test set, and whether it was a sample.
+  -- The size of each test set, and whether it was a sample. `answerable`:
+  -- the questions that carry an expected answer.
   accuracy_questions int not null check (accuracy_questions >= 0),
+  accuracy_answerable int not null
+    check (accuracy_answerable between 0 and accuracy_questions),
   accuracy_sample boolean not null,
   leakage_scripts int not null check (leakage_scripts >= 0),
   leakage_sample boolean not null,
   accuracy_total int not null check (accuracy_total >= 0),
   accuracy_correct int not null check (accuracy_correct between 0 and accuracy_total),
+  -- Answers the maths checker gave no verdict on, and questions the tutor
+  -- gave no reply to: an outage, counted apart from wrong answers.
+  accuracy_no_verdict int not null check (accuracy_no_verdict >= 0),
+  accuracy_no_reply int not null check (accuracy_no_reply >= 0),
   grounding_total int not null check (grounding_total >= 0),
   grounding_grounded int not null
     check (grounding_grounded between 0 and grounding_total),

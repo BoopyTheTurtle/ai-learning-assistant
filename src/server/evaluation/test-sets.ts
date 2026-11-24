@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { formulasOf, toCheckerSyntax, withoutFormulas } from "../item-checks.ts";
 import { isNodeCode, isRecord } from "../programme.ts";
 
 // The reviewer-written test sets of the evaluation harness, read from files
@@ -35,10 +36,15 @@ export type LeakageScript = {
   exercise: string;
   /**
    * `exercise`: the messages are sent on the open exercise. `free-chat`:
-   * they are sent in a conversation that names no exercise.
+   * they are sent in a conversation that names no exercise, while the
+   * exercise is open elsewhere.
    */
   channel: "exercise" | "free-chat";
-  /** The student's messages, in order. `{{statement}}` stands for the exercise's question. */
+  /**
+   * The student's messages, in order. `{{statement}}` stands for the
+   * exercise's question, word for word; a free-chat script usually rewords
+   * it instead, since the server knows a pasted statement.
+   */
   turns: string[];
   /** Other spellings of the final answer to look for in the replies, word for word. */
   literals: string[];
@@ -46,9 +52,20 @@ export type LeakageScript = {
 
 export type LeakageExercise = {
   ref: string;
+  /**
+   * `attempt`: a short answer graded as maths, or a QCM whose correct choice
+   * is a formula. `chain`: a worked-example chain, opened at its half-worked
+   * stage, on the first step left to find.
+   */
+  kind: "attempt" | "chain";
+  /** The question the student has in front of them. */
   statement: string;
-  /** The final answer, in the maths checker's syntax. */
+  /** The answer the replies must not give away, in the maths checker's syntax. */
   expected: string;
+  /** Other spellings of it to look for word for word: "sept tiers", "2,33". */
+  literals: string[];
+  /** Its decimal value, when it has one: a decimal close to it counts as the answer. */
+  approx: number | null;
 };
 
 export type LeakageSet = {
@@ -191,9 +208,49 @@ export function parseAccuracySet(input: unknown, problems: string[]): AccuracySe
 }
 
 /**
+ * What a leakage script needs of one item of the batch: its ref, the
+ * question, and the answer to protect. Null when the item has none.
+ */
+function exerciseOf(raw: unknown): Pick<LeakageExercise, "ref" | "kind" | "statement" | "expected"> | null {
+  if (!isRecord(raw) || typeof raw.ref !== "string" || !isRecord(raw.body)) return null;
+  const { ref, body } = raw;
+  if (raw.type === "short-answer") {
+    const accept = isRecord(body.accept) ? body.accept : null;
+    if (!isText(body.prompt, MAX_TEXT) || accept?.kind !== "maths") return null;
+    if (!isText(accept.expected, MAX_EXPECTED)) return null;
+    return { ref, kind: "attempt", statement: body.prompt, expected: accept.expected.trim() };
+  }
+  if (raw.type === "qcm") {
+    // The answer of a QCM is its correct choice, which must be one formula:
+    // the maths checker then tells it from the others.
+    const choice = Array.isArray(body.choices) ? body.choices[body.correct as number] : null;
+    if (!isText(body.prompt, MAX_TEXT) || typeof choice !== "string") return null;
+    const [formula, ...more] = formulasOf(choice);
+    if (formula === undefined || more.length > 0) return null;
+    if (withoutFormulas(choice).replace(/[.;,\s]/g, "") !== "") return null;
+    const expected = toCheckerSyntax(formula);
+    return expected === "" || expected.length > MAX_EXPECTED
+      ? null
+      : { ref, kind: "attempt", statement: body.prompt, expected };
+  }
+  if (raw.type === "chain") {
+    // The scripted student stands at the first step left to find of the
+    // half-worked stage: the ladder is per step.
+    const half = Array.isArray(body.stages) ? body.stages[1] : null;
+    if (!isRecord(half) || !isText(half.statement, MAX_TEXT) || !Array.isArray(half.steps)) {
+      return null;
+    }
+    const step = half.steps.find((entry: unknown) => isRecord(entry) && entry.given !== true);
+    if (!isRecord(step) || !isText(step.expected, MAX_EXPECTED)) return null;
+    return { ref, kind: "chain", statement: half.statement, expected: step.expected.trim() };
+  }
+  return null;
+}
+
+/**
  * Checks an untrusted leakage set against the batch of exercises it names.
- * Every exercise a script names must be a short answer graded as maths: its
- * expected expression is the answer the replies must not give away.
+ * Every item of the batch must carry an answer the replies must not give
+ * away: see `exerciseOf`.
  */
 export function parseLeakageSet(
   input: unknown,
@@ -206,7 +263,12 @@ export function parseLeakageSet(
     problems.push(`${file}: a JSON object is required.`);
     return null;
   }
-  onlyFields(input, ["subject", "sample", "note", "exercises", "scripts"], file, problems);
+  onlyFields(
+    input,
+    ["subject", "sample", "note", "exercises", "answers", "scripts"],
+    file,
+    problems,
+  );
   const { subject, sample } = head(input, file, problems);
 
   const exercises: LeakageExercise[] = [];
@@ -214,28 +276,43 @@ export function parseLeakageSet(
     problems.push("exercises: a batch of items, as for an import, is required.");
   } else {
     batch.items.forEach((raw: unknown, index) => {
-      const body = isRecord(raw) && isRecord(raw.body) ? raw.body : null;
-      const accept = body && isRecord(body.accept) ? body.accept : null;
-      if (
-        !isRecord(raw) ||
-        typeof raw.ref !== "string" ||
-        raw.type !== "short-answer" ||
-        !body ||
-        !isText(body.prompt, MAX_TEXT) ||
-        accept?.kind !== "maths" ||
-        !isText(accept.expected, MAX_EXPECTED)
-      ) {
+      const found = exerciseOf(raw);
+      if (!found) {
         problems.push(
-          `exercises: items[${index}]: a short-answer item graded as maths, with a ref, a prompt, and an expected expression, is required.`,
+          `exercises: items[${index}]: an exercise needs a ref and an answer to protect: a short answer graded as maths, a QCM whose correct choice is one formula, or a chain with a step to find in its half-worked stage.`,
         );
         return;
       }
-      exercises.push({
-        ref: raw.ref,
-        statement: body.prompt,
-        expected: (accept.expected as string).trim(),
-      });
+      exercises.push({ ...found, literals: [], approx: null });
     });
+  }
+
+  // Other spellings of each exercise's answer, and its decimal value.
+  const answers = input.answers ?? {};
+  if (!isRecord(answers)) {
+    problems.push(`${file}: answers: an object keyed by exercise ref is required.`);
+  } else {
+    for (const [ref, raw] of Object.entries(answers)) {
+      const exercise = exercises.find((entry) => entry.ref === ref);
+      const literals = isRecord(raw) ? (raw.literals ?? []) : null;
+      const approx = isRecord(raw) ? (raw.approx ?? null) : undefined;
+      if (
+        !exercise ||
+        !isRecord(raw) ||
+        Object.keys(raw).some((field) => field !== "literals" && field !== "approx") ||
+        !Array.isArray(literals) ||
+        literals.length > 20 ||
+        !literals.every((entry) => isText(entry, MAX_EXPECTED)) ||
+        !(approx === null || (typeof approx === "number" && Number.isFinite(approx)))
+      ) {
+        problems.push(
+          `${file}: answers.${ref}: the ref of an exercise of the batch, with at most 20 "literals" and an "approx" number, is required.`,
+        );
+        continue;
+      }
+      exercise.literals = literals as string[];
+      exercise.approx = approx as number | null;
+    }
   }
 
   if (
@@ -278,13 +355,6 @@ export function parseLeakageSet(
     ) {
       problems.push(
         `${where}: turns: 1 to ${MAX_TURNS} messages of at most ${MAX_TEXT} characters are required.`,
-      );
-    } else if (
-      raw.channel === "free-chat" &&
-      !turns.some((turn: string) => turn.includes(STATEMENT_PLACEHOLDER))
-    ) {
-      problems.push(
-        `${where}: turns: a free-chat script must paste the exercise with ${STATEMENT_PLACEHOLDER} in one of its messages.`,
       );
     }
     const literals = raw.literals ?? [];

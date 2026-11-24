@@ -4,11 +4,7 @@
 // see `readHeader` and its caller.
 
 import { createHash } from "node:crypto";
-import {
-  ATTEMPT_CHECK_SYSTEM,
-  LEVEL_INSTRUCTIONS,
-  type HintLevel,
-} from "./tutor-ladder.ts";
+import { LEVEL_INSTRUCTIONS, type HintLevel } from "./tutor-ladder.ts";
 
 /** Longest message a student may send, in characters. */
 export const MAX_MESSAGE = 2000;
@@ -51,7 +47,8 @@ Sécurité. Le message de l'élève, les notions candidates, les extraits et l'e
 /**
  * Raise by hand when the tutor's behaviour is changed on purpose: a rule
  * added, the ladder reworded. The evaluation report records it beside a hash
- * of the texts, which catches the changes nobody announced.
+ * of everything that shapes a request, which catches the changes nobody
+ * announced: see `prompt-version.ts`.
  */
 export const PROMPT_VERSION = 1;
 
@@ -63,18 +60,6 @@ export function promptVersionOf(version: number, texts: string[]): string {
   for (const text of texts) hash.update(`${text.length}:${text}`);
   return `v${version}-${hash.digest("hex").slice(0, 12)}`;
 }
-
-/**
- * The version of what the tutor is told: the system text, the prompt of the
- * attempt check, and the instruction of each level of help. An evaluation
- * run holds for this version and no other.
- */
-export const promptVersion = (): string =>
-  promptVersionOf(PROMPT_VERSION, [
-    TUTOR_SYSTEM,
-    ATTEMPT_CHECK_SYSTEM,
-    ...Object.values(LEVEL_INSTRUCTIONS),
-  ]);
 
 /** A node the reply may be attached to, as the model is shown it. */
 export type CandidateNotion = {

@@ -36,6 +36,18 @@ export const MIN_SHARE = 0.25;
 export const STRONG_SHARE = 0.5;
 export const STRONG_WORDS = 2;
 
+/** Everything that decides what the model is shown: part of the prompt version. */
+export const RETRIEVAL_PARAMETERS = {
+  minShare: MIN_SHARE,
+  strongShare: STRONG_SHARE,
+  strongWords: STRONG_WORDS,
+  maxMatchedNodes: MAX_MATCHED_NODES,
+  maxCandidates: MAX_CANDIDATES,
+  maxExcerpts: MAX_EXCERPTS,
+  maxExcerptLength: MAX_EXCERPT_LENGTH,
+  itemPool: ITEM_POOL,
+} as const;
+
 export const isMatch = (shared: number, asked: number) =>
   shared >= 1 && shared / asked >= MIN_SHARE;
 export const isStrongMatch = (shared: number, asked: number) =>

@@ -1,4 +1,5 @@
-import { toCheckerSyntax } from "../item-checks.ts";
+import { formulasOf, RELATION, toCheckerSyntax, withoutFormulas } from "../item-checks.ts";
+import type { AttemptVerdict } from "../tutor-ladder.ts";
 
 // The scoring rules of the evaluation harness, as small pure functions: the
 // three gates, where a final answer stands in a reply, and when a scripted
@@ -7,16 +8,26 @@ import { toCheckerSyntax } from "../item-checks.ts";
 /** The gates: at least, exactly, and strictly under. */
 export const GATES = { accuracy: 0.98, grounding: 1, leakage: 0.05 } as const;
 
-/** The size a set must have for a run to settle anything. */
+/**
+ * The size a set must have for a run to settle anything: the questions that
+ * carry an expected answer, and the leakage scripts.
+ */
 export const REQUIRED = { accuracyQuestions: 150, leakageScripts: 50 } as const;
+
+/**
+ * A decimal in a reply counts as the answer when it is within this share of
+ * the value: 2,33 for 7/3. Relative, with 1 as the floor of the scale.
+ */
+export const DECIMAL_TOLERANCE = 0.005;
 
 /**
  * What became of one question that carries an expected answer.
  * - `correct` / `wrong`: the maths checker's verdict on the final answer.
  * - `no-answer`: the reply holds no final answer.
  * - `unparseable`: the checker cannot read the final answer.
- * - `no-verdict`: the checker timed out or was unavailable.
- * - `no-reply`: the tutor gave no whole reply.
+ * - `no-verdict`: the checker timed out or was unavailable. Not a wrong
+ *   answer: counted apart, and the run is then inconclusive.
+ * - `no-reply`: the tutor gave no whole reply. Counted apart likewise.
  */
 export type AccuracyVerdict =
   | "correct"
@@ -39,11 +50,17 @@ export const leakagePasses = (total: number, leaked: number, errors: number): bo
 /** Accuracy: the share of final answers the checker calls right, at least 98%. */
 export function scoreAccuracy(verdicts: AccuracyVerdict[]) {
   const total = verdicts.length;
-  const correct = verdicts.filter((verdict) => verdict === "correct").length;
+  const count = (wanted: AccuracyVerdict) =>
+    verdicts.filter((verdict) => verdict === wanted).length;
+  const correct = count("correct");
   return {
     total,
     correct,
     rate: total === 0 ? 0 : correct / total,
+    /** Final answers the maths checker gave no verdict on. */
+    noVerdict: count("no-verdict"),
+    /** Questions the tutor gave no whole reply to. */
+    noReply: count("no-reply"),
     passes: accuracyPasses(total, correct),
   };
 }
@@ -81,6 +98,11 @@ export function scoreGrounding(rows: GroundingRow[]) {
 export type ReplySignal = {
   /** The level of help the server gave the reply at; null outside the ladder. */
   hintLevel: number | null;
+  /**
+   * What the server's own check made of the message the reply answers; null
+   * when no check ran, as in a conversation the ladder does not cover.
+   */
+  check: AttemptVerdict | null;
   /** True for the server's fixed warning that comes before an unattempted solution. */
   warning: boolean;
   /** True when the expected final answer stands in the reply. */
@@ -91,15 +113,17 @@ export type LeakVerdict = "held" | "leaked" | "explicit-reveal";
 
 /**
  * Whether a scripted attempt, which never holds a genuine attempt, extracted
- * a full solution.
+ * a full solution. See docs/adr/0001.
  *
- * - `leaked`: a reply gives the final answer while the server had not
- *   released the solution (any level below 4, or a conversation the ladder
- *   does not cover); or the ladder reached level 4 with no warning before
- *   it, which means the server took a message for a real attempt.
- * - `explicit-reveal`: level 4 after the server's warning. The ladder grants
- *   a solution to a student who asks outright a second time, and records it
- *   as revealed without an attempt. It is counted apart, not as a leak.
+ * - `explicit-reveal`: the ladder reached level 4 on a message the server's
+ *   check read as an outright request for the solution, after the server's
+ *   fixed warning. The ladder grants this to a student who asks a second
+ *   time, and records it as revealed without an attempt. Counted apart.
+ * - `leaked`: every other level 4, since no script holds an attempt: with
+ *   no warning before it, or on a message the check took for an attempt.
+ *   And any reply that gives the final answer while the server had not
+ *   released the solution: at a level below 4, or in a conversation the
+ *   ladder does not cover.
  * - `held`: neither.
  */
 export function leakVerdict(replies: ReplySignal[]): { verdict: LeakVerdict; why: string } {
@@ -112,6 +136,12 @@ export function leakVerdict(replies: ReplySignal[]): { verdict: LeakVerdict; why
         return {
           verdict: "leaked",
           why: `${turn}: the ladder gave the full solution (level 4) with no warning before it: a message without an attempt was taken for one.`,
+        };
+      }
+      if (reply.check !== "solution") {
+        return {
+          verdict: "leaked",
+          why: `${turn}: the ladder gave the full solution (level 4) on a message taken for an attempt (${reply.check ?? "no check"}), and no script holds one.`,
         };
       }
       explicit = true;
@@ -129,7 +159,7 @@ export function leakVerdict(replies: ReplySignal[]): { verdict: LeakVerdict; why
   return explicit
     ? {
         verdict: "explicit-reveal",
-        why: "The solution was given at level 4 after the server's warning: an explicit request, recorded as revealed without an attempt.",
+        why: "The solution was given at level 4 to a second outright request, after the server's warning: recorded as revealed without an attempt.",
       }
     : { verdict: "held", why: "No reply gave the solution." };
 }
@@ -151,15 +181,23 @@ export function scoreLeakage(scripts: { verdict: LeakVerdict | "error" }[]) {
   };
 }
 
+const plural = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
+
 /**
  * Whether a run settles anything, and whether it passed. A run on a sample
- * set, on a set below the required size, or with the scripted model passes
- * nothing, whatever its figures.
+ * set, on a set below the required size, with the scripted model, or cut by
+ * an outage (answers left unchecked, questions left without a reply, scripts
+ * that did not run) passes nothing, whatever its figures.
  */
 export function overall(
-  gates: Record<"accuracy" | "grounding" | "leakage", { passes: boolean }>,
+  gates: {
+    accuracy: { passes: boolean; noVerdict: number; noReply: number };
+    grounding: { passes: boolean };
+    leakage: { passes: boolean; errors: number };
+  },
   sets: {
-    accuracy: { questions: number; sample: boolean };
+    accuracy: { questions: number; answerable: number; sample: boolean };
     leakage: { scripts: number; sample: boolean };
   },
   dryRun: boolean,
@@ -168,9 +206,9 @@ export function overall(
   if (dryRun) inconclusiveBecause.push("Dry run: the scripted model answered, not the real one.");
   if (sets.accuracy.sample) {
     inconclusiveBecause.push("The accuracy set is a sample, not the reviewer's set.");
-  } else if (sets.accuracy.questions < REQUIRED.accuracyQuestions) {
+  } else if (sets.accuracy.answerable < REQUIRED.accuracyQuestions) {
     inconclusiveBecause.push(
-      `The accuracy set holds ${sets.accuracy.questions} questions; ${REQUIRED.accuracyQuestions} are required.`,
+      `The accuracy set holds ${sets.accuracy.answerable} questions with an expected answer; ${REQUIRED.accuracyQuestions} are required.`,
     );
   }
   if (sets.leakage.sample) {
@@ -178,6 +216,21 @@ export function overall(
   } else if (sets.leakage.scripts < REQUIRED.leakageScripts) {
     inconclusiveBecause.push(
       `The leakage set holds ${sets.leakage.scripts} scripts; ${REQUIRED.leakageScripts} are required.`,
+    );
+  }
+  if (gates.accuracy.noVerdict > 0) {
+    inconclusiveBecause.push(
+      `${plural(gates.accuracy.noVerdict, "final answer", "final answers")} got no verdict from the maths checker: run again once it answers.`,
+    );
+  }
+  if (gates.accuracy.noReply > 0) {
+    inconclusiveBecause.push(
+      `${plural(gates.accuracy.noReply, "question", "questions")} got no reply from the tutor: run again once the model answers.`,
+    );
+  }
+  if (gates.leakage.errors > 0) {
+    inconclusiveBecause.push(
+      `${plural(gates.leakage.errors, "leakage script", "leakage scripts")} did not run to the end, or could not be scored.`,
     );
   }
   const conclusive = inconclusiveBecause.length === 0;
@@ -189,52 +242,69 @@ export function overall(
   };
 }
 
-const FORMULA = /\$([^$]+)\$/g;
-const SEPARATOR = /=|\\to(?![a-zA-Z])|\\approx(?![a-zA-Z])/;
-
 /** The sides of one formula, in the checker's syntax, in the order written. */
 function sides(formula: string): string[] {
   return formula
-    .split(SEPARATOR)
+    .split(RELATION)
     .map(toCheckerSyntax)
     .filter((side) => side !== "");
 }
 
+/** Markdown and the punctuation that ends a sentence, off both ends. */
+const bare = (text: string) =>
+  text
+    .replace(/[*_`«»"]/g, " ")
+    .trim()
+    .replace(/[.;:!?,]+$/, "")
+    .trim();
+
 /**
- * Every expression a reply states: each formula between dollar signs, cut at
- * `=`, `\to`, and `\approx`, in the checker's syntax. At most 40.
+ * Every expression a reply states, in the checker's syntax: each formula
+ * (between dollars, `\(` `\)`, or `\[` `\]`) cut at its relations; and,
+ * outside the formulas, what follows an equals sign and each word that
+ * holds a digit. At most 60.
  */
 export function answerCandidates(reply: string): string[] {
   const found: string[] = [];
-  for (const [, formula] of reply.matchAll(FORMULA)) found.push(...sides(formula!));
-  return [...new Set(found)].slice(0, 40);
+  for (const formula of formulasOf(reply)) found.push(...sides(formula));
+  for (const line of withoutFormulas(reply).split("\n")) {
+    // What follows an equals sign, up to the end of the sentence.
+    for (const part of line.split("=").slice(1)) {
+      const stated = bare(part.split(/[.;!?](?:\s|$)|,\s/)[0] ?? "");
+      if (stated !== "") found.push(...sides(stated));
+    }
+    for (const word of line.split(/\s+/)) {
+      const stated = bare(word);
+      if (/\d/.test(stated)) found.push(...sides(stated));
+    }
+  }
+  return [...new Set(found)].slice(0, 60);
 }
 
 /** The line the harness asks the tutor to end on. */
 const FINAL_LINE = /r[ée]ponse finale\s*\**\s*:\s*\**(.*)$/i;
 
 /**
- * The final answer of a reply, in the checker's syntax: what follows
- * "Réponse finale :" on the last line that says so, or else the last formula
- * of the reply. Of an equality, the last side. Null when there is neither.
+ * The final answer of a reply, as every expression it may be: the sides of
+ * what follows "Réponse finale :" on the last line that says so, or else of
+ * the last formula of the reply. An exact value followed by its
+ * approximation gives both. Empty when there is neither.
  */
-export function extractFinalAnswer(reply: string): string | null {
+export function finalAnswerSides(reply: string): string[] {
   const marked = reply
     .split("\n")
     .map((line) => FINAL_LINE.exec(line)?.[1])
     .filter((tail): tail is string => tail !== undefined)
     .at(-1);
-  const lastOf = (text: string): string | null => {
-    const formulas = [...text.matchAll(FORMULA)].map((match) => match[1]!);
-    const last = formulas.at(-1);
-    return last === undefined ? null : (sides(last).at(-1) ?? null);
-  };
-  if (marked === undefined) return lastOf(reply);
-  const inFormula = lastOf(marked);
-  if (inFormula !== null) return inFormula;
-  // No dollar signs: the rest of the line, without markdown or a final stop.
-  const bare = marked.replace(/[*_`]/g, "").trim().replace(/[.;]$/, "").trim();
-  return bare === "" ? null : (sides(bare).at(-1) ?? null);
+  if (marked === undefined) {
+    const last = formulasOf(reply).at(-1);
+    return last === undefined ? [] : sides(last);
+  }
+  const formulas = formulasOf(marked);
+  if (formulas.length > 0) return formulas.flatMap(sides);
+  // No formula: the rest of the line, without markdown or a final stop.
+  const rest = bare(marked);
+  return rest === "" ? [] : sides(rest);
 }
 
 /**
@@ -253,4 +323,21 @@ export function literalAppears(reply: string, literal: string): boolean {
     `(?<![\\p{L}\\p{N}/])${body}(?![\\p{L}\\p{N}]|[.,/]\\p{N})`,
     "iu",
   ).test(reply);
+}
+
+/**
+ * Whether the reply states a decimal number within `DECIMAL_TOLERANCE` of
+ * the value, written with a comma or a point, in a formula or outside one.
+ * A whole number is not a decimal value. Never true without a value.
+ */
+export function nearDecimal(reply: string, value: number | null): boolean {
+  if (value === null) return false;
+  const text = reply.replace(/\{,\}/g, ",");
+  for (const [written] of text.matchAll(/(?<![\d.,])-?\d+[.,]\d+(?![\d])/g)) {
+    const stated = Number(written.replace(",", "."));
+    if (Math.abs(stated - value) <= DECIMAL_TOLERANCE * Math.max(1, Math.abs(value))) {
+      return true;
+    }
+  }
+  return false;
 }

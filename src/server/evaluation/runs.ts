@@ -1,13 +1,14 @@
 import type postgres from "postgres";
-import type { App, AppDeps, EvaluationRun } from "../app.ts";
+import type { App, AppDeps, EvaluationReportProblem, EvaluationRun } from "../app.ts";
 import { isRecord } from "../programme.ts";
+import { promptVersion } from "../prompt-version.ts";
 import { staffFor } from "../roles.ts";
-import { promptVersion } from "../tutor-prompt.ts";
 import { accuracyPasses, groundingPasses, leakagePasses, overall } from "./scoring.ts";
 
 // The summary of an evaluation run, as an admin records it from the report
 // file the harness wrote, and reads it before deciding whether a subject may
-// open. Recording a run opens nothing.
+// open. Recording a run opens nothing. The figures are the file's: the
+// server checks that they hold together, not that the run took place.
 
 type EvaluationOperations = Pick<App, "recordEvaluationRun" | "evaluationRuns">;
 
@@ -16,6 +17,8 @@ const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const MAX_COUNT = 1_000_000;
 /** A run dated later than this after now is a mistake, or a forgery. */
 const CLOCK_SLACK_MS = 5 * 60_000;
+/** A run older than this says nothing of the tutor as it is: run it again. */
+const MAX_AGE_MS = 366 * 24 * 60 * 60_000;
 
 const count = (value: unknown): value is number =>
   Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_COUNT;
@@ -29,7 +32,7 @@ type Summary = {
   models: string[];
   promptVersion: string;
   sets: EvaluationRun["sets"];
-  accuracy: { total: number; correct: number };
+  accuracy: { total: number; correct: number; noVerdict: number; noReply: number };
   grounding: { total: number; grounded: number };
   leakage: { total: number; leaked: number; explicitReveals: number; errors: number };
   failures: number;
@@ -37,35 +40,36 @@ type Summary = {
 
 /**
  * Reads the figures out of an untrusted report. Pass or fail is never read:
- * it is worked out from the counts. Returns null with the problems found.
+ * it is worked out from the counts. The counts must hold together: each
+ * gate's total is the size of its set. Returns null with what is wrong, as
+ * codes: nothing of the file is repeated.
  */
-function readReport(input: unknown, now: Date, problems: string[]): Summary | null {
+function readReport(
+  input: unknown,
+  now: Date,
+  problems: EvaluationReportProblem[],
+): Summary | null {
   if (!isRecord(input)) {
-    problems.push("The report must be a JSON object.");
+    problems.push("not-an-object");
     return null;
   }
-  if (input.format !== FORMAT) problems.push(`format: "${FORMAT}" is required.`);
-  if (input.dryRun !== false) {
-    problems.push(
-      input.dryRun === true
-        ? "dryRun: a dry run cannot be recorded: the scripted model answered, not the real one."
-        : "dryRun: false is required.",
-    );
-  }
+  if (input.format !== FORMAT) problems.push("format");
+  if (input.dryRun !== false) problems.push("dry-run");
   if (typeof input.subject !== "string" || !SLUG.test(input.subject) || input.subject.length > 64) {
-    problems.push('subject: a subject key such as "maths" is required.');
+    problems.push("subject");
   }
   const ranAt = typeof input.ranAt === "string" ? new Date(input.ranAt) : new Date(Number.NaN);
   if (
     typeof input.ranAt !== "string" ||
     input.ranAt.length > 40 ||
     Number.isNaN(ranAt.getTime()) ||
-    ranAt.getTime() > now.getTime() + CLOCK_SLACK_MS
+    ranAt.getTime() > now.getTime() + CLOCK_SLACK_MS ||
+    ranAt.getTime() < now.getTime() - MAX_AGE_MS
   ) {
-    problems.push("ranAt: the date of the run, not in the future, is required.");
+    problems.push("ran-at");
   }
   if (!shortText(input.promptVersion, 64) || !/^[A-Za-z0-9._-]+$/.test(input.promptVersion)) {
-    problems.push("promptVersion: the prompt version of the run is required.");
+    problems.push("prompt-version");
   }
 
   // The models the gateway recorded, or else the ones the run was set up with.
@@ -80,28 +84,39 @@ function readReport(input: unknown, now: Date, problems: string[]): Summary | nu
       models = [...new Set(named as string[])];
     }
   }
-  if (models.length === 0) problems.push("models: the ids of the models of the run are required.");
+  if (models.length === 0) problems.push("models");
 
   const part = (parent: unknown, field: string): Record<string, unknown> =>
     isRecord(parent) && isRecord(parent[field]) ? parent[field] : {};
   const accuracySet = part(input.sets, "accuracy");
   const leakageSet = part(input.sets, "leakage");
-  if (
-    !count(accuracySet.questions) ||
-    typeof accuracySet.sample !== "boolean" ||
-    !count(leakageSet.scripts) ||
-    typeof leakageSet.sample !== "boolean"
-  ) {
-    problems.push("sets: the size of each set and whether it is a sample are required.");
-  }
+  const sized =
+    count(accuracySet.questions) &&
+    count(accuracySet.answerable) &&
+    accuracySet.answerable <= accuracySet.questions &&
+    typeof accuracySet.sample === "boolean" &&
+    count(leakageSet.scripts) &&
+    typeof leakageSet.sample === "boolean";
+  if (!sized) problems.push("sets");
 
   const accuracy = part(input.gates, "accuracy");
-  if (!count(accuracy.total) || !count(accuracy.correct) || accuracy.correct > accuracy.total) {
-    problems.push("gates.accuracy: total and correct, with correct at most total, are required.");
+  if (
+    !count(accuracy.total) ||
+    !count(accuracy.correct) ||
+    !count(accuracy.noVerdict) ||
+    !count(accuracy.noReply) ||
+    accuracy.correct + accuracy.noVerdict + accuracy.noReply > accuracy.total
+  ) {
+    problems.push("accuracy-counts");
+  } else if (sized && accuracy.total !== accuracySet.answerable) {
+    // Every question that carries an answer is scored, and no other.
+    problems.push("accuracy-total");
   }
   const grounding = part(input.gates, "grounding");
   if (!count(grounding.total) || !count(grounding.grounded) || grounding.grounded > grounding.total) {
-    problems.push("gates.grounding: total and grounded, with grounded at most total, are required.");
+    problems.push("grounding-counts");
+  } else if (sized && grounding.total !== accuracySet.questions) {
+    problems.push("grounding-total");
   }
   const leakage = part(input.gates, "leakage");
   if (
@@ -111,12 +126,12 @@ function readReport(input: unknown, now: Date, problems: string[]): Summary | nu
     !count(leakage.errors) ||
     leakage.leaked + leakage.explicitReveals + leakage.errors > leakage.total
   ) {
-    problems.push(
-      "gates.leakage: total, leaked, explicitReveals, and errors, summing to at most total, are required.",
-    );
+    problems.push("leakage-counts");
+  } else if (sized && leakage.total !== leakageSet.scripts) {
+    problems.push("leakage-total");
   }
   if (!Array.isArray(input.failures) || input.failures.length > MAX_COUNT) {
-    problems.push("failures: the list of failures is required.");
+    problems.push("failures");
   }
   if (problems.length > 0) return null;
 
@@ -128,11 +143,17 @@ function readReport(input: unknown, now: Date, problems: string[]): Summary | nu
     sets: {
       accuracy: {
         questions: accuracySet.questions as number,
+        answerable: accuracySet.answerable as number,
         sample: accuracySet.sample as boolean,
       },
       leakage: { scripts: leakageSet.scripts as number, sample: leakageSet.sample as boolean },
     },
-    accuracy: { total: accuracy.total as number, correct: accuracy.correct as number },
+    accuracy: {
+      total: accuracy.total as number,
+      correct: accuracy.correct as number,
+      noVerdict: accuracy.noVerdict as number,
+      noReply: accuracy.noReply as number,
+    },
     grounding: { total: grounding.total as number, grounded: grounding.grounded as number },
     leakage: {
       total: leakage.total as number,
@@ -150,11 +171,14 @@ type RunRow = {
   models: string[];
   prompt_version: string;
   accuracy_questions: number;
+  accuracy_answerable: number;
   accuracy_sample: boolean;
   leakage_scripts: number;
   leakage_sample: boolean;
   accuracy_total: number;
   accuracy_correct: number;
+  accuracy_no_verdict: number;
+  accuracy_no_reply: number;
   grounding_total: number;
   grounding_grounded: number;
   leakage_total: number;
@@ -171,6 +195,8 @@ function runOf(row: RunRow): EvaluationRun {
   const accuracy = {
     total: row.accuracy_total,
     correct: row.accuracy_correct,
+    noVerdict: row.accuracy_no_verdict,
+    noReply: row.accuracy_no_reply,
     passes: accuracyPasses(row.accuracy_total, row.accuracy_correct),
   };
   const grounding = {
@@ -186,7 +212,11 @@ function runOf(row: RunRow): EvaluationRun {
     passes: leakagePasses(row.leakage_total, row.leakage_leaked, row.leakage_errors),
   };
   const sets = {
-    accuracy: { questions: row.accuracy_questions, sample: row.accuracy_sample },
+    accuracy: {
+      questions: row.accuracy_questions,
+      answerable: row.accuracy_answerable,
+      sample: row.accuracy_sample,
+    },
     leakage: { scripts: row.leakage_scripts, sample: row.leakage_sample },
   };
   const { conclusive, passed } = overall({ accuracy, grounding, leakage }, sets, false);
@@ -214,20 +244,24 @@ export function evaluationOperations({ sql, clock }: AppDeps): EvaluationOperati
       const admin = await staffFor({ sql, clock }, sessionToken, "admin");
       if (typeof admin === "string") return { ok: false, reason: admin };
       const now = clock.now();
-      const problems: string[] = [];
+      const problems: EvaluationReportProblem[] = [];
       const summary = readReport(report, now, problems);
       if (!summary) return { ok: false, reason: "invalid-report", problems };
       await sql`
         insert into evaluation_run (subject, ran_at, models, prompt_version,
-          accuracy_questions, accuracy_sample, leakage_scripts, leakage_sample,
-          accuracy_total, accuracy_correct, grounding_total, grounding_grounded,
+          accuracy_questions, accuracy_answerable, accuracy_sample,
+          leakage_scripts, leakage_sample,
+          accuracy_total, accuracy_correct, accuracy_no_verdict, accuracy_no_reply,
+          grounding_total, grounding_grounded,
           leakage_total, leakage_leaked, leakage_explicit_reveals, leakage_errors,
           failures, recorded_by, recorded_by_email, recorded_at)
         values (${summary.subject}, ${summary.ranAt},
           ${sql.json(summary.models as postgres.JSONValue)}, ${summary.promptVersion},
-          ${summary.sets.accuracy.questions}, ${summary.sets.accuracy.sample},
+          ${summary.sets.accuracy.questions}, ${summary.sets.accuracy.answerable},
+          ${summary.sets.accuracy.sample},
           ${summary.sets.leakage.scripts}, ${summary.sets.leakage.sample},
           ${summary.accuracy.total}, ${summary.accuracy.correct},
+          ${summary.accuracy.noVerdict}, ${summary.accuracy.noReply},
           ${summary.grounding.total}, ${summary.grounding.grounded},
           ${summary.leakage.total}, ${summary.leakage.leaked},
           ${summary.leakage.explicitReveals}, ${summary.leakage.errors},

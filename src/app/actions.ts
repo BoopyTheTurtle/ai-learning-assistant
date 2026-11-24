@@ -758,7 +758,13 @@ export async function recordEvaluationRun(form: FormData): Promise<void> {
   }
   const result = await getApp().recordEvaluationRun(await readSessionToken(), report);
   if (result.ok) redirect("/admin/evaluation?done=1");
-  redirect(result.reason === "invalid-report" ? "/admin/evaluation?error=invalid-report" : "/");
+  if (result.reason !== "invalid-report") redirect("/");
+  // Codes from a fixed list, which the page maps to its own words.
+  const query = new URLSearchParams({
+    error: "invalid-report",
+    problems: result.problems.join(","),
+  });
+  redirect(`/admin/evaluation?${query}`);
 }
 
 /** Saves the usage caps and the monthly spend ceiling. An empty ceiling unsets it. */

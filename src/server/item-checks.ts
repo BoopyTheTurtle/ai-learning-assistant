@@ -182,7 +182,7 @@ function sidesOf(text: string): string[] {
 }
 
 /** The formula a choice consists of, in the checker's syntax, or null. */
-function loneFormula(choice: string): string | null {
+export function loneFormula(choice: string): string | null {
   const text = choice.trim().replace(/\s*[.;,]$/, "");
   const [formula, ...more] = formulasOf(text);
   if (formula === undefined || more.length > 0 || withoutFormulas(text).trim() !== "") {

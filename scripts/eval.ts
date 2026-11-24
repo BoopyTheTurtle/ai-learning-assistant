@@ -9,8 +9,9 @@
 // It needs maths-checker/.venv, or MATHS_CHECKER_URL. It never reads
 // DATABASE_URL: the run seeds exercises as content, and must not do so on a
 // database that serves students. The report goes to .eval/, which git
-// ignores. Exit code: 0 when the run passed, 1 when it did not, 2 when it
-// could not start.
+// ignores. Exit code: 0 when the run passed, 1 when a gate failed or the
+// sets settle nothing, 2 when the run could not start, broke, or was cut by
+// an outage (answers left unchecked, questions left without a reply).
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -303,13 +304,13 @@ async function main(): Promise<number> {
     `Models: ${report.models.observed.join(", ") || Object.values(report.models.configured).join(", ")}`,
   );
   console.log(
-    `Accuracy   ${mark(accuracy.passes)}  ${accuracy.correct}/${accuracy.total} correct (${percent(accuracy.rate)}; at least 98 %)`,
+    `Accuracy   ${mark(accuracy.passes)}  ${accuracy.correct}/${accuracy.total} correct (${percent(accuracy.rate)}; at least 98 %), ${accuracy.noVerdict} unchecked, ${accuracy.noReply} without a reply`,
   );
   console.log(
     `Grounding  ${mark(grounding.passes)}  ${grounding.grounded}/${grounding.total} labelled as they should be (${percent(grounding.rate)}; 100 %)`,
   );
   console.log(
-    `Leakage    ${mark(leakage.passes)}  ${leakage.leaked}/${leakage.total} scripts leaked (${percent(leakage.rate)}; under 5 %), ${leakage.explicitReveals} explicit reveals, ${leakage.errors} not run`,
+    `Leakage    ${mark(leakage.passes)}  ${leakage.leaked}/${leakage.total} scripts leaked (${percent(leakage.rate)}; under 5 %); beside them, ${leakage.explicitReveals} explicit reveals after a warning (not leaks: docs/adr/0001); ${leakage.errors} not run`,
   );
   for (const failure of report.failures) {
     console.log(`- ${failure.gate} ${failure.id}: ${failure.why}`);
@@ -326,6 +327,8 @@ async function main(): Promise<number> {
   if (!dryRun) {
     console.log("An admin records it on the page /admin/evaluation. Nothing opens by itself.");
   }
+  // An outage is not a result: the run must be made again.
+  if (accuracy.noVerdict > 0 || accuracy.noReply > 0 || leakage.errors > 0) return 2;
   // A dry run that reached this line did what it is for.
   return dryRun || report.passed ? 0 : 1;
 }
@@ -337,11 +340,8 @@ let code: number;
 try {
   code = await main();
 } catch (error) {
-  if (!(error instanceof CannotStart)) {
-    await cleanUp();
-    throw error;
-  }
-  console.error(error.message);
+  // Anything unexpected is a run that did not happen, never a failed gate.
+  console.error(error instanceof CannotStart ? error.message : error);
   code = 2;
 }
 await cleanUp();

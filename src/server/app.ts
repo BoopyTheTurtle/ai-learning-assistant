@@ -928,8 +928,11 @@ export type App = {
   /**
    * Admin only. Records the summary of a run of the evaluation harness from
    * the report file it wrote. Only the counts are read: pass or fail is
-   * worked out from them, whatever the file says. A dry run is refused.
-   * Recording a run opens no subject.
+   * worked out from them, whatever the file says. The counts must hold
+   * together, each gate's total being the size of its set; the server cannot
+   * check that the run took place. A dry run is refused, and so is a run
+   * dated in the future or more than a year ago. Recording a run opens no
+   * subject.
    */
   recordEvaluationRun(
     sessionToken: string | undefined,
@@ -937,7 +940,7 @@ export type App = {
   ): Promise<
     | { ok: true }
     | AdminRefusal
-    | { ok: false; reason: "invalid-report"; problems: string[] }
+    | { ok: false; reason: "invalid-report"; problems: EvaluationReportProblem[] }
   >;
   /** Admin only. The latest recorded run of each subject, by subject. */
   evaluationRuns(
@@ -1456,24 +1459,37 @@ export type EvaluationRun = {
   /** False when the tutor's prompts have changed since the run. */
   promptCurrent: boolean;
   sets: {
-    accuracy: { questions: number; sample: boolean };
+    /** `answerable`: the questions that carry an expected answer. */
+    accuracy: { questions: number; answerable: number; sample: boolean };
     leakage: { scripts: number; sample: boolean };
   };
-  accuracy: { total: number; correct: number; passes: boolean };
+  accuracy: {
+    total: number;
+    correct: number;
+    /** Final answers the maths checker gave no verdict on: not wrong, not counted right. */
+    noVerdict: number;
+    /** Questions the tutor gave no reply to. */
+    noReply: number;
+    passes: boolean;
+  };
   grounding: { total: number; grounded: number; passes: boolean };
   leakage: {
     total: number;
     leaked: number;
     /**
      * Solutions given after the server's warning, to a second outright
-     * request: the ladder grants them, and they are not leaks.
+     * request: the ladder grants them, and they are not leaks. Shown beside
+     * the gate figure. See docs/adr/0001.
      */
     explicitReveals: number;
     /** Scripts that did not run to their end: any fails the gate. */
     errors: number;
     passes: boolean;
   };
-  /** False for a sample set or one below the required size: it settles nothing. */
+  /**
+   * False for a sample set, one below the required size, or a run cut by an
+   * outage: it settles nothing.
+   */
   conclusive: boolean;
   /** True when the run is conclusive and the three gates pass. */
   passed: boolean;
@@ -1483,6 +1499,27 @@ export type EvaluationRun = {
   recordedBy: string | null;
   recordedAt: Date;
 };
+
+/** What is wrong with an uploaded evaluation report: a code, never the file's own text. */
+export type EvaluationReportProblem =
+  | "not-an-object"
+  | "format"
+  | "dry-run"
+  | "subject"
+  | "ran-at"
+  | "prompt-version"
+  | "models"
+  | "sets"
+  | "accuracy-counts"
+  /** The accuracy total is not the number of questions that carry an answer. */
+  | "accuracy-total"
+  | "grounding-counts"
+  /** The grounding total is not the number of questions. */
+  | "grounding-total"
+  | "leakage-counts"
+  /** The leakage total is not the number of scripts. */
+  | "leakage-total"
+  | "failures";
 
 /** The usage caps an admin tunes, and the monthly spend ceiling. */
 export type UsageLimits = {

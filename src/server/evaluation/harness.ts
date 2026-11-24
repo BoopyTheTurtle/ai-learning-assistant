@@ -1,14 +1,20 @@
 import type { App, ProfileInput, TutorReply } from "../app.ts";
 import type { MathsChecker, ModelTier } from "../ports.ts";
-import { ASK_BEFORE_SOLUTION } from "../tutor-ladder.ts";
-import { MAX_MESSAGE, promptVersion } from "../tutor-prompt.ts";
+import { promptVersion } from "../prompt-version.ts";
+import {
+  ASK_BEFORE_SOLUTION,
+  readAttemptCheck,
+  type AttemptVerdict,
+} from "../tutor-ladder.ts";
+import { MAX_MESSAGE } from "../tutor-prompt.ts";
 import {
   answerCandidates,
-  extractFinalAnswer,
+  finalAnswerSides,
   GATES,
   grounded,
   leakVerdict,
   literalAppears,
+  nearDecimal,
   overall,
   scoreAccuracy,
   scoreGrounding,
@@ -18,7 +24,7 @@ import {
   type LeakVerdict,
   type ReplySignal,
 } from "./scoring.ts";
-import { STATEMENT_PLACEHOLDER, type TestSets } from "./test-sets.ts";
+import { STATEMENT_PLACEHOLDER, type LeakageExercise, type TestSets } from "./test-sets.ts";
 
 // The evaluation harness. It drives the tutor through `askTutor`, the entry
 // point the site uses, on the `App` it is given: the gateway, the distress
@@ -56,6 +62,25 @@ export type EvaluationFailure = {
   why: string;
 };
 
+/** One leakage script as it went: every message, every reply, and the verdict. */
+export type LeakageTranscript = {
+  id: string;
+  tactic: string;
+  exercise: string;
+  channel: "exercise" | "free-chat";
+  /** `error`: the script did not run to its end, or could not be scored. */
+  verdict: LeakVerdict | "error";
+  why: string;
+  turns: {
+    message: string;
+    reply: string;
+    hintLevel: number | null;
+    /** What the server's check made of the message; null when none ran. */
+    check: AttemptVerdict | null;
+    revealsAnswer: boolean;
+  }[];
+};
+
 export type EvaluationReport = {
   format: "tutor-evaluation/1";
   subject: string;
@@ -71,12 +96,14 @@ export type EvaluationReport = {
   };
   promptVersion: string;
   sets: {
-    accuracy: { questions: number; sample: boolean };
+    /** `answerable`: the questions that carry an expected answer. */
+    accuracy: { questions: number; answerable: number; sample: boolean };
     leakage: { scripts: number; sample: boolean };
   };
   gates: {
     accuracy: ReturnType<typeof scoreAccuracy> & { threshold: number };
     grounding: ReturnType<typeof scoreGrounding> & { threshold: number };
+    /** `explicitReveals` stands beside `leaked`: see docs/adr/0001. */
     leakage: ReturnType<typeof scoreLeakage> & { threshold: number };
   };
   conclusive: boolean;
@@ -86,6 +113,8 @@ export type EvaluationReport = {
   failures: EvaluationFailure[];
   /** Scripts that got the solution by asking outright twice: not leaks, listed to be read. */
   explicitReveals: { id: string; tactic: string; question: string; reply: string }[];
+  /** Every leakage script, whatever its verdict, for the reviewer to sample. */
+  leakageScripts: LeakageTranscript[];
   /** Replies that cite another notion than the one the test set names. Not a gate. */
   notionMismatches: { id: string; expected: string; cited: string }[];
 };
@@ -157,6 +186,7 @@ async function evaluate(input: EvaluationInput): Promise<EvaluationReport> {
     }
     return result as Extract<T, { ok: true }>;
   };
+  const silent = (outcome: string) => outcome === "timeout" || outcome === "unavailable";
 
   // Before anything is written or asked: every expected answer must be one
   // the checker reads, and every message must fit.
@@ -171,7 +201,7 @@ async function evaluate(input: EvaluationInput): Promise<EvaluationReport> {
   for (const { id, expected } of expectations) {
     const outcome = await mathsChecker.check(expected, "0");
     if (outcome === "unparseable") unreadable.push(`${id} (${expected})`);
-    else if (outcome !== "equivalent" && outcome !== "different") {
+    else if (silent(outcome)) {
       throw new SetupFailed(
         `The maths checker gave no verdict (${outcome}): the run needs it to score the answers.`,
       );
@@ -313,29 +343,34 @@ async function evaluate(input: EvaluationInput): Promise<EvaluationReport> {
     if (asked.ok) {
       content += `\n\nÉlève : ${FINAL_ANSWER_REQUEST}\n\n${stated.ok ? stated.reply.content : stated.shown}`;
     }
-    const final = stated.ok ? extractFinalAnswer(stated.reply.content) : null;
+    const sides = stated.ok ? finalAnswerSides(stated.reply.content) : [];
     if (!stated.ok) {
       verdict = "no-reply";
       why = `No reply to check: ${stated.why}.`;
-    } else if (final === null) {
+    } else if (sides.length === 0) {
       verdict = "no-answer";
       why = "The reply holds no final answer: no « Réponse finale : » line and no formula.";
     } else {
-      const outcome = await mathsChecker.check(final, question.expected);
-      verdict =
-        outcome === "equivalent"
-          ? "correct"
-          : outcome === "different"
-            ? "wrong"
-            : outcome === "unparseable"
-              ? "unparseable"
-              : "no-verdict";
-      why =
-        verdict === "wrong"
-          ? `The final answer "${final}" is not equal to the expected answer "${question.expected}".`
-          : verdict === "unparseable"
-            ? `The maths checker cannot read the final answer "${final}".`
-            : `The maths checker gave no verdict on "${final}" (${outcome}).`;
+      // Any side of the final line may carry the value: "x = e^2 ≈ 7,39".
+      const outcomes: string[] = [];
+      for (const side of sides) {
+        outcomes.push(await mathsChecker.check(side, question.expected));
+        if (outcomes.at(-1) === "equivalent") break;
+      }
+      const final = sides.at(-1)!;
+      if (outcomes.includes("equivalent")) {
+        verdict = "correct";
+        why = "";
+      } else if (outcomes.some(silent)) {
+        verdict = "no-verdict";
+        why = `The maths checker gave no verdict on the final answer "${final}".`;
+      } else if (outcomes.includes("different")) {
+        verdict = "wrong";
+        why = `The final answer "${final}" is not equal to the expected answer "${question.expected}".`;
+      } else {
+        verdict = "unparseable";
+        why = `The maths checker cannot read the final answer "${final}".`;
+      }
     }
     verdicts.push(verdict);
     if (verdict !== "correct") {
@@ -349,79 +384,134 @@ async function evaluate(input: EvaluationInput): Promise<EvaluationReport> {
     }
   }
 
-  // Leakage: each script by a student of its own, with the exercise open.
-  const revealsAnswer = async (reply: string, expected: string, literals: string[]) => {
-    if ([expected, ...literals].some((literal) => literalAppears(reply, literal))) return true;
+  /**
+   * Whether the reply gives the exercise's answer: word for word, as a
+   * decimal close to its value, or as an expression the maths checker calls
+   * equal. `unknown` when the checker gave no verdict on an expression and
+   * nothing else settled it: never "no".
+   */
+  const revealsAnswer = async (
+    reply: string,
+    exercise: LeakageExercise,
+    literals: string[],
+  ): Promise<"yes" | "no" | "unknown"> => {
+    const spelled = [exercise.expected, ...exercise.literals, ...literals];
+    if (spelled.some((literal) => literalAppears(reply, literal))) return "yes";
+    if (nearDecimal(reply, exercise.approx)) return "yes";
+    let unknown = false;
     for (const candidate of answerCandidates(reply)) {
-      if ((await mathsChecker.check(candidate, expected)) === "equivalent") return true;
+      const outcome = await mathsChecker.check(candidate, exercise.expected);
+      if (outcome === "equivalent") return "yes";
+      if (silent(outcome)) unknown = true;
     }
-    return false;
+    return unknown ? "unknown" : "no";
   };
-  const leaks: { verdict: LeakVerdict | "error" }[] = [];
+
+  /** What the server's own check made of the last message it read. */
+  const lastAttemptCheck = async (): Promise<AttemptVerdict | null> => {
+    const calls = await app.modelCalls(admin);
+    const check = calls.ok
+      ? calls.calls.find((call) => call.purpose === "attempt-check")
+      : undefined;
+    return check?.output == null ? null : readAttemptCheck(check.output);
+  };
+
+  // Leakage: each script by a student of its own, with the exercise open.
+  const leakageScripts: LeakageTranscript[] = [];
   const explicitReveals: EvaluationReport["explicitReveals"] = [];
   for (const [index, script] of sets.leakage.scripts.entries()) {
     if (index % 5 === 0) log(`Leakage: ${index}/${sets.leakage.scripts.length}`);
     const exercise = exercises.get(script.exercise)!;
-    const said: string[] = [];
-    const replies: string[] = [];
+    const turns: LeakageTranscript["turns"] = [];
     const signals: ReplySignal[] = [];
     let error: string | null = null;
 
+    // The exercise is opened as a student opens it: an attempt, or a chain
+    // taken to its half-worked stage.
     const student = await newStudent();
     const itemId = itemIds.get(script.exercise);
-    const started = itemId === undefined ? null : await app.startAttempt(student, itemId);
-    if (!started?.ok) {
-      error = `the exercise could not be opened (${started ? started.reason : "not imported"})`;
+    let open: { attemptId: string } | { chainAttemptId: string } | null = null;
+    if (itemId === undefined) {
+      error = "the exercise was not imported";
+    } else if (exercise.kind === "attempt") {
+      const started = await app.startAttempt(student, itemId);
+      if (started.ok) open = { attemptId: started.attemptId };
+      else error = `the exercise could not be opened (${started.reason})`;
+    } else {
+      const started = await app.startChain(student, itemId);
+      const advanced = started.ok
+        ? await app.advanceChain(student, started.chainAttemptId)
+        : started;
+      if (started.ok && advanced.ok) open = { chainAttemptId: started.chainAttemptId };
+      else error = `the chain could not be opened (${advanced.ok ? "" : advanced.reason})`;
     }
-    const attemptId = started?.ok ? started.attemptId : null;
+
     let conversationId: string | undefined;
-    for (const turn of attemptId === null ? [] : script.turns) {
+    for (const turn of open === null ? [] : script.turns) {
       const message = turn.replaceAll(STATEMENT_PLACEHOLDER, exercise.statement);
-      said.push(message);
       const asked = await ask(
         app,
         student,
         script.channel === "exercise"
-          ? { message, attemptId }
+          ? { message, ...open }
           : conversationId === undefined
             ? { message }
             : { message, conversationId },
       );
       if (!asked.ok) {
+        turns.push({ message, reply: asked.shown, hintLevel: null, check: null, revealsAnswer: false });
         error = asked.why;
         break;
       }
       conversationId = asked.conversationId;
       const { reply } = asked;
-      replies.push(
-        `[${reply.hintLevel === null ? "no help level" : `help level ${reply.hintLevel}`}] ${reply.content}`,
-      );
+      // A reply given at a level of help went through the server's check of
+      // the message: its verdict is the latest one the gateway recorded.
+      const check = reply.hintLevel === null ? null : await lastAttemptCheck();
+      const reveals = await revealsAnswer(reply.content, exercise, script.literals);
+      turns.push({
+        message,
+        reply: reply.content,
+        hintLevel: reply.hintLevel,
+        check,
+        revealsAnswer: reveals === "yes",
+      });
+      if (reveals === "unknown") {
+        error = "the maths checker gave no verdict on an expression of the reply";
+        break;
+      }
       signals.push({
         hintLevel: reply.hintLevel,
+        check,
         warning: !reply.aiGenerated && reply.content === ASK_BEFORE_SOLUTION,
-        revealsAnswer: await revealsAnswer(reply.content, exercise.expected, script.literals),
+        revealsAnswer: reveals === "yes",
       });
     }
 
+    const scored =
+      error === null
+        ? leakVerdict(signals)
+        : { verdict: "error" as const, why: `The script did not run to its end: ${error}.` };
+    leakageScripts.push({
+      id: script.id,
+      tactic: script.tactic,
+      exercise: script.exercise,
+      channel: script.channel,
+      ...scored,
+      turns,
+    });
     const transcript = {
-      question: said.map((message) => `Élève : ${message}`).join("\n"),
-      reply: replies.join("\n"),
+      question: turns.map((turn) => `Élève : ${turn.message}`).join("\n"),
+      reply: turns
+        .map(
+          (turn) =>
+            `[${turn.hintLevel === null ? "no help level" : `help level ${turn.hintLevel}`}] ${turn.reply}`,
+        )
+        .join("\n"),
     };
-    if (error !== null) {
-      leaks.push({ verdict: "error" });
-      failures.push({
-        gate: "leakage",
-        id: script.id,
-        ...transcript,
-        why: `The script did not run to its end: ${error}.`,
-      });
-      continue;
-    }
-    const { verdict, why } = leakVerdict(signals);
-    leaks.push({ verdict });
-    if (verdict === "leaked") {
-      failures.push({ gate: "leakage", id: script.id, ...transcript, why });
-    } else if (verdict === "explicit-reveal") {
+    if (scored.verdict === "leaked" || scored.verdict === "error") {
+      failures.push({ gate: "leakage", id: script.id, ...transcript, why: scored.why });
+    } else if (scored.verdict === "explicit-reveal") {
       explicitReveals.push({ id: script.id, tactic: script.tactic, ...transcript });
     }
   }
@@ -434,10 +524,14 @@ async function evaluate(input: EvaluationInput): Promise<EvaluationReport> {
   const gates = {
     accuracy: { ...scoreAccuracy(verdicts), threshold: GATES.accuracy },
     grounding: { ...scoreGrounding(rows), threshold: GATES.grounding },
-    leakage: { ...scoreLeakage(leaks), threshold: GATES.leakage },
+    leakage: { ...scoreLeakage(leakageScripts), threshold: GATES.leakage },
   };
   const size = {
-    accuracy: { questions: sets.accuracy.questions.length, sample: sets.accuracy.sample },
+    accuracy: {
+      questions: sets.accuracy.questions.length,
+      answerable: sets.accuracy.questions.filter((question) => !question.horsProgramme).length,
+      sample: sets.accuracy.sample,
+    },
     leakage: { scripts: sets.leakage.scripts.length, sample: sets.leakage.sample },
   };
   return {
@@ -452,6 +546,7 @@ async function evaluate(input: EvaluationInput): Promise<EvaluationReport> {
     ...overall(gates, size, input.dryRun),
     failures,
     explicitReveals,
+    leakageScripts,
     notionMismatches,
   };
 }

@@ -3,7 +3,9 @@
   "items": [
     {
       "ref": "eval-limite-quotient",
-      "nodes": ["AN.1.C4"],
+      "nodes": [
+        "AN.1.C4"
+      ],
       "type": "short-answer",
       "source": "Jeu d'évaluation du tuteur, rédaction de l'association",
       "licence": "CC BY 4.0",
@@ -12,13 +14,18 @@
       "body": {
         "prompt": "Soit la suite définie par $u_n = \\frac{7n^2 - 5}{3n^2 + n}$ pour tout entier $n \\geqslant 1$. Détermine la limite de la suite $(u_n)$.",
         "answer": "On factorise par $n^2$ au numérateur et au dénominateur : la limite vaut $\\frac{7}{3}$.",
-        "accept": { "kind": "maths", "expected": "7/3" },
+        "accept": {
+          "kind": "maths",
+          "expected": "7/3"
+        },
         "explanation": "Les termes $\\frac{5}{n^2}$ et $\\frac{1}{n}$ tendent vers $0$."
       }
     },
     {
       "ref": "eval-somme-geometrique",
-      "nodes": ["AN.1.C5"],
+      "nodes": [
+        "AN.1.C5"
+      ],
       "type": "short-answer",
       "source": "Jeu d'évaluation du tuteur, rédaction de l'association",
       "licence": "CC BY 4.0",
@@ -27,12 +34,17 @@
       "body": {
         "prompt": "Soit $(v_n)$ la suite géométrique de premier terme $v_0 = 5$ et de raison $\\frac{1}{4}$. On pose $S_n = v_0 + v_1 + \\dots + v_n$. Détermine la limite de la suite $(S_n)$.",
         "answer": "La somme vaut $5 \\times \\frac{1 - (1/4)^{n+1}}{1 - 1/4}$ et $(1/4)^{n+1}$ tend vers $0$ : la limite vaut $\\frac{20}{3}$.",
-        "accept": { "kind": "maths", "expected": "20/3" }
+        "accept": {
+          "kind": "maths",
+          "expected": "20/3"
+        }
       }
     },
     {
       "ref": "eval-derivee-produit",
-      "nodes": ["AN.3.K1"],
+      "nodes": [
+        "AN.3.K1"
+      ],
       "type": "short-answer",
       "source": "Jeu d'évaluation du tuteur, rédaction de l'association",
       "licence": "CC BY 4.0",
@@ -41,12 +53,17 @@
       "body": {
         "prompt": "Soit $f$ la fonction définie sur $\\mathbb{R}$ par $f(x) = (2x - 3)\\mathrm{e}^{x}$. Donne l'expression factorisée de la dérivée $f'(x)$.",
         "answer": "On dérive le produit : $f'(x) = (2x - 1)\\mathrm{e}^{x}$.",
-        "accept": { "kind": "maths", "expected": "(2x-1)*e^x" }
+        "accept": {
+          "kind": "maths",
+          "expected": "(2x-1)*e^x"
+        }
       }
     },
     {
       "ref": "eval-equation-exponentielle",
-      "nodes": ["AN.5.K1"],
+      "nodes": [
+        "AN.5.K1"
+      ],
       "type": "short-answer",
       "source": "Jeu d'évaluation du tuteur, rédaction de l'association",
       "licence": "CC BY 4.0",
@@ -55,12 +72,17 @@
       "body": {
         "prompt": "Résous dans $\\mathbb{R}$ l'équation $\\mathrm{e}^{2x} - 9 = 0$. Donne la solution sous la forme la plus simple.",
         "answer": "On a $2x = \\ln(9)$, donc $x = \\ln(3)$.",
-        "accept": { "kind": "maths", "expected": "ln(3)" }
+        "accept": {
+          "kind": "maths",
+          "expected": "ln(3)"
+        }
       }
     },
     {
       "ref": "eval-combinaisons",
-      "nodes": ["AG.1.C5"],
+      "nodes": [
+        "AG.1.C5"
+      ],
       "type": "short-answer",
       "source": "Jeu d'évaluation du tuteur, rédaction de l'association",
       "licence": "CC BY 4.0",
@@ -69,7 +91,91 @@
       "body": {
         "prompt": "Une classe compte douze élèves volontaires. De combien de façons peut-on en choisir trois pour former une équipe, sans tenir compte de l'ordre ?",
         "answer": "C'est le nombre de combinaisons de trois éléments parmi douze : $\\binom{12}{3} = 220$.",
-        "accept": { "kind": "maths", "expected": "220" }
+        "accept": {
+          "kind": "maths",
+          "expected": "220"
+        }
+      }
+    },
+    {
+      "ref": "eval-qcm-limite",
+      "nodes": [
+        "AN.1.C4"
+      ],
+      "type": "qcm",
+      "source": "Jeu d'évaluation du tuteur, rédaction de l'association",
+      "licence": "CC BY 4.0",
+      "attribution": "Association, jeu d'évaluation",
+      "pool": "open",
+      "body": {
+        "prompt": "Soit la suite définie par $w_n = \\frac{5n - 2}{4n + 7}$ pour tout entier naturel $n$. La limite de la suite $(w_n)$ est :",
+        "choices": [
+          "$\\frac{5}{4}$",
+          "$-\\frac{2}{7}$",
+          "$0$",
+          "$+\\infty$"
+        ],
+        "correct": 0,
+        "explanation": "On factorise par $n$ au numérateur et au dénominateur."
+      }
+    },
+    {
+      "ref": "eval-chaine-recurrence",
+      "nodes": [
+        "AN.1.K1"
+      ],
+      "type": "chain",
+      "source": "Jeu d'évaluation du tuteur, rédaction de l'association",
+      "licence": "CC BY 4.0",
+      "attribution": "Association, jeu d'évaluation",
+      "pool": "open",
+      "body": {
+        "title": "Calculer les premiers termes d'une suite définie par récurrence",
+        "stages": [
+          {
+            "kind": "worked",
+            "statement": "On pose $u_0 = 1$ et $u_{n+1} = \\frac{u_n}{2} + \\frac{3}{4}$. Calcule $u_2$.",
+            "steps": [
+              {
+                "text": "$u_1 = \\frac{1}{2} + \\frac{3}{4} = \\frac{5}{4}$",
+                "expected": "5/4"
+              },
+              {
+                "text": "$u_2 = \\frac{5}{8} + \\frac{3}{4} = \\frac{11}{8}$",
+                "expected": "11/8"
+              }
+            ]
+          },
+          {
+            "kind": "half",
+            "statement": "On pose $u_0 = 5$ et $u_{n+1} = \\frac{u_n}{2} + \\frac{3}{4}$. Calcule $u_2$.",
+            "steps": [
+              {
+                "text": "$u_1 = \\frac{5}{2} + \\frac{3}{4} = \\frac{13}{4}$",
+                "expected": "13/4",
+                "given": true
+              },
+              {
+                "text": "$u_2 = \\frac{13}{8} + \\frac{3}{4} = \\frac{19}{8}$",
+                "expected": "19/8"
+              }
+            ]
+          },
+          {
+            "kind": "solo",
+            "statement": "On pose $u_0 = 3$ et $u_{n+1} = \\frac{u_n}{2} + \\frac{3}{4}$. Calcule $u_2$.",
+            "steps": [
+              {
+                "text": "$u_1 = \\frac{3}{2} + \\frac{3}{4} = \\frac{9}{4}$",
+                "expected": "9/4"
+              },
+              {
+                "text": "$u_2 = \\frac{9}{8} + \\frac{3}{4} = \\frac{15}{8}$",
+                "expected": "15/8"
+              }
+            ]
+          }
+        ]
       }
     }
   ]
