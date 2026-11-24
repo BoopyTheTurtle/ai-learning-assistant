@@ -10,10 +10,17 @@ Use npm. Node 24 runs the TypeScript scripts directly.
 
 - `npm run dev` starts the site on port 3000. Without `DATABASE_URL` it runs a local
   Postgres from the `embedded-postgres` package, stored under `.data/`, and migrates it.
-  Emails land in `.outbox/emails.jsonl` and in the console.
+  Emails land in `.outbox/emails.jsonl` and in the console. Without `MATHS_CHECKER_URL`
+  it starts the maths checker from `maths-checker/.venv` on port `MATHS_CHECKER_PORT`
+  (default 8100, or a free port when 8100 is taken) and stops it on exit. A port named
+  in `MATHS_CHECKER_PORT` must be free: the script stops with an error otherwise.
+  Without the virtualenv it logs one line and maths answers are refused as
+  "unavailable". The script also stops when the database is not encoded in UTF8; for
+  the local one, delete `.data/pg` and start again.
 - `npm test` runs the server tests (Vitest). One file: `npx vitest run test/sign-in.test.ts`.
 - `npm run test:e2e` runs the browser tests (Playwright). It starts its own dev server
-  on port 3100 with a separate database under `.data/e2e-pg`. First run:
+  on port 3100 with a separate database under `.data/e2e-pg` and its own maths checker
+  on port 8191, so it needs `maths-checker/.venv`. First run:
   `npx playwright install chromium`.
 - `npm run typecheck` runs `tsc --noEmit`.
 - `npm run db:migrate` applies `migrations/*.sql` to `DATABASE_URL`.
@@ -38,14 +45,22 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
   result type, and `createApp`. Pages and server actions call its operations, and so do
   the tests. New behaviour goes behind this interface, never in a page.
 - Each area implements its operations in its own module (`sign-in.ts`, `profile.ts`,
-  `roles.ts`, `programme.ts`) as a function `xxxOperations(deps)` returning
-  `Pick<App, ...>`; `createApp` spreads them together.
-- `src/server/ports.ts` declares what the app needs from outside: the email sender and
-  the clock. Tests fake both; `src/server/runtime.ts` wires the real ones from
-  environment variables (`DATABASE_URL`, `BASE_URL`, `EMAIL_TRANSPORT`,
-  `FIRST_ADMIN_EMAIL`). Add a port for every new outside dependency (the AI model, the
-  maths checker), with a fake in `test/harness.ts`. Never read the system clock in
+  `roles.ts`, `programme.ts`, `content.ts`, `practice.ts`) as a function
+  `xxxOperations(deps)` returning `Pick<App, ...>`; `createApp` spreads them together.
+- `src/server/ports.ts` declares what the app needs from outside: the email sender, the
+  clock, and the maths checker. Tests fake all three; `src/server/runtime.ts` wires the
+  real ones from environment variables (`DATABASE_URL`, `BASE_URL`, `EMAIL_TRANSPORT`,
+  `FIRST_ADMIN_EMAIL`, `MATHS_CHECKER_URL`). Add a port for every new outside dependency
+  (the AI model), with a fake in `test/harness.ts`. Never read the system clock in
   `src/server`: use `clock.now()`.
+- Every student-facing read of content goes through `servedVersions` in `content.ts`:
+  approved, in circulation, pool open. `practice.ts` opens an attempt on the exact
+  version served and writes one `learning_event` row per graded answer, in the
+  transaction that closes the attempt. Later features read those events. A student has
+  at most one open attempt per item, and every step re-checks the gate.
+- `src/app/maths.tsx` exports `<Maths text>`, which renders the `$...$` formulas of
+  official wording and item text with KaTeX on the server. Use it wherever such text is
+  shown. No other file may use `dangerouslySetInnerHTML`.
 - `src/app/` holds the Next.js pages and `actions.ts`, the server actions. They stay
   thin: read the session cookie, call the server interface, render or redirect.
 - `migrations/` holds plain SQL files, applied in filename order.
@@ -86,7 +101,10 @@ Work test-first: one failing test, then the code that passes it.
 - Server tests call the server interface against a real Postgres database. Each test
   file has its own database, and `createTestApp` in `test/harness.ts` empties it before
   every test, so a test starts from nothing; the email sender and clock are faked (`t.emails`, `t.advance(ms)`; the fake clock starts on 18 January
-  2027). `signIn(t, email)` returns a session token.
+  2027). `signIn(t, email)` returns a session token. The maths checker is faked too:
+  `t.mathsChecker.script(student, expected, outcome)` fixes a verdict, and
+  `t.mathsChecker.calls` lists the checks asked for. Server tests never call the real
+  service; the browser tests do.
 - Assert on what a student, reviewer, or admin can observe through the interface. Do
   not query tables from a test, and do not test private functions.
 - Expected values come from the spec or a worked example, never from recomputing them

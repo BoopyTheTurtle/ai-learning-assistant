@@ -206,3 +206,64 @@ ul.official {
   margin: 0;
   padding-left: 1.25rem;
 }
+
+/* Formulas come from KaTeX. */
+.katex {
+  max-width: 100%;
+}
+
+.question {
+  font-size: 1.1875rem;
+  overflow-wrap: anywhere;
+}
+
+.checked {
+  padding: 0.5rem 0.75rem;
+  border-left: 4px solid var(--accent);
+  background: #f3f6fd;
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+.feedback {
+  margin-top: 1.25rem;
+  padding: 0 0.75rem 0.25rem;
+  border: 1px solid #767676;
+  border-radius: 0.375rem;
+  overflow-wrap: anywhere;
+}
+
+.feedback h2 {
+  font-size: 1.1875rem;
+}
+
+.verdict {
+  vertical-align: middle;
+}
+
+.keypad {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.375rem;
+  margin-top: 0.5rem;
+}
+
+.keypad button {
+  margin: 0;
+  min-height: 2.75rem;
+  padding: 0.25rem;
+  color: var(--text);
+  background: #eef1f8;
+  border: 1px solid #767676;
+  font-weight: 600;
+}
+
+button:disabled,
+input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+code {
+  font-size: 0.9375rem;
+}

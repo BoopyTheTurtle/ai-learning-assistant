@@ -3,7 +3,18 @@ import postgres from "postgres";
 import { inject } from "vitest";
 import { createApp, type App } from "../src/server/app.ts";
 import { TEMPLATE_DATABASE } from "./template.ts";
-import type { EmailMessage } from "../src/server/ports.ts";
+import type { EmailMessage, MathsOutcome } from "../src/server/ports.ts";
+
+/**
+ * Stands in for the maths checker service. Unscripted, it calls two
+ * expressions equivalent when they are the same text, spaces aside.
+ */
+export type FakeMathsChecker = {
+  /** Fixes the outcome of checking this pair. */
+  script(student: string, expected: string, outcome: MathsOutcome): void;
+  /** Every check the app has asked for, oldest first. */
+  calls: { student: string; expected: string }[];
+};
 
 export type TestApp = {
   app: App;
@@ -11,6 +22,7 @@ export type TestApp = {
   emails: EmailMessage[];
   /** Moves the fake clock forward. */
   advance(ms: number): void;
+  mathsChecker: FakeMathsChecker;
   close(): Promise<void>;
 };
 
@@ -55,6 +67,15 @@ export async function createTestApp(
   const emails: EmailMessage[] = [];
   let now = new Date("2027-01-18T08:00:00Z").getTime();
 
+  const scripted = new Map<string, MathsOutcome>();
+  const mathsChecker: FakeMathsChecker = {
+    script(student, expected, outcome) {
+      scripted.set(`${student}|${expected}`, outcome);
+    },
+    calls: [],
+  };
+  const spaceless = (text: string) => text.replace(/\s+/g, "");
+
   const app = createApp({
     sql,
     email: {
@@ -63,6 +84,15 @@ export async function createTestApp(
       },
     },
     clock: { now: () => new Date(now) },
+    mathsChecker: {
+      async check(student, expected) {
+        mathsChecker.calls.push({ student, expected });
+        return (
+          scripted.get(`${student}|${expected}`) ??
+          (spaceless(student) === spaceless(expected) ? "equivalent" : "different")
+        );
+      },
+    },
     baseUrl: "https://app.test",
     firstAdminEmail: options.firstAdminEmail,
   });
@@ -73,6 +103,7 @@ export async function createTestApp(
     advance(ms) {
       now += ms;
     },
+    mathsChecker,
     // The file's database stays open for its next test; global setup
     // drops every test database when the run ends.
     async close() {},

@@ -46,6 +46,9 @@ export default async function setup(project: TestProject) {
     password: "postgres",
     port,
     persistent: false,
+    // On Windows the default follows the system code page, which cannot
+    // store every character a student may type.
+    initdbFlags: ["--encoding=UTF8"],
     // Throwaway data: skipping disk syncs makes database creation fast.
     postgresFlags: [
       "-c", "fsync=off",

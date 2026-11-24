@@ -23,6 +23,10 @@ export default defineConfig({
       EMAIL_TRANSPORT: "file",
       FIRST_ADMIN_EMAIL: "admin-e2e@example.test",
       EMAIL_OUTBOX_DIR: ".outbox/e2e",
+      // Empty, so the dev script starts its own maths checker, on a port a
+      // developer's running site does not use.
+      MATHS_CHECKER_URL: "",
+      MATHS_CHECKER_PORT: "8191",
     },
   },
 });

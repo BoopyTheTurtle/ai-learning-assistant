@@ -638,7 +638,7 @@ function checkReason(value: unknown): string | null {
 }
 
 /** The ids of a node and of every node beneath it. */
-async function nodesUnder(sql: Sql, rootIds: string[]): Promise<string[]> {
+export async function nodesUnder(sql: Sql, rootIds: string[]): Promise<string[]> {
   if (rootIds.length === 0) return [];
   const rows = await sql<{ id: string }[]>`
     with recursive under as (
@@ -649,6 +649,77 @@ async function nodesUnder(sql: Sql, rootIds: string[]): Promise<string[]> {
     select id from under
   `;
   return rows.map((row) => row.id);
+}
+
+/** The approved version of an item that students receive, with its item. */
+export type ServedRow = VersionRow & { item_id: string; ref: string; type: ItemType };
+
+/**
+ * Which items to look at: those tagged to one of the nodes, one item if it
+ * belongs to one of the programme versions, or every item of the versions.
+ */
+export type ServedScope =
+  | { under: string[] }
+  | { itemId: string; versions: string[] }
+  | { versions: string[] };
+
+/**
+ * Server-internal. The gate every student-facing read goes through: only
+ * approved versions of items in circulation are read at all. The newest
+ * approved version of each item is served, whatever was imported or rejected
+ * after it. Sorted by ref.
+ */
+export async function servedVersions(
+  sql: Sql,
+  scope: ServedScope,
+): Promise<ServedRow[]> {
+  const ids = "under" in scope ? scope.under : scope.versions;
+  if (ids.length === 0) return [];
+  const within =
+    "under" in scope
+      ? sql`exists (
+          select 1 from content_item_node tag
+          where tag.item_id = item.id and tag.node_id in ${sql(scope.under)}
+        )`
+      : "itemId" in scope
+        ? sql`item.id = ${scope.itemId}
+            and item.programme_version_id in ${sql(scope.versions)}`
+        : sql`item.programme_version_id in ${sql(scope.versions)}`;
+  const rows = await sql<ServedRow[]>`
+    select distinct on (item.id) version.*, item.id as item_id, item.ref,
+      item.type
+    from content_item item
+    join content_item_version version
+      on version.item_id = item.id and version.status = 'approved'
+    where item.withdrawn_at is null and ${within}
+    order by item.id, version.version desc
+  `;
+  const [nonCommercial] = await sql<{ value: unknown }[]>`
+    select value from setting where key = ${NON_COMMERCIAL_SWITCH}
+  `;
+  return (
+    rows
+      // The pool of the newest approved version decides: an older version
+      // in another pool is not served in its place.
+      .filter((row) => row.pool !== "non-commercial" || nonCommercial?.value === true)
+      .sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0))
+  );
+}
+
+/** A served version as one student receives it: never the answer. */
+export function practiceItemOf(row: ServedRow, accountId: string): PracticeItem {
+  return {
+    id: row.item_id,
+    version: row.version,
+    type: row.type,
+    // The version row's id never leaves the server: it seeds the order and
+    // the keys of a QCM's choices.
+    body: studentSafe(row.type, row.body, row.id, accountId),
+    teacherChecked: true,
+    source: row.source,
+    licence: row.licence,
+    attribution: row.attribution,
+  };
 }
 
 /**
@@ -1178,45 +1249,8 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
       `;
       if (roots.length === 0) return { ok: false, reason: "unknown-node" };
       const under = await nodesUnder(sql, roots.map((row) => row.id));
-
-      // The gate: only approved versions of items in circulation are read at
-      // all. The newest approved version of each item is served, whatever
-      // was imported or rejected after it.
-      const rows = await sql<
-        (VersionRow & { item_id: string; ref: string; type: ItemType })[]
-      >`
-        select distinct on (item.id) version.*, item.id as item_id, item.ref,
-          item.type
-        from content_item item
-        join content_item_version version
-          on version.item_id = item.id and version.status = 'approved'
-        where item.withdrawn_at is null
-          and exists (
-            select 1 from content_item_node tag
-            where tag.item_id = item.id and tag.node_id in ${sql(under)}
-          )
-        order by item.id, version.version desc
-      `;
-      const { enabled: nonCommercial } = await poolSwitch();
-      const items = rows
-        // The pool of the newest approved version decides: an older version
-        // in another pool is not served in its place.
-        .filter((row) => row.pool !== "non-commercial" || nonCommercial)
-        .sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0))
-        .map(
-          (row): PracticeItem => ({
-            id: row.item_id,
-            version: row.version,
-            type: row.type,
-            // The version row's id never leaves the server: it seeds the
-            // order and the keys of a QCM's choices.
-            body: studentSafe(row.type, row.body, row.id, account.id),
-            teacherChecked: true,
-            source: row.source,
-            licence: row.licence,
-            attribution: row.attribution,
-          }),
-        );
+      const rows = await servedVersions(sql, { under });
+      const items = rows.map((row) => practiceItemOf(row, account.id));
       return { ok: true, items };
     },
 

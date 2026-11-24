@@ -13,6 +13,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "katex": "^0.19.1",
     "next": "^16.4.6",
     "postgres": "^4.1.1",
     "react": "^19.3.1",

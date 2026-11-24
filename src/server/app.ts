@@ -1,7 +1,8 @@
 import type { Sql } from "postgres";
 import type { Option, Speciality } from "./catalogue.ts";
 import { contentOperations } from "./content.ts";
-import type { Clock, EmailSender } from "./ports.ts";
+import type { Clock, EmailSender, MathsChecker } from "./ports.ts";
+import { practiceOperations } from "./practice.ts";
 import { profileOperations } from "./profile.ts";
 import { programmeOperations } from "./programme.ts";
 import { roleOperations } from "./roles.ts";
@@ -11,6 +12,7 @@ export type AppDeps = {
   sql: Sql;
   email: EmailSender;
   clock: Clock;
+  mathsChecker: MathsChecker;
   /** Origin of the site, used to build links in emails. */
   baseUrl: string;
   /**
@@ -240,6 +242,147 @@ export type App = {
       }
     | AdminRefusal
   >;
+
+  /**
+   * The codes of the nodes an active student can practise: those with, on
+   * them or beneath them, at least one item `startAttempt` would accept.
+   */
+  practiceNodes(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; codes: string[] } | StudentRefusal>;
+  /**
+   * Opens an attempt on one item, which must be one `practiceItems` would
+   * serve this student now and of a type answered here: recall, short
+   * answer, or QCM. The attempt records the version served.
+   */
+  startAttempt(
+    sessionToken: string | undefined,
+    itemId: string,
+  ): Promise<StartAttemptResult>;
+  /**
+   * Opens an attempt on the first item under a node that the student has
+   * not answered today (Paris time), in the order `practiceItems` lists
+   * them. With `again`, once all are answered, on the one answered longest
+   * ago.
+   */
+  startNextAttempt(
+    sessionToken: string | undefined,
+    nodeCode: string,
+    options?: { again?: boolean },
+  ): Promise<
+    | Extract<StartAttemptResult, { ok: true }>
+    | StudentRefusal
+    | {
+        ok: false;
+        reason: "unknown-node" | "nothing-to-practise" | "all-answered-today";
+      }
+  >;
+  /**
+   * Records how sure the student is, from 1 "je ne sais pas" to 4 "certain".
+   * Stated once, before answering. A recall item is self-graded: stating
+   * confidence reveals its answer.
+   */
+  stateConfidence(
+    sessionToken: string | undefined,
+    attemptId: string,
+    confidence: number,
+  ): Promise<
+    | { ok: true; revealed: string | null }
+    | StudentRefusal
+    | { ok: false; reason: "not-found" | "invalid-confidence" | "already-stated" }
+  >;
+  /**
+   * Grades the answer, closes the attempt, and records one learning event.
+   * The shape of the answer follows the item: `{ knewIt }` for recall,
+   * `{ key }` for a QCM, `{ text }` for a short answer. When the maths
+   * checker gives no verdict, nothing is recorded and the attempt stays open.
+   */
+  submitAnswer(
+    sessionToken: string | undefined,
+    attemptId: string,
+    answer: unknown,
+  ): Promise<SubmitAnswerResult>;
+  /** One of the caller's own attempts, as far as it has gone. */
+  attempt(
+    sessionToken: string | undefined,
+    attemptId: string,
+  ): Promise<
+    | { ok: true; attempt: AttemptView }
+    | StudentRefusal
+    | { ok: false; reason: "not-found" }
+  >;
+  /** The caller's own learning events, newest first. */
+  myLearningEvents(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; events: LearningEvent[] } | StudentRefusal>;
+};
+
+/** Only an active student with a profile practises. */
+export type StudentRefusal = {
+  ok: false;
+  reason: "not-signed-in" | "not-active";
+};
+
+/** 1 "je ne sais pas", 2 "pas sûr", 3 "assez sûr", 4 "certain". */
+export type Confidence = 1 | 2 | 3 | 4;
+
+/**
+ * How an item is answered: the student judges their own recall, picks a
+ * choice, or types a text or a maths expression.
+ */
+export type AnswerInput = "self-grade" | "choice" | "text" | "maths";
+
+export type StartAttemptResult =
+  | { ok: true; attemptId: string; answerInput: AnswerInput; item: PracticeItem }
+  | StudentRefusal
+  | { ok: false; reason: "not-found" | "not-answerable" };
+
+/** The correct answer, shown once the student's own is graded. */
+export type Solution =
+  | { answer: string; explanation?: string }
+  | { choice: { key: string; text: string }; explanation?: string };
+
+export type SubmitAnswerResult =
+  | { ok: true; correct: boolean; solution: Solution }
+  | StudentRefusal
+  | {
+      ok: false;
+      reason:
+        | "not-found"
+        | "confidence-required"
+        | "already-answered"
+        | "invalid-answer"
+        /** The maths checker could not read the expression: retype it. */
+        | "unparseable-answer"
+        /** The maths checker gave no verdict: try again later. */
+        | "checker-unavailable";
+    };
+
+export type AttemptView = {
+  id: string;
+  answerInput: AnswerInput;
+  item: PracticeItem;
+  confidence: Confidence | null;
+  /** The answer of a recall item, once confidence is stated. */
+  revealed: string | null;
+  /** Null until the answer is graded. */
+  result: { correct: boolean; solution: Solution } | null;
+};
+
+/** One graded answer, as the learner model reads it. */
+export type LearningEvent = {
+  itemId: string;
+  /** The version of the item that was served and answered. */
+  version: number;
+  correct: boolean;
+  confidence: Confidence;
+  /** From the question being served to the answer, by the server clock. */
+  durationMs: number;
+  /** True when the student judged their own answer. */
+  selfGraded: boolean;
+  /** True once a hint or a revealed solution helped. */
+  assisted: boolean;
+  at: Date;
 };
 
 export type ItemType =
@@ -634,5 +777,6 @@ export function createApp(deps: AppDeps): App {
     ...roleOperations(deps),
     ...programmeOperations(deps),
     ...contentOperations(deps),
+    ...practiceOperations(deps),
   };
 }

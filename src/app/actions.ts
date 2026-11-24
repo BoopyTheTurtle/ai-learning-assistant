@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { getApp } from "../server/runtime.ts";
 import { writeProblems } from "./flash.ts";
+import type { MathsAnswerState } from "./practice/messages.ts";
 import {
   clearSessionToken,
   readSessionToken,
@@ -295,4 +296,71 @@ export async function reinstateItem(form: FormData): Promise<void> {
   if (result.ok) backToItems(form, { done: "reinstated" });
   if (refused(result.reason)) redirect("/");
   backToItems(form, { error: result.reason });
+}
+
+/** The practice page of the node the form was shown on. */
+const practicePath = (form: FormData) =>
+  `/practice/${encodeURIComponent(String(form.get("code") ?? ""))}`;
+
+/** Back to the attempt the form was about, with the reason it was refused. */
+function backToAttempt(form: FormData, error?: string): never {
+  const query = new URLSearchParams({ attempt: String(form.get("attempt") ?? "") });
+  if (form.get("again")) query.set("again", "1");
+  if (error) query.set("error", error);
+  redirect(`${practicePath(form)}?${query}`);
+}
+
+export async function stateConfidence(form: FormData): Promise<void> {
+  const result = await getApp().stateConfidence(
+    await readSessionToken(),
+    String(form.get("attempt") ?? ""),
+    Number(form.get("confidence")),
+  );
+  if (result.ok || result.reason === "already-stated") backToAttempt(form);
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  if (result.reason === "not-found") redirect(practicePath(form));
+  backToAttempt(form, result.reason);
+}
+
+/** The answer a practice form describes. The server checks it against the item. */
+function answerFromForm(form: FormData): unknown {
+  const knewIt = form.get("knewIt");
+  if (knewIt !== null) {
+    return { knewIt: knewIt === "yes" ? true : knewIt === "no" ? false : null };
+  }
+  const key = form.get("key");
+  if (key !== null) return { key: String(key) };
+  return { text: String(form.get("text") ?? "") };
+}
+
+export async function submitAnswer(form: FormData): Promise<void> {
+  const result = await getApp().submitAnswer(
+    await readSessionToken(),
+    String(form.get("attempt") ?? ""),
+    answerFromForm(form),
+  );
+  // Graded now or earlier: the attempt's page shows the feedback.
+  if (result.ok || result.reason === "already-answered") backToAttempt(form);
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  if (result.reason === "not-found") redirect(practicePath(form));
+  backToAttempt(form, result.reason);
+}
+
+/**
+ * The maths answer form keeps its field when the answer is refused: the
+ * reason comes back as the form's state instead of a redirect.
+ */
+export async function submitMathsAnswer(
+  _previous: MathsAnswerState,
+  form: FormData,
+): Promise<MathsAnswerState> {
+  const result = await getApp().submitAnswer(
+    await readSessionToken(),
+    String(form.get("attempt") ?? ""),
+    { text: String(form.get("text") ?? "") },
+  );
+  if (result.ok || result.reason === "already-answered") backToAttempt(form);
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  if (result.reason === "not-found") redirect(practicePath(form));
+  return { error: result.reason };
 }

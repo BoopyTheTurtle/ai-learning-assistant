@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import type { ProgrammeNode, SignOffResult } from "../../../../server/app.ts";
 import { getApp } from "../../../../server/runtime.ts";
 import { signOffProgramme } from "../../../actions.ts";
+import { Maths } from "../../../maths.tsx";
 import { currentAccount, readSessionToken } from "../../../session.ts";
 import { statusLabels, typeLabels } from "../labels.ts";
 
@@ -35,7 +36,13 @@ function Node({ node, sourceUrl }: { node: ProgrammeNode; sourceUrl: string }) {
         {node.transcribed && " · formule transcrite à la main, à vérifier"}
       </span>
       <br />
-      {container ? <strong>{node.wording}</strong> : node.wording}
+      {container ? (
+        <strong>
+          <Maths text={node.wording} />
+        </strong>
+      ) : (
+        <Maths text={node.wording} />
+      )}
       {node.children.length > 0 && (
         <ul className="tree">
           {node.children.map((child) => (
@@ -96,9 +103,10 @@ export default async function ProgrammePage({
         <form action={signOffProgramme}>
           <input type="hidden" name="id" value={programme.id} />
           <p>
-            Compare chaque nœud au texte officiel, mot pour mot. Les formules
-            sont en LaTeX entre signes dollar. Une fois validé, le texte ne
-            peut plus être modifié.
+            Compare chaque nœud au texte officiel, mot pour mot. Les formules,
+            écrites en LaTeX entre signes dollar dans le fichier, sont
+            affichées mises en forme. Une fois validé, le texte ne peut plus
+            être modifié.
           </p>
           <label className="check">
             <input type="checkbox" name="checked" required />

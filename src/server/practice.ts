@@ -1,0 +1,509 @@
+import type postgres from "postgres";
+import { accountForSession } from "./accounts.ts";
+import type {
+  Account,
+  AnswerInput,
+  App,
+  AppDeps,
+  Confidence,
+  ItemBody,
+  LearningEvent,
+  Profile,
+  Solution,
+  StudentRefusal,
+} from "./app.ts";
+import {
+  choiceIndexFor,
+  nodesUnder,
+  practiceItemOf,
+  servedVersions,
+  shuffledChoices,
+  type ServedRow,
+} from "./content.ts";
+import { isNodeCode, isRecord, isUuid, versionsFollowed } from "./programme.ts";
+
+type PracticeOperations = Pick<
+  App,
+  | "practiceNodes"
+  | "startAttempt"
+  | "startNextAttempt"
+  | "stateConfidence"
+  | "submitAnswer"
+  | "attempt"
+  | "myLearningEvents"
+>;
+
+/** Longer than any short answer; the maths checker itself stops at 200. */
+const MAX_ANSWER = 500;
+
+type Student = Account & { profile: Profile };
+
+type ShortAnswerBody = Extract<ItemBody, { accept: unknown }>;
+
+/** How the item is answered, or null for a type not answered here. */
+function answerInputOf(row: ServedRow): AnswerInput | null {
+  switch (row.type) {
+    case "recall":
+      return "self-grade";
+    case "qcm":
+      return "choice";
+    case "short-answer":
+      return (row.body as ShortAnswerBody).accept.kind;
+    default:
+      return null;
+  }
+}
+
+const isConfidence = (value: unknown): value is Confidence =>
+  value === 1 || value === 2 || value === 3 || value === 4;
+
+/** An attempt joined to the version it was opened on. */
+type AttemptRow = ServedRow & {
+  attempt_id: string;
+  started_at: Date;
+  confidence: Confidence | null;
+  answered_at: Date | null;
+  /** The verdict of the attempt's learning event; null until graded. */
+  graded_correct: boolean | null;
+};
+
+/**
+ * What stating confidence reveals: the answer of a recall item, which the
+ * student then judges themselves. Nothing for the other types.
+ */
+const revealedBy = (attempt: AttemptRow): string | null =>
+  attempt.type === "recall" && attempt.confidence !== null
+    ? (attempt.body as { answer: string }).answer
+    : null;
+
+/**
+ * A typed text as it is compared: one Unicode form (NFC); typographic and
+ * modifier apostrophes and the backtick read as the straight apostrophe;
+ * trailing spaces and one trailing full stop dropped; inner spaces
+ * collapsed; case ignored.
+ *
+ * Accents are kept: in French they change the word. Ligatures are left
+ * alone too: "coeur" does not match "cœur". An item that takes both
+ * spellings lists both among its accepted answers.
+ */
+const normalised = (text: string) =>
+  text
+    .normalize("NFC")
+    .replace(/[\u2019\u02BC`]/g, "'")
+    .trim()
+    .replace(/\s*\.$/, "")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+
+type QcmBody = Extract<ItemBody, { choices: unknown }>;
+
+/** A verdict on one answer, with the answer as the event keeps it. */
+type Graded = { correct: boolean; selfGraded: boolean; answer: postgres.JSONValue };
+
+/** The correct answer of the attempt's version, for display after grading. */
+function solutionOf(attempt: AttemptRow, accountId: string): Solution {
+  const { explanation } = attempt.body as { explanation?: string };
+  const explained = explanation === undefined ? {} : { explanation };
+  if (attempt.type !== "qcm") {
+    return { answer: (attempt.body as { answer: string }).answer, ...explained };
+  }
+  const qcm = attempt.body as QcmBody;
+  const choice = shuffledChoices(attempt.id, accountId, qcm.choices).find(
+    (entry) =>
+      choiceIndexFor(attempt.id, accountId, qcm.choices.length, entry.key) ===
+      qcm.correct,
+  )!;
+  return { choice, ...explained };
+}
+
+export function practiceOperations({
+  sql,
+  clock,
+  mathsChecker,
+}: AppDeps): PracticeOperations {
+  /** The active student behind the session, or why there is none. */
+  const studentFor = async (
+    sessionToken: string | undefined,
+  ): Promise<Student | StudentRefusal["reason"]> => {
+    const account = await accountForSession(sql, clock, sessionToken);
+    if (!account) return "not-signed-in";
+    if (account.status !== "active" || !account.profile) return "not-active";
+    return account as Student;
+  };
+
+  /** The ids of the programme versions the student follows. */
+  const followedBy = async (student: Student) =>
+    (await versionsFollowed(sql, student.profile, clock.now())).map(
+      (version) => version.id,
+    );
+
+  /**
+   * The student's open attempt on an item the gate has just let through: the
+   * one they already have, as it stands, or a new one. One open attempt per
+   * student and item, so that reopening an item neither resets the clock nor
+   * lets a stated confidence, and a revealed answer, be taken back.
+   */
+  const open = async (student: Student, row: ServedRow, input: AnswerInput) => {
+    for (let tries = 0; ; tries += 1) {
+      // The partial unique index decides between two starts sent at once.
+      const [created] = await sql<{ id: string }[]>`
+        insert into attempt (account_id, item_id, item_version_id, started_at)
+        values (${student.id}, ${row.item_id}, ${row.id}, ${clock.now()})
+        on conflict (account_id, item_id) where answered_at is null do nothing
+        returning id
+      `;
+      if (created) {
+        return {
+          ok: true,
+          attemptId: created.id,
+          answerInput: input,
+          item: practiceItemOf(row, student.id),
+        } as const;
+      }
+      const [existing] = await sql<AttemptRow[]>`
+        ${attemptQuery}
+        where attempt.account_id = ${student.id}
+          and attempt.item_id = ${row.item_id} and attempt.answered_at is null
+      `;
+      // It may be on an earlier approved version: the one that was served.
+      if (existing) {
+        return {
+          ok: true,
+          attemptId: existing.attempt_id,
+          answerInput: answerInputOf(existing)!,
+          item: practiceItemOf(existing, student.id),
+        } as const;
+      }
+      // Answered in between: the next insert goes through.
+      if (tries >= 3) throw new Error("Could not open an attempt");
+    }
+  };
+
+  /** An attempt joined to the version it was opened on and to its verdict. */
+  const attemptQuery = sql`
+    select attempt.id as attempt_id, attempt.started_at, attempt.confidence,
+      attempt.answered_at, event.correct as graded_correct, version.*,
+      item.id as item_id, item.ref, item.type
+    from attempt
+    join content_item_version version on version.id = attempt.item_version_id
+    join content_item item on item.id = attempt.item_id
+    left join learning_event event on event.attempt_id = attempt.id
+  `;
+
+  /** One of the student's own attempts with the version it was opened on. */
+  const attemptOf = async (
+    student: Student,
+    attemptId: unknown,
+  ): Promise<AttemptRow | null> => {
+    if (typeof attemptId !== "string" || !isUuid(attemptId)) return null;
+    const [row] = await sql<AttemptRow[]>`
+      ${attemptQuery}
+      where attempt.id = ${attemptId} and attempt.account_id = ${student.id}
+    `;
+    return row ?? null;
+  };
+
+  /**
+   * The student's own attempt, provided its item is still one the gate
+   * serves them: a withdrawn item, a closed pool, or a programme they no
+   * longer follow stops an attempt wherever it stands. A newer approved
+   * version does not: the attempt stays on the version that was served.
+   */
+  const liveAttempt = async (
+    student: Student,
+    attemptId: unknown,
+  ): Promise<AttemptRow | null> => {
+    const attempt = await attemptOf(student, attemptId);
+    if (!attempt) return null;
+    const served = await servedVersions(sql, {
+      itemId: attempt.item_id,
+      versions: await followedBy(student),
+    });
+    return served.length > 0 ? attempt : null;
+  };
+
+  /**
+   * Grades an answer against the version the attempt was opened on, or says
+   * why no verdict can be given.
+   */
+  const grade = async (
+    attempt: AttemptRow,
+    accountId: string,
+    answer: unknown,
+  ): Promise<
+    Graded | "invalid-answer" | "unparseable-answer" | "checker-unavailable"
+  > => {
+    if (!isRecord(answer)) return "invalid-answer";
+    if (attempt.type === "recall") {
+      // The student has seen the answer and says whether they knew it.
+      const { knewIt } = answer;
+      if (typeof knewIt !== "boolean") return "invalid-answer";
+      return { correct: knewIt, selfGraded: true, answer: { knewIt } };
+    }
+    if (attempt.type === "short-answer") {
+      const { text } = answer;
+      if (
+        typeof text !== "string" ||
+        text.trim() === "" ||
+        text.length > MAX_ANSWER ||
+        text.includes("\u0000")
+      ) {
+        return "invalid-answer";
+      }
+      const { accept } = attempt.body as ShortAnswerBody;
+      if (accept.kind === "text") {
+        const given = normalised(text);
+        return {
+          correct: accept.answers.some((accepted) => normalised(accepted) === given),
+          selfGraded: false,
+          answer: { text },
+        };
+      }
+      const outcome = await mathsChecker.check(text, accept.expected);
+      if (outcome === "unparseable") return "unparseable-answer";
+      // No verdict is never a wrong answer.
+      if (outcome !== "equivalent" && outcome !== "different") {
+        return "checker-unavailable";
+      }
+      return { correct: outcome === "equivalent", selfGraded: false, answer: { text } };
+    }
+    const qcm = attempt.body as QcmBody;
+    const { key } = answer;
+    if (typeof key !== "string") return "invalid-answer";
+    // The version row's id seeded the keys this student was served.
+    const index = choiceIndexFor(attempt.id, accountId, qcm.choices.length, key);
+    if (index === null) return "invalid-answer";
+    return { correct: index === qcm.correct, selfGraded: false, answer: { key, index } };
+  };
+
+  return {
+    async practiceNodes(sessionToken) {
+      const student = await studentFor(sessionToken);
+      if (typeof student === "string") return { ok: false, reason: student };
+      const items = (
+        await servedVersions(sql, { versions: await followedBy(student) })
+      )
+        .filter((row) => answerInputOf(row) !== null)
+        .map((row) => row.item_id);
+      if (items.length === 0) return { ok: true, codes: [] };
+      // The nodes the items are tagged to, and every node above them.
+      const rows = await sql<{ code: string }[]>`
+        with recursive up as (
+          select node.id, node.parent_id, node.code
+          from content_item_node tag
+          join node on node.id = tag.node_id
+          where tag.item_id in ${sql(items)}
+          union
+          select parent.id, parent.parent_id, parent.code
+          from node parent join up on up.parent_id = parent.id
+        )
+        select distinct code from up order by code
+      `;
+      return { ok: true, codes: rows.map((row) => row.code) };
+    },
+
+    async startAttempt(sessionToken, itemId) {
+      const student = await studentFor(sessionToken);
+      if (typeof student === "string") return { ok: false, reason: student };
+      if (typeof itemId !== "string" || !isUuid(itemId)) {
+        return { ok: false, reason: "not-found" };
+      }
+      const [row] = await servedVersions(sql, {
+        itemId,
+        versions: await followedBy(student),
+      });
+      if (!row) return { ok: false, reason: "not-found" };
+      const input = answerInputOf(row);
+      if (!input) return { ok: false, reason: "not-answerable" };
+      return open(student, row, input);
+    },
+
+    async startNextAttempt(sessionToken, nodeCode, options) {
+      const student = await studentFor(sessionToken);
+      if (typeof student === "string") return { ok: false, reason: student };
+      if (!isNodeCode(nodeCode)) return { ok: false, reason: "unknown-node" };
+      const followed = await followedBy(student);
+      if (followed.length === 0) return { ok: false, reason: "unknown-node" };
+      const roots = await sql<{ id: string }[]>`
+        select id from node
+        where programme_version_id in ${sql(followed)} and code = ${nodeCode}
+      `;
+      if (roots.length === 0) return { ok: false, reason: "unknown-node" };
+      const under = await nodesUnder(sql, roots.map((row) => row.id));
+      const rows = (await servedVersions(sql, { under })).filter(
+        (row) => answerInputOf(row) !== null,
+      );
+      if (rows.length === 0) return { ok: false, reason: "nothing-to-practise" };
+      // The student's last answer to each item since midnight in Paris.
+      const answered = await sql<{ item_id: string; last: Date }[]>`
+        select item_id, max(created_at) as last from learning_event
+        where account_id = ${student.id}
+          and item_id in ${sql(rows.map((row) => row.item_id))}
+          and created_at >= date_trunc(
+            'day', ${clock.now()}::timestamptz at time zone 'Europe/Paris'
+          ) at time zone 'Europe/Paris'
+        group by item_id
+      `;
+      const lastAnswer = new Map(answered.map((row) => [row.item_id, row.last]));
+      let next = rows.find((row) => !lastAnswer.has(row.item_id));
+      if (!next) {
+        if (options?.again !== true) {
+          return { ok: false, reason: "all-answered-today" };
+        }
+        // Starting again: the question answered longest ago comes first.
+        const age = (row: ServedRow) => lastAnswer.get(row.item_id)!.getTime();
+        next = rows.reduce((oldest, row) => (age(row) < age(oldest) ? row : oldest));
+      }
+      return open(student, next, answerInputOf(next)!);
+    },
+
+    async stateConfidence(sessionToken, attemptId, confidence) {
+      const student = await studentFor(sessionToken);
+      if (typeof student === "string") return { ok: false, reason: student };
+      if (typeof attemptId !== "string" || !isUuid(attemptId)) {
+        return { ok: false, reason: "not-found" };
+      }
+      // Checked before anything is recorded or revealed.
+      if (!(await liveAttempt(student, attemptId))) {
+        return { ok: false, reason: "not-found" };
+      }
+      if (!isConfidence(confidence)) {
+        return { ok: false, reason: "invalid-confidence" };
+      }
+      // Conditional, so that of two statements at once only one is recorded.
+      const [stated] = await sql<{ id: string }[]>`
+        update attempt
+        set confidence = ${confidence}, confidence_at = ${clock.now()}
+        where id = ${attemptId} and account_id = ${student.id}
+          and confidence is null
+        returning id
+      `;
+      const attempt = await attemptOf(student, attemptId);
+      if (!attempt) return { ok: false, reason: "not-found" };
+      if (!stated) return { ok: false, reason: "already-stated" };
+      return { ok: true, revealed: revealedBy(attempt) };
+    },
+
+    async submitAnswer(sessionToken, attemptId, answer) {
+      const student = await studentFor(sessionToken);
+      if (typeof student === "string") return { ok: false, reason: student };
+      const attempt = await liveAttempt(student, attemptId);
+      if (!attempt) return { ok: false, reason: "not-found" };
+      if (attempt.confidence === null) {
+        return { ok: false, reason: "confidence-required" };
+      }
+      if (attempt.answered_at !== null) {
+        return { ok: false, reason: "already-answered" };
+      }
+      const graded = await grade(attempt, student.id, answer);
+      if (typeof graded === "string") return { ok: false, reason: graded };
+      const now = clock.now();
+      // An int column: an attempt left open for weeks is capped, not refused.
+      const duration = Math.min(
+        Math.max(now.getTime() - attempt.started_at.getTime(), 0),
+        2_147_483_647,
+      );
+      // The attempt closes and its event is written together or not at all.
+      // The update is conditional: of two answers sent at once, one closes
+      // the attempt and the other finds it closed.
+      const closed = await sql.begin(async (tx) => {
+        // Held against a withdrawal slipping in between the check above and
+        // the event: a reviewer's withdrawal waits for this transaction.
+        const [inCirculation] = await tx`
+          select 1 from content_item
+          where id = ${attempt.item_id} and withdrawn_at is null
+          for share
+        `;
+        if (!inCirculation) return "withdrawn" as const;
+        const [first] = await tx<{ id: string }[]>`
+          update attempt set answered_at = ${now}
+          where id = ${attempt.attempt_id} and answered_at is null
+          returning id
+        `;
+        if (!first) return "answered" as const;
+        await tx`
+          insert into learning_event (account_id, item_id, item_version_id,
+            attempt_id, kind, correct, confidence, duration_ms, self_graded,
+            answer, created_at)
+          values (${student.id}, ${attempt.item_id}, ${attempt.id},
+            ${attempt.attempt_id}, 'answer', ${graded.correct},
+            ${attempt.confidence}, ${duration}, ${graded.selfGraded},
+            ${tx.json(graded.answer)}, ${now})
+        `;
+        return "closed" as const;
+      });
+      if (closed === "withdrawn") return { ok: false, reason: "not-found" };
+      if (closed === "answered") return { ok: false, reason: "already-answered" };
+      return {
+        ok: true,
+        correct: graded.correct,
+        solution: solutionOf(attempt, student.id),
+      };
+    },
+
+    async attempt(sessionToken, attemptId) {
+      const student = await studentFor(sessionToken);
+      if (typeof student === "string") return { ok: false, reason: student };
+      const attempt = await liveAttempt(student, attemptId);
+      if (!attempt) return { ok: false, reason: "not-found" };
+      return {
+        ok: true,
+        attempt: {
+          id: attempt.attempt_id,
+          // Only answerable items are ever opened.
+          answerInput: answerInputOf(attempt)!,
+          item: practiceItemOf(attempt, student.id),
+          confidence: attempt.confidence,
+          revealed: revealedBy(attempt),
+          // The solution leaves the server only with a verdict.
+          result:
+            attempt.graded_correct === null
+              ? null
+              : {
+                  correct: attempt.graded_correct,
+                  solution: solutionOf(attempt, student.id),
+                },
+        },
+      };
+    },
+
+    async myLearningEvents(sessionToken) {
+      const student = await studentFor(sessionToken);
+      if (typeof student === "string") return { ok: false, reason: student };
+      const rows = await sql<
+        {
+          item_id: string;
+          version: number;
+          correct: boolean;
+          confidence: Confidence;
+          duration_ms: number;
+          self_graded: boolean;
+          assisted: boolean;
+          created_at: Date;
+        }[]
+      >`
+        select event.item_id, version.version, event.correct, event.confidence,
+          event.duration_ms, event.self_graded, event.assisted, event.created_at
+        from learning_event event
+        join content_item_version version on version.id = event.item_version_id
+        where event.account_id = ${student.id}
+        order by event.created_at desc, event.id
+      `;
+      return {
+        ok: true,
+        events: rows.map(
+          (row): LearningEvent => ({
+            itemId: row.item_id,
+            version: row.version,
+            correct: row.correct,
+            confidence: row.confidence,
+            durationMs: row.duration_ms,
+            selfGraded: row.self_graded,
+            assisted: row.assisted,
+            at: row.created_at,
+          }),
+        ),
+      };
+    },
+  };
+}

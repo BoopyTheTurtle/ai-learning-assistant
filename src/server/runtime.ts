@@ -1,5 +1,6 @@
 import postgres from "postgres";
 import { fileOutbox } from "./adapters/file-outbox.ts";
+import { httpMathsChecker } from "./adapters/http-maths-checker.ts";
 import { createApp, type App } from "./app.ts";
 import type { EmailSender } from "./ports.ts";
 
@@ -32,6 +33,8 @@ export function getApp(): App {
     sql: postgres(required("DATABASE_URL")),
     email: emailFromEnv(),
     clock: { now: () => new Date() },
+    // Unset, maths answers are refused as "checker unavailable".
+    mathsChecker: httpMathsChecker(process.env.MATHS_CHECKER_URL || undefined),
     baseUrl: required("BASE_URL").replace(/\/$/, ""),
     firstAdminEmail: process.env.FIRST_ADMIN_EMAIL || undefined,
   });

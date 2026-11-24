@@ -150,7 +150,11 @@ test("an admin loads a programme and a reviewer signs it off", async ({
 
   await expect(page.getByRole("heading", { name: `Programme ${key}` })).toBeVisible();
   await expect(page.getByText("brouillon")).toBeVisible();
-  await expect(page.getByText("Limite de $u_n$.")).toBeVisible();
+  // The formula is rendered, not printed as LaTeX source.
+  const transcribed = page.locator("li.transcribed");
+  await expect(transcribed).toContainText("Limite de");
+  await expect(transcribed.locator(".katex")).toBeVisible();
+  await expect(page.getByText("$u_n$")).toHaveCount(0);
   await expect(page.getByText("formule transcrite à la main")).toBeVisible();
 
   // The admin who loaded it cannot sign it off.
@@ -180,7 +184,10 @@ test("a student with the maths spécialité sees the signed-off programme on a p
 
   await expect(page.getByRole("heading", { name: "Mon programme" })).toBeVisible();
   await expect(page.getByText("Analyse", { exact: true })).toBeVisible();
-  await expect(page.getByText("Limite de $u_n$.")).toBeVisible();
+  const notion = page.locator("li.node").filter({ hasText: "Limite de" }).last();
+  await expect(notion).toBeVisible();
+  await expect(notion.locator(".katex")).toBeVisible();
+  await expect(page.getByText("$u_n$")).toHaveCount(0);
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
   );

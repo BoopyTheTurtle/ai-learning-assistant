@@ -15,6 +15,7 @@ import {
   withdrawItem,
 } from "../../actions.ts";
 import { readProblems, type Flash } from "../../flash.ts";
+import { Maths } from "../../maths.tsx";
 import { Problems } from "../problems.tsx";
 import { currentAccount, readSessionToken } from "../../session.ts";
 import { typeLabels } from "../programmes/labels.ts";
@@ -225,7 +226,7 @@ function Item({
               {node.code} · {typeLabels[node.type]}
             </span>
             <br />
-            {node.wording}
+            <Maths text={node.wording} />
           </li>
         ))}
       </ul>

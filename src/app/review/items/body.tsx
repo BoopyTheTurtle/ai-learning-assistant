@@ -1,4 +1,5 @@
 import type { ItemBody, ItemType } from "../../../server/app.ts";
+import { Maths } from "../../maths.tsx";
 import { stageLabels } from "./labels.ts";
 
 type Bodies = {
@@ -15,8 +16,8 @@ export const bodyAs = <T extends ItemType>(_type: T, body: ItemBody) =>
   body as Bodies[T];
 
 /**
- * An item as a reviewer reads it, answers included. Formulas are shown as
- * LaTeX source.
+ * An item as a reviewer reads it, answers included, with its formulas
+ * rendered as the student will see them.
  */
 export function Body({ type, body }: { type: ItemType; body: ItemBody }) {
   switch (type) {
@@ -25,9 +26,13 @@ export function Body({ type, body }: { type: ItemType; body: ItemBody }) {
       return (
         <dl className="content">
           <dt>Question</dt>
-          <dd>{recall.prompt}</dd>
+          <dd>
+            <Maths text={recall.prompt} />
+          </dd>
           <dt>Réponse</dt>
-          <dd>{recall.answer}</dd>
+          <dd>
+            <Maths text={recall.answer} />
+          </dd>
         </dl>
       );
     }
@@ -36,9 +41,13 @@ export function Body({ type, body }: { type: ItemType; body: ItemBody }) {
       return (
         <dl className="content">
           <dt>Question</dt>
-          <dd>{short.prompt}</dd>
+          <dd>
+            <Maths text={short.prompt} />
+          </dd>
           <dt>Réponse</dt>
-          <dd>{short.answer}</dd>
+          <dd>
+            <Maths text={short.answer} />
+          </dd>
           <dt>
             {short.accept.kind === "maths"
               ? "Expression attendue (comparée par le vérificateur de maths)"
@@ -52,7 +61,9 @@ export function Body({ type, body }: { type: ItemType; body: ItemBody }) {
           {short.explanation && (
             <>
               <dt>Explication</dt>
-              <dd>{short.explanation}</dd>
+              <dd>
+            <Maths text={short.explanation} />
+          </dd>
             </>
           )}
         </dl>
@@ -63,13 +74,15 @@ export function Body({ type, body }: { type: ItemType; body: ItemBody }) {
       return (
         <dl className="content">
           <dt>Question</dt>
-          <dd>{qcm.prompt}</dd>
+          <dd>
+            <Maths text={qcm.prompt} />
+          </dd>
           <dt>Choix</dt>
           <dd>
             <ol>
               {qcm.choices.map((choice, index) => (
                 <li key={index}>
-                  {choice}
+                  <Maths text={choice} />
                   {index === qcm.correct && <strong> (bonne réponse)</strong>}
                 </li>
               ))}
@@ -78,7 +91,9 @@ export function Body({ type, body }: { type: ItemType; body: ItemBody }) {
           {qcm.explanation && (
             <>
               <dt>Explication</dt>
-              <dd>{qcm.explanation}</dd>
+              <dd>
+            <Maths text={qcm.explanation} />
+          </dd>
             </>
           )}
         </dl>
@@ -89,17 +104,20 @@ export function Body({ type, body }: { type: ItemType; body: ItemBody }) {
       return (
         <div className="content">
           <p>
-            <strong>{chain.title}</strong>
+            <strong>
+              <Maths text={chain.title} />
+            </strong>
           </p>
           {chain.stages.map((stage) => (
             <div key={stage.kind}>
               <p>
-                <strong>{stageLabels[stage.kind]}.</strong> {stage.statement}
+                <strong>{stageLabels[stage.kind]}.</strong>{" "}
+                <Maths text={stage.statement} />
               </p>
               <ol>
                 {stage.steps.map((step, index) => (
                   <li key={index}>
-                    {step.text}
+                    <Maths text={step.text} />
                     {step.expected !== undefined && <> (attendu : {step.expected})</>}
                     {step.given && <> (étape donnée à l&apos;élève)</>}
                   </li>
@@ -115,7 +133,9 @@ export function Body({ type, body }: { type: ItemType; body: ItemBody }) {
       return (
         <dl className="content">
           <dt>Énoncé</dt>
-          <dd>{task.statement}</dd>
+          <dd>
+            <Maths text={task.statement} />
+          </dd>
           <dt>Durée</dt>
           <dd>{task.durationMinutes} minutes</dd>
           <dt>Barème</dt>
@@ -123,7 +143,7 @@ export function Body({ type, body }: { type: ItemType; body: ItemBody }) {
             <ul>
               {task.grid.map((line, index) => (
                 <li key={index}>
-                  {line.criterion} : {line.points} point{line.points > 1 ? "s" : ""}
+                  <Maths text={line.criterion} /> : {line.points} point{line.points > 1 ? "s" : ""}
                 </li>
               ))}
             </ul>
@@ -134,7 +154,9 @@ export function Body({ type, body }: { type: ItemType; body: ItemBody }) {
     case "summary":
       return (
         <div className="content">
-          <p>{bodyAs(type, body).text}</p>
+          <p>
+            <Maths text={bodyAs(type, body).text} />
+          </p>
         </div>
       );
   }
