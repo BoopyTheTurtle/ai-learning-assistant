@@ -571,6 +571,58 @@ export async function sessionHistory(
     .filter(isPast);
 }
 
+/**
+ * Server-internal, for the dashboard. Every session a student account
+ * started in the period: whether a recall was possible when it was composed,
+ * and the phase of the first step answered, by the rule the session itself
+ * goes by (a graded answer on a planned item, given after the start and
+ * before the close). `firstPhase` is null while no step is answered. A
+ * session whose stored plan cannot be read is left out.
+ */
+export async function sessionOpenings(
+  sql: Sql,
+  period: { from: Date; to: Date },
+): Promise<{ recallPossible: boolean; firstPhase: TodayPhase | null }[]> {
+  const rows = await sql<(SessionRow & { account_id: string })[]>`
+    select session.id, session.account_id, session.started_at, session.plan,
+      session.ended_at, session.abandoned_at, session.reflection_hardest,
+      session.reflection_next, session.reflected_at,
+      session.events_before::text, session.events_until::text
+    from study_session session
+    join account on account.id = session.account_id
+    where account.role = 'student'
+      and session.started_at >= ${period.from} and session.started_at < ${period.to}
+  `;
+  if (rows.length === 0) return [];
+  const events = await sql<
+    { account_id: string; item_id: string; created_at: Date; seq: string }[]
+  >`
+    select account_id, item_id, created_at, seq::text as seq
+    from learning_event
+    where kind = 'answer' and created_at >= ${period.from}
+      and account_id in ${sql([...new Set(rows.map((row) => row.account_id))])}
+    order by created_at, seq
+  `;
+  return rows.flatMap((row) => {
+    const plan = readPlan(row.plan);
+    if (!plan) return [];
+    const phaseOf = new Map(plan.steps.map((step) => [step.itemId, step.phase]));
+    const first = events.find(
+      (event) =>
+        event.account_id === row.account_id &&
+        phaseOf.has(event.item_id) &&
+        sinceStart(row, { at: event.created_at, seq: event.seq }) &&
+        beforeClose(row, { at: event.created_at, seq: event.seq }),
+    );
+    return [
+      {
+        recallPossible: !plan.noPriorAnswers,
+        firstPhase: first ? phaseOf.get(first.item_id)! : null,
+      },
+    ];
+  });
+}
+
 export function todayOperations({ sql, clock }: AppDeps): TodayOperations {
   // Attempts are opened and read by the quiz engine's own store.
   const attempts = attemptStore(sql, clock);

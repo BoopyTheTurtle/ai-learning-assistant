@@ -4,6 +4,7 @@ import { accountDataOperations } from "./account-data.ts";
 import { chainOperations } from "./chains.ts";
 import { checkpointOperations } from "./checkpoint.ts";
 import { contentOperations } from "./content.ts";
+import { dashboardOperations } from "./dashboard.ts";
 import { distressOperations } from "./distress.ts";
 import { errorOperations } from "./errors.ts";
 import { evaluationOperations } from "./evaluation/runs.ts";
@@ -956,18 +957,7 @@ export type App = {
     | {
         ok: true;
         limits: UsageLimits;
-        spend: {
-          /** The month in Paris, `YYYY-MM`. */
-          month: string;
-          spentMicroEur: number;
-          /** Null while no ceiling is set. */
-          ceilingMicroEur: number | null;
-          /** Spend over ceiling; 1 and above once it is reached. */
-          share: number | null;
-          tutor: TutorSwitch;
-          /** True from 80% of the ceiling: new accounts join the waitlist. */
-          waitlisting: boolean;
-        };
+        spend: MonthSpend;
       }
     | AdminRefusal
   >;
@@ -1199,6 +1189,66 @@ export type App = {
       }
     | AdminRefusal
   >;
+  /**
+   * Admin only. The figures the alpha exists to measure, for the last eight
+   * calendar weeks in Paris (Monday to Sunday), the current one first, and
+   * the month's AI spend against the ceiling. Aggregates only: counts,
+   * shares, and means, never an address, a name, or a row per student.
+   * `dashboard.ts` defines each figure.
+   */
+  alphaDashboard(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; weeks: DashboardWeek[]; spend: MonthSpend } | AdminRefusal>;
+};
+
+/** Where the month's AI spend stands against the ceiling. */
+export type MonthSpend = {
+  /** The month in Paris, `YYYY-MM`. */
+  month: string;
+  spentMicroEur: number;
+  /** Null while no ceiling is set. */
+  ceilingMicroEur: number | null;
+  /** Spend over ceiling; 1 and above once it is reached. */
+  share: number | null;
+  tutor: TutorSwitch;
+  /** True from 80% of the ceiling: new accounts join the waitlist. */
+  waitlisting: boolean;
+};
+
+/** A count out of another. `share` goes from 0 to 1; null when `whole` is 0. */
+export type DashboardShare = { part: number; whole: number; share: number | null };
+
+/** The figures of one calendar week in Paris. */
+export type DashboardWeek = {
+  /** The Monday the week starts on, `YYYY-MM-DD`. */
+  week: string;
+  /** True for the week in progress: its figures are not final. */
+  partial: boolean;
+  /** Student accounts with a graded answer or a tutor message in the week. */
+  activeStudents: number;
+  /** True when fewer than five students were active: read with care. */
+  smallCohort: boolean;
+  /** Every call to the AI model in the week, whatever its purpose. */
+  aiCalls: number;
+  /** What those calls cost, in millionths of a euro, as metered. */
+  costMicroEur: number;
+  /** Null when no student was active. */
+  costPerActiveMicroEur: number | null;
+  callsPerActive: number | null;
+  /**
+   * The mean, over the students with a scored checkpoint this week and one
+   * four weeks earlier, of this week's score minus the earlier one, in
+   * percentage points. Null without any such student.
+   */
+  checkpointGain: { students: number; meanPoints: number | null; smallCohort: boolean };
+  /** Today sessions whose first answered step was a recall step. */
+  recallFirst: DashboardShare;
+  /** Exercises where the tutor gave the solution before any real attempt. */
+  unattemptedReveals: DashboardShare;
+  /** Items served in the week that a student flagged in the week. */
+  flaggedItems: DashboardShare;
+  /** Of the students active the week before, those active this week. */
+  returning: DashboardShare & { smallCohort: boolean };
 };
 
 export type DeleteAccountResult =
@@ -2697,5 +2747,6 @@ export function createApp(deps: AppDeps): App {
     ...checkpointOperations(deps),
     ...accountDataOperations(deps),
     ...evaluationOperations(deps),
+    ...dashboardOperations(deps),
   };
 }

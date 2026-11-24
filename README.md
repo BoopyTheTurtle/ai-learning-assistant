@@ -63,6 +63,15 @@ to test the plumbing. [sources/eval/README.md](sources/eval/README.md) gives the
 of the test sets and the rules of each gate. The sets in the repository are samples: a
 reviewer must write the real ones.
 
+## Dashboard
+
+An admin reads the alpha's figures at `/admin/dashboard`: cost and AI calls per weekly
+active student, the month's spend against the ceiling, and the five success metrics
+(checkpoint gain over 4 weeks, sessions that start with recall, solutions revealed
+without an attempt, flagged items, week-over-week return). The server computes them from
+its own tables, by calendar week in Paris; no analytics service is involved. The page
+shows aggregates only and states each definition; `src/server/dashboard.ts` holds them.
+
 ## Test it
 
 ```sh

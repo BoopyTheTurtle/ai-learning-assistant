@@ -1,3 +1,4 @@
+import type { Sql } from "postgres";
 import { activeStudent, type Student } from "./accounts.ts";
 import type {
   App,
@@ -193,6 +194,62 @@ const messageOf = (row: MessageRow): TutorMessage =>
         flagged: row.flagged,
         at: row.created_at,
       };
+
+/**
+ * Server-internal: the ladder's one statistic, read by `solutionRevealStats`
+ * and by the dashboard. Every exercise where grading or a reveal happened:
+ * the attempts and the chain attempts with a learning event or with a
+ * solution the tutor revealed. One that was revealed and then abandoned
+ * counts too: leaving it out would hide exactly what the figure is for.
+ * Whether a real attempt came first was recorded at the reveal. Within a
+ * period, an exercise counts by its grading or by its reveal, whichever
+ * falls in it. `studentsOnly` leaves out the exercises of staff accounts.
+ */
+export async function revealCounts(
+  sql: Sql,
+  period: { from?: Date | null; to?: Date | null; studentsOnly?: boolean },
+): Promise<{ gradedExercises: number; revealedWithoutAttempt: number; share: number | null }> {
+  const from = period.from ?? null;
+  const to = period.to ?? null;
+  const [row] = await sql<{ graded: number; revealed: number }[]>`
+    with exercise as (
+      select attempt.account_id, attempt.revealed_after_attempt,
+        attempt.solution_revealed_at, event.created_at as graded_at
+      from attempt
+      left join learning_event event on event.attempt_id = attempt.id
+      union all
+      select chain.account_id, chain.revealed_after_attempt,
+        chain.solution_revealed_at, event.created_at as graded_at
+      from chain_attempt chain
+      left join learning_event event on event.chain_attempt_id = chain.id
+    )
+    select count(*)::int as graded,
+      count(*) filter (where revealed_after_attempt = false)::int as revealed
+    from exercise
+    where (
+        (graded_at is not null
+          and (${from}::timestamptz is null or graded_at >= ${from})
+          and (${to}::timestamptz is null or graded_at < ${to}))
+        or (solution_revealed_at is not null
+          and (${from}::timestamptz is null or solution_revealed_at >= ${from})
+          and (${to}::timestamptz is null or solution_revealed_at < ${to}))
+      )
+      and (
+        ${period.studentsOnly !== true}::boolean
+        or exists (
+          select 1 from account
+          where account.id = exercise.account_id and account.role = 'student'
+        )
+      )
+  `;
+  const graded = row?.graded ?? 0;
+  const revealed = row?.revealed ?? 0;
+  return {
+    gradedExercises: graded,
+    revealedWithoutAttempt: revealed,
+    share: graded === 0 ? null : revealed / graded,
+  };
+}
 
 export function tutorOperations(deps: AppDeps): TutorOperations {
   const { sql, clock } = deps;
@@ -1073,43 +1130,9 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       ) {
         return { ok: false, reason: "invalid-since" };
       }
-      const from = since ?? null;
-      // Every exercise where grading or a reveal happened: the attempts
-      // and the chain attempts with a learning event or with a solution the
-      // tutor revealed. One that was revealed and then abandoned counts too:
-      // leaving it out would hide exactly what the figure is for. Whether a
-      // real attempt came first was recorded at the reveal. With `since`,
-      // an exercise counts by its grading or by its reveal, whichever falls
-      // in the period.
-      const [row] = await sql<{ graded: number; revealed: number }[]>`
-        with exercise as (
-          select attempt.revealed_after_attempt, attempt.solution_revealed_at,
-            event.created_at as graded_at
-          from attempt
-          left join learning_event event on event.attempt_id = attempt.id
-          union all
-          select chain.revealed_after_attempt, chain.solution_revealed_at,
-            event.created_at as graded_at
-          from chain_attempt chain
-          left join learning_event event on event.chain_attempt_id = chain.id
-        )
-        select count(*)::int as graded,
-          count(*) filter (where revealed_after_attempt = false)::int as revealed
-        from exercise
-        where (graded_at is not null or solution_revealed_at is not null)
-          and (
-            ${from}::timestamptz is null
-            or graded_at >= ${from}
-            or solution_revealed_at >= ${from}
-          )
-      `;
-      const graded = row?.graded ?? 0;
-      const revealed = row?.revealed ?? 0;
       return {
         ok: true,
-        gradedExercises: graded,
-        revealedWithoutAttempt: revealed,
-        share: graded === 0 ? null : revealed / graded,
+        ...(await revealCounts(sql, { from: (since as Date | undefined) ?? null })),
       };
     },
 

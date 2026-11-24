@@ -177,6 +177,13 @@ export default async function Admin({
         wordingApproved={wording.approved !== null}
       />
 
+      <h2>Tableau de bord</h2>
+      <p>
+        <Link href="/admin/dashboard">
+          Chiffres de l&apos;alpha : coût par élève actif et mesures de réussite
+        </Link>
+      </p>
+
       <h2>Évaluation du tuteur</h2>
       <p>
         <Link href="/admin/evaluation">

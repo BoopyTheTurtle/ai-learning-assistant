@@ -1,6 +1,6 @@
 import type { Sql, TransactionSql } from "postgres";
 import { activeStudent } from "./accounts.ts";
-import type { App, AppDeps, TutorSwitch, UsageLimits } from "./app.ts";
+import type { App, AppDeps, MonthSpend, TutorSwitch, UsageLimits } from "./app.ts";
 import { openCheckpointOf } from "./checkpoint-gate.ts";
 import { liveDistressWording } from "./distress.ts";
 import { addDays, parisDay, parisMidnight } from "./paris.ts";
@@ -112,6 +112,20 @@ export async function budgetAt(sql: Sql | TransactionSql, now: Date): Promise<Bu
   };
 }
 
+/** The month's spend against the ceiling, as an admin reads it. */
+export async function monthSpend(sql: Sql | TransactionSql, now: Date): Promise<MonthSpend> {
+  const budget = await budgetAt(sql, now);
+  return {
+    month: budget.month,
+    spentMicroEur: budget.spentMicroEur,
+    ceilingMicroEur: budget.ceilingMicroEur,
+    share:
+      budget.ceilingMicroEur === null ? null : budget.spentMicroEur / budget.ceilingMicroEur,
+    tutor: budget.tutor,
+    waitlisting: budget.waitlisting,
+  };
+}
+
 /**
  * Counts one tutor message against the student's day, unless the day is
  * full: null then. One conditional statement, so that of two messages sent
@@ -207,21 +221,10 @@ export function usageOperations({ sql, clock, email, baseUrl }: AppDeps): UsageO
     async usageSettings(sessionToken) {
       const admin = await staffFor({ sql, clock }, sessionToken, "admin");
       if (typeof admin === "string") return { ok: false, reason: admin };
-      const budget = await budgetAt(sql, clock.now());
       return {
         ok: true,
         limits: await usageLimits(sql),
-        spend: {
-          month: budget.month,
-          spentMicroEur: budget.spentMicroEur,
-          ceilingMicroEur: budget.ceilingMicroEur,
-          share:
-            budget.ceilingMicroEur === null
-              ? null
-              : budget.spentMicroEur / budget.ceilingMicroEur,
-          tutor: budget.tutor,
-          waitlisting: budget.waitlisting,
-        },
+        spend: await monthSpend(sql, clock.now()),
       };
     },
 
