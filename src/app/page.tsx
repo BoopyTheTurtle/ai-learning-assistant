@@ -1,7 +1,17 @@
 import Link from "next/link";
 import { signOut } from "./actions.ts";
 import { requireAccount } from "./gate.ts";
-import { currentAccount } from "./session.ts";
+import type { CheckpointOverview } from "../server/app.ts";
+import { getApp } from "../server/runtime.ts";
+import { currentAccount, readSessionToken } from "./session.ts";
+
+/** Where this week's checkpoint stands, in words. */
+const checkpointStatus: Record<CheckpointOverview["status"], string> = {
+  available: "à faire cette semaine",
+  open: "en cours",
+  done: "fait cette semaine",
+  "nothing-studied": "disponible dès que tu auras répondu à quelques questions",
+};
 
 export default async function Home() {
   if (!(await currentAccount())) {
@@ -17,6 +27,9 @@ export default async function Home() {
   }
 
   const account = await requireAccount("active");
+  const checkpoints = account.profile
+    ? await getApp().checkpoints(await readSessionToken())
+    : null;
   return (
     <>
       <h1>Bonjour {account.profile?.displayName ?? account.email}</h1>
@@ -28,6 +41,14 @@ export default async function Home() {
             <Link href="/today" prefetch={false} className="primary">
               Ma séance du jour
             </Link>
+          </p>
+          <p>
+            <Link href="/checkpoint" prefetch={false}>
+              Test de la semaine
+            </Link>
+            {checkpoints?.ok && (
+              <span className="muted"> · {checkpointStatus[checkpoints.overview.status]}</span>
+            )}
           </p>
           <p>
             <Link href="/programme">Mon programme</Link>

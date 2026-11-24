@@ -1,6 +1,7 @@
 import type { Sql, TransactionSql } from "postgres";
 import { activeStudent } from "./accounts.ts";
 import type { App, AppDeps, TutorSwitch, UsageLimits } from "./app.ts";
+import { openCheckpointOf } from "./checkpoint-gate.ts";
 import { liveDistressWording } from "./distress.ts";
 import { addDays, parisDay, parisMidnight } from "./paris.ts";
 import type { EmailMessage } from "./ports.ts";
@@ -275,13 +276,19 @@ export function usageOperations({ sql, clock, email, baseUrl }: AppDeps): UsageO
       const student = await activeStudent(sql, clock, sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
       const now = clock.now();
-      const [wording, { tutor }, allowance] = await Promise.all([
+      const [checkpoint, wording, { tutor }, allowance] = await Promise.all([
+        openCheckpointOf(sql, clock, student.id),
         liveDistressWording(sql),
         budgetAt(sql, now),
         remainingToday(sql, student.id, now),
       ]);
-      // In the order `askTutor` refuses: no approved wording comes first.
-      return { ok: true, ...allowance, tutor: wording ? tutor : "not-ready" };
+      // In the order `askTutor` refuses: an open checkpoint comes first,
+      // then no approved wording.
+      return {
+        ok: true,
+        ...allowance,
+        tutor: checkpoint ? "checkpoint" : wording ? tutor : "not-ready",
+      };
     },
 
     async waitlist(sessionToken) {

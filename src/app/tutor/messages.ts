@@ -9,6 +9,8 @@ export const tutorErrors: Record<TutorRefusal, string> = {
   "not-signed-in": "Ta session a expiré : reconnecte-toi pour écrire au tuteur.",
   "not-active": "Ton compte ne permet pas encore d'écrire au tuteur.",
   "invalid-message": "Écris ton message : 1 caractère au moins, 2000 au plus.",
+  "checkpoint-open":
+    "Le tuteur est fermé pendant ton test de la semaine : il mesure ce que tu sais faire sans aide. Il rouvre dès que le test est terminé.",
   "not-found":
     "Cette conversation ou cet exercice n'est plus disponible. Recommence depuis ton exercice.",
   "tutor-not-ready":

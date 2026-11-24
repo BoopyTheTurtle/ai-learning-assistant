@@ -70,7 +70,9 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
   const allowance = await app.tutorAllowance(session);
   if (!allowance.ok) redirect(allowance.reason === "not-signed-in" ? "/sign-in" : "/");
   const closed: TutorRefusal | null =
-    allowance.tutor === "not-ready"
+    allowance.tutor === "checkpoint"
+      ? "checkpoint-open"
+      : allowance.tutor === "not-ready"
       ? "tutor-not-ready"
       : allowance.tutor === "off"
         ? "tutor-off"

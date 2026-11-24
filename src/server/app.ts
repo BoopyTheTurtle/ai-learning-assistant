@@ -1,6 +1,7 @@
 import type { Sql } from "postgres";
 import type { Option, Speciality } from "./catalogue.ts";
 import { chainOperations } from "./chains.ts";
+import { checkpointOperations } from "./checkpoint.ts";
 import { contentOperations } from "./content.ts";
 import { distressOperations } from "./distress.ts";
 import { errorOperations } from "./errors.ts";
@@ -317,7 +318,15 @@ export type App = {
   ): Promise<
     | { ok: true; revealed: string | null }
     | StudentRefusal
-    | { ok: false; reason: "not-found" | "invalid-confidence" | "already-stated" }
+    | {
+        ok: false;
+        reason:
+          | "not-found"
+          | "invalid-confidence"
+          | "already-stated"
+          /** A checkpoint is open: nothing is revealed until it is over. */
+          | "checkpoint-open";
+      }
   >;
   /**
    * Grades the answer, closes the attempt, and records one learning event.
@@ -339,7 +348,10 @@ export type App = {
     | StudentRefusal
     | { ok: false; reason: "not-found" }
   >;
-  /** The caller's own learning events, newest first. */
+  /**
+   * The caller's own learning events, newest first. Those of a checkpoint
+   * still open are left out: they would say which answers were right.
+   */
   myLearningEvents(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; events: LearningEvent[] } | StudentRefusal>;
@@ -777,7 +789,8 @@ export type App = {
   ): Promise<
     | { ok: true; conversation: TutorConversation }
     | StudentRefusal
-    | { ok: false; reason: "not-found" }
+    /** `checkpoint-open`: no conversation is read while a checkpoint is open. */
+    | { ok: false; reason: "not-found" | "checkpoint-open" }
   >;
   /**
    * Reports one of the caller's own tutor replies as wrong or harmful, with
@@ -895,8 +908,12 @@ export type App = {
         ok: true;
         perDay: number;
         remaining: number;
-        /** `not-ready`: no distress wording is approved yet. */
-        tutor: TutorSwitch | "not-ready";
+        /**
+         * `not-ready`: no distress wording is approved yet. `checkpoint`:
+         * the student has a checkpoint open, and the tutor is off until it
+         * is over.
+         */
+        tutor: TutorSwitch | "not-ready" | "checkpoint";
       }
     | StudentRefusal
   >;
@@ -991,6 +1008,191 @@ export type App = {
   distressEvents(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; events: { at: Date; message: string }[] } | AdminRefusal>;
+
+  /**
+   * Where an active student stands with the weekly checkpoint: whether this
+   * week's can be started, is open, or is done, and the score of every
+   * checkpoint that is over, oldest first, with the gain between the first
+   * and the latest. A week runs from Monday to Sunday, in Paris.
+   */
+  checkpoints(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; overview: CheckpointOverview } | StudentRefusal>;
+  /**
+   * Starts this week's checkpoint, or returns the one the student has open.
+   * One per week. Up to ten questions, QCM and short answers, on the nodes
+   * the student has at least one graded answer on, spread across those
+   * nodes; within a node, the questions never answered come first, then
+   * those answered longest ago. It stays open 45 minutes at most.
+   *
+   * While it is open the tutor answers nothing, no conversation is read,
+   * and no solution is shown: `askTutor`, `tutorConversation`,
+   * `revealStep`, `stateConfidence`, and `submitAnswer` refuse with
+   * `checkpoint-open`.
+   */
+  startCheckpoint(sessionToken: string | undefined): Promise<StartCheckpointResult>;
+  /**
+   * The student's open checkpoint: its questions, without the answers, and
+   * which are answered. Never whether an answer was right. A checkpoint past
+   * its time limit is closed here, and by every other read.
+   */
+  checkpoint(
+    sessionToken: string | undefined,
+  ): Promise<
+    | { ok: true; checkpoint: CheckpointView }
+    | StudentRefusal
+    | { ok: false; reason: "no-checkpoint" }
+  >;
+  /**
+   * Grades the answer to one question of the open checkpoint, named by its
+   * position, and records one learning event, unassisted. Nothing of the
+   * verdict is returned. The shape of the answer follows the item, as for
+   * `submitAnswer`. When the maths checker gives no verdict, nothing is
+   * recorded and the question can be answered again. The last answer closes
+   * the checkpoint.
+   */
+  answerCheckpointItem(
+    sessionToken: string | undefined,
+    position: number,
+    answer: unknown,
+  ): Promise<AnswerCheckpointResult>;
+  /**
+   * Closes the open checkpoint as it stands. A question left unanswered
+   * counts as wrong in the score and writes no learning event.
+   */
+  finishCheckpoint(
+    sessionToken: string | undefined,
+  ): Promise<
+    | { ok: true; checkpointId: string }
+    | StudentRefusal
+    | { ok: false; reason: "no-checkpoint" }
+  >;
+  /**
+   * One of the caller's own checkpoints, once it is over: the score and the
+   * correction of each question.
+   */
+  checkpointResult(
+    sessionToken: string | undefined,
+    checkpointId: string,
+  ): Promise<
+    | { ok: true; result: CheckpointCorrections }
+    | StudentRefusal
+    | { ok: false; reason: "not-found" }
+  >;
+  /**
+   * Admin only. The checkpoint gain of every student with at least two
+   * scored checkpoints: the latest score minus the first, in percentage
+   * points. Students are named by account id and display name, never by
+   * address. `cohortMean` is the mean of those gains; null without any.
+   */
+  checkpointGains(sessionToken: string | undefined): Promise<
+    | {
+        ok: true;
+        students: {
+          accountId: string;
+          displayName: string;
+          checkpoints: number;
+          firstPercent: number;
+          latestPercent: number;
+          gain: number;
+        }[];
+        cohortMean: number | null;
+      }
+    | AdminRefusal
+  >;
+};
+
+/** A checkpoint that is over, and its score. */
+export type CheckpointScore = {
+  id: string;
+  /** The Monday of its week, in Paris, `YYYY-MM-DD`. */
+  week: string;
+  startedAt: Date;
+  closedAt: Date;
+  correct: number;
+  /** The questions counted: unanswered ones included, withdrawn ones not. */
+  total: number;
+  /** From 0 to 100, to one decimal; null when no question could be counted. */
+  percent: number | null;
+};
+
+export type CheckpointOverview = {
+  /** The Monday of the current week, in Paris. */
+  week: string;
+  /**
+   * - `available`: this week's checkpoint can be started.
+   * - `open`: the student has one open.
+   * - `done`: this week's is over.
+   * - `nothing-studied`: no question to ask yet.
+   */
+  status: "available" | "open" | "done" | "nothing-studied";
+  /** Oldest first. */
+  results: CheckpointScore[];
+  /** The latest score minus the first, in percentage points; null before two. */
+  gain: number | null;
+};
+
+export type StartCheckpointResult =
+  | { ok: true; checkpointId: string; resumed: boolean }
+  | StudentRefusal
+  | {
+      ok: false;
+      reason:
+        /** This week's checkpoint is over: the next one opens on Monday. */
+        | "already-taken"
+        /** No question on a node the student has answered on. */
+        | "nothing-studied";
+    };
+
+export type CheckpointView = {
+  id: string;
+  week: string;
+  startedAt: Date;
+  /** The instant the time limit ends. */
+  deadlineAt: Date;
+  questions: {
+    /** Names the question to `answerCheckpointItem`. */
+    position: number;
+    answerInput: AnswerInput;
+    item: PracticeItem;
+    answered: boolean;
+  }[];
+};
+
+export type AnswerCheckpointResult =
+  | {
+      ok: true;
+      checkpointId: string;
+      /** The questions still to answer. */
+      remaining: number;
+      /** True when this answer was the last: the checkpoint is over. */
+      finished: boolean;
+    }
+  | StudentRefusal
+  | {
+      ok: false;
+      reason:
+        | "no-checkpoint"
+        /** No such question, or its item has left circulation. */
+        | "not-found"
+        | "already-answered"
+        | "invalid-answer"
+        /** The maths checker could not read the expression: retype it. */
+        | "unparseable-answer"
+        /** The maths checker gave no verdict: answer again later. */
+        | "checker-unavailable";
+    };
+
+export type CheckpointCorrections = CheckpointScore & {
+  questions: {
+    position: number;
+    item: PracticeItem;
+    /** What the student answered, as text; null when left unanswered. */
+    given: string | null;
+    /** Null when left unanswered: it counts as wrong. */
+    correct: boolean | null;
+    solution: Solution;
+  }[];
 };
 
 /** One version of the fixed wording for a student in distress. */
@@ -1045,6 +1247,8 @@ export type AskTutorResult =
       ok: false;
       reason:
         | "invalid-message"
+        /** The student has a checkpoint open: the tutor is off until it is over. */
+        | "checkpoint-open"
         /** The conversation or the exercise is not one of the caller's. */
         | "not-found"
         /**
@@ -1392,7 +1596,9 @@ export type SubmitAnswerResult =
         /** The maths checker could not read the expression: retype it. */
         | "unparseable-answer"
         /** The maths checker gave no verdict: try again later. */
-        | "checker-unavailable";
+        | "checker-unavailable"
+        /** A checkpoint is open: no correction is given until it is over. */
+        | "checkpoint-open";
     };
 
 export type AttemptView = {
@@ -1589,7 +1795,9 @@ export type RevealStepResult =
         | "nothing-to-propose"
         /** Fewer than two wrong proposals on the current step. */
         | "reveal-not-allowed"
-        | "out-of-date";
+        | "out-of-date"
+        /** A checkpoint is open: no solution is shown until it is over. */
+        | "checkpoint-open";
     };
 
 /** One graded answer or completed chain, as the learner model reads it. */
@@ -1597,8 +1805,11 @@ export type LearningEvent = {
   itemId: string;
   /** The version of the item that was served and answered. */
   version: number;
-  /** `chain`: a worked-example chain brought to its end. */
-  kind: "answer" | "chain";
+  /**
+   * `chain`: a worked-example chain brought to its end. `checkpoint`: an
+   * answer given in a weekly checkpoint, always without help.
+   */
+  kind: "answer" | "chain" | "checkpoint";
   correct: boolean;
   /** Null for a chain: no confidence is asked. */
   confidence: Confidence | null;
@@ -2048,5 +2259,6 @@ export function createApp(deps: AppDeps): App {
     ...tutorOperations(deps),
     ...usageOperations(deps),
     ...distressOperations(deps),
+    ...checkpointOperations(deps),
   };
 }

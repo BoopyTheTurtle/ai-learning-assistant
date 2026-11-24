@@ -14,6 +14,8 @@ export type PracticeRefusal =
 
 export const practiceErrors: Partial<Record<PracticeRefusal, string>> = {
   "confidence-required": "Indique d'abord à quel point tu es sûr de toi.",
+  "checkpoint-open":
+    "Ton test de la semaine est en cours : aucune correction n'est donnée avant sa fin. Termine le test, puis reviens à cette question.",
   "invalid-confidence": "Choisis l'une des quatre propositions.",
   "invalid-answer": "Cette réponse n'est pas valide. Vérifie ta saisie, puis réessaie.",
   "unparseable-answer":

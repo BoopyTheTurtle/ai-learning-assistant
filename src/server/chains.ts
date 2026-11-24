@@ -8,6 +8,7 @@ import type {
   ChainView,
   ItemBody,
 } from "./app.ts";
+import { openCheckpointOf } from "./checkpoint-gate.ts";
 import { nodesUnder, servedVersions, type ServedRow } from "./content.ts";
 import { lockedItems } from "./learner.ts";
 import { activeStudent, type Student } from "./accounts.ts";
@@ -670,6 +671,10 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
     async revealStep(sessionToken, chainAttemptId) {
       const student = await studentFor(sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
+      // No solution is shown while a checkpoint is open.
+      if (await openCheckpointOf(sql, clock, student.id)) {
+        return { ok: false, reason: "checkpoint-open" };
+      }
       const row = await liveChain(student, chainAttemptId);
       if (!row) return { ok: false, reason: "not-found" };
       const cursor = cursorOf(row);

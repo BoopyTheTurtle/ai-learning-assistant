@@ -24,6 +24,7 @@ import type { ModelPurpose } from "./ports.ts";
 import { isRecord, isUuid, versionsFollowed, type VersionRow } from "./programme.ts";
 import { staffFor } from "./roles.ts";
 import { chainStore } from "./chains.ts";
+import { openCheckpointOf } from "./checkpoint-gate.ts";
 import { exerciseOf, exercisePasted, type Exercise } from "./tutor-exercise.ts";
 import {
   ASK_BEFORE_SOLUTION,
@@ -539,6 +540,9 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
         };
       };
       if (screened === "certain") return safetyReply(screenable!);
+      // During a checkpoint the tutor gives no lesson and no hint. Only the
+      // wording for a student in distress still goes out.
+      const checkpointOpen = (await openCheckpointOf(sql, clock, student.id)) !== null;
       /**
        * Refuses the message, unless it holds a phrase that may mean
        * distress: the model's check cannot be asked in this state, so the
@@ -549,6 +553,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       ): Promise<AskTutorResult> =>
         screened === "ambiguous" ? safetyReply(screenable!) : { ok: false, reason };
 
+      if (checkpointOpen) return refuse("checkpoint-open");
       if (valid === null) return refuse("invalid-message");
       const message = valid;
 
@@ -930,6 +935,10 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
     async tutorConversation(sessionToken, ref) {
       const student = await activeStudent(sql, clock, sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
+      // Earlier replies may hold a solution: none is read during a checkpoint.
+      if (await openCheckpointOf(sql, clock, student.id)) {
+        return { ok: false, reason: "checkpoint-open" };
+      }
       if (!isRecord(ref)) return { ok: false, reason: "not-found" };
       const conversation = await conversationOf(student, ref as { id: string });
       if (!conversation) return { ok: false, reason: "not-found" };

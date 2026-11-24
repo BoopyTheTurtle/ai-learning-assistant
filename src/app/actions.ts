@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { getApp } from "../server/runtime.ts";
 import type { ProposalState } from "./chain/messages.ts";
+import type { CheckpointMathsState } from "./checkpoint/messages.ts";
 import type { FlagState } from "./flag/messages.ts";
 import { writeProblems } from "./flash.ts";
 import type { MathsAnswerState } from "./practice/messages.ts";
@@ -559,6 +560,76 @@ export async function endToday(): Promise<void> {
     redirect("/");
   }
   redirect("/today");
+}
+
+/** Starts this week's checkpoint, or takes up the open one: the student's own act. */
+export async function startCheckpoint(): Promise<void> {
+  const result = await getApp().startCheckpoint(await readSessionToken());
+  if (result.ok) redirect("/checkpoint");
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  redirect(`/checkpoint?error=${result.reason}`);
+}
+
+/**
+ * Answers one question of the open checkpoint. Nothing says whether the
+ * answer was right: the next question comes, or the result once all are
+ * answered.
+ */
+export async function answerCheckpoint(form: FormData): Promise<void> {
+  const key = form.get("key");
+  const result = await getApp().answerCheckpointItem(
+    await readSessionToken(),
+    Number(form.get("position")),
+    key !== null ? { key: String(key) } : { text: String(form.get("text") ?? "") },
+  );
+  if (result.ok) {
+    redirect(result.finished ? `/checkpoint/${result.checkpointId}` : "/checkpoint");
+  }
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  // Over, or answered already: the page shows where things stand.
+  if (
+    result.reason === "no-checkpoint" ||
+    result.reason === "not-found" ||
+    result.reason === "already-answered"
+  ) {
+    redirect("/checkpoint");
+  }
+  redirect(`/checkpoint?error=${result.reason}`);
+}
+
+/**
+ * The maths answer form of a checkpoint keeps its field when the answer
+ * cannot be checked: the reason comes back as the form's state.
+ */
+export async function answerCheckpointMaths(
+  _previous: CheckpointMathsState,
+  form: FormData,
+): Promise<CheckpointMathsState> {
+  const result = await getApp().answerCheckpointItem(
+    await readSessionToken(),
+    Number(form.get("position")),
+    { text: String(form.get("text") ?? "") },
+  );
+  if (result.ok) {
+    redirect(result.finished ? `/checkpoint/${result.checkpointId}` : "/checkpoint");
+  }
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  if (
+    result.reason === "no-checkpoint" ||
+    result.reason === "not-found" ||
+    result.reason === "already-answered"
+  ) {
+    redirect("/checkpoint");
+  }
+  return { error: result.reason };
+}
+
+/** Ends the open checkpoint as it stands: what is unanswered counts as wrong. */
+export async function finishCheckpoint(): Promise<void> {
+  const result = await getApp().finishCheckpoint(await readSessionToken());
+  if (result.ok) redirect(`/checkpoint/${result.checkpointId}`);
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  redirect("/checkpoint");
 }
 
 /**

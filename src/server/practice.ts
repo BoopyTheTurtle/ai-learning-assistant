@@ -22,7 +22,8 @@ import {
 } from "./content.ts";
 import { recordError } from "./errors.ts";
 import { lockedItems, lockedNodes } from "./learner.ts";
-import type { Clock } from "./ports.ts";
+import { openCheckpointOf } from "./checkpoint-gate.ts";
+import type { Clock, MathsChecker } from "./ports.ts";
 import { dueAmong, reschedule } from "./review-schedule.ts";
 import { isNodeCode, isRecord, isUuid, versionsFollowed } from "./programme.ts";
 
@@ -111,10 +112,64 @@ const normalised = (text: string) =>
 type QcmBody = Extract<ItemBody, { choices: unknown }>;
 
 /** A verdict on one answer, with the answer as the event keeps it. */
-type Graded = { correct: boolean; selfGraded: boolean; answer: postgres.JSONValue };
+export type Graded = { correct: boolean; selfGraded: boolean; answer: postgres.JSONValue };
 
-/** The correct answer of the attempt's version, for display after grading. */
-function solutionOf(attempt: AttemptRow, accountId: string): Solution {
+/**
+ * Server-internal. Grades an answer against the version that was served, or
+ * says why no verdict can be given. The one place an answer is graded: an
+ * attempt and a checkpoint question both go through it.
+ */
+export async function gradeAnswer(
+  mathsChecker: MathsChecker,
+  attempt: ServedRow,
+  accountId: string,
+  answer: unknown,
+): Promise<Graded | "invalid-answer" | "unparseable-answer" | "checker-unavailable"> {
+  if (!isRecord(answer)) return "invalid-answer";
+  if (attempt.type === "recall") {
+    // The student has seen the answer and says whether they knew it.
+    const { knewIt } = answer;
+    if (typeof knewIt !== "boolean") return "invalid-answer";
+    return { correct: knewIt, selfGraded: true, answer: { knewIt } };
+  }
+  if (attempt.type === "short-answer") {
+    const { text } = answer;
+    if (
+      typeof text !== "string" ||
+      text.trim() === "" ||
+      text.length > MAX_ANSWER ||
+      text.includes("\u0000")
+    ) {
+      return "invalid-answer";
+    }
+    const { accept } = attempt.body as ShortAnswerBody;
+    if (accept.kind === "text") {
+      const given = normalised(text);
+      return {
+        correct: accept.answers.some((accepted) => normalised(accepted) === given),
+        selfGraded: false,
+        answer: { text },
+      };
+    }
+    const outcome = await mathsChecker.check(text, accept.expected);
+    if (outcome === "unparseable") return "unparseable-answer";
+    // No verdict is never a wrong answer.
+    if (outcome !== "equivalent" && outcome !== "different") {
+      return "checker-unavailable";
+    }
+    return { correct: outcome === "equivalent", selfGraded: false, answer: { text } };
+  }
+  const qcm = attempt.body as QcmBody;
+  const { key } = answer;
+  if (typeof key !== "string") return "invalid-answer";
+  // The version row's id seeded the keys this student was served.
+  const index = choiceIndexFor(attempt.id, accountId, qcm.choices.length, key);
+  if (index === null) return "invalid-answer";
+  return { correct: index === qcm.correct, selfGraded: false, answer: { key, index } };
+}
+
+/** The correct answer of the version served, for display after grading. */
+export function solutionOf(attempt: ServedRow, accountId: string): Solution {
   const { explanation } = attempt.body as { explanation?: string };
   const explained = explanation === undefined ? {} : { explanation };
   if (attempt.type !== "qcm") {
@@ -289,60 +344,6 @@ export function practiceOperations({
     return locked.has(attempt.item_id) ? null : attempt;
   };
 
-  /**
-   * Grades an answer against the version the attempt was opened on, or says
-   * why no verdict can be given.
-   */
-  const grade = async (
-    attempt: AttemptRow,
-    accountId: string,
-    answer: unknown,
-  ): Promise<
-    Graded | "invalid-answer" | "unparseable-answer" | "checker-unavailable"
-  > => {
-    if (!isRecord(answer)) return "invalid-answer";
-    if (attempt.type === "recall") {
-      // The student has seen the answer and says whether they knew it.
-      const { knewIt } = answer;
-      if (typeof knewIt !== "boolean") return "invalid-answer";
-      return { correct: knewIt, selfGraded: true, answer: { knewIt } };
-    }
-    if (attempt.type === "short-answer") {
-      const { text } = answer;
-      if (
-        typeof text !== "string" ||
-        text.trim() === "" ||
-        text.length > MAX_ANSWER ||
-        text.includes("\u0000")
-      ) {
-        return "invalid-answer";
-      }
-      const { accept } = attempt.body as ShortAnswerBody;
-      if (accept.kind === "text") {
-        const given = normalised(text);
-        return {
-          correct: accept.answers.some((accepted) => normalised(accepted) === given),
-          selfGraded: false,
-          answer: { text },
-        };
-      }
-      const outcome = await mathsChecker.check(text, accept.expected);
-      if (outcome === "unparseable") return "unparseable-answer";
-      // No verdict is never a wrong answer.
-      if (outcome !== "equivalent" && outcome !== "different") {
-        return "checker-unavailable";
-      }
-      return { correct: outcome === "equivalent", selfGraded: false, answer: { text } };
-    }
-    const qcm = attempt.body as QcmBody;
-    const { key } = answer;
-    if (typeof key !== "string") return "invalid-answer";
-    // The version row's id seeded the keys this student was served.
-    const index = choiceIndexFor(attempt.id, accountId, qcm.choices.length, key);
-    if (index === null) return "invalid-answer";
-    return { correct: index === qcm.correct, selfGraded: false, answer: { key, index } };
-  };
-
   return {
     async practiceNodes(sessionToken) {
       const student = await studentFor(sessionToken);
@@ -468,6 +469,10 @@ export function practiceOperations({
       if (typeof attemptId !== "string" || !isUuid(attemptId)) {
         return { ok: false, reason: "not-found" };
       }
+      // A recall answer is not revealed while a checkpoint is open.
+      if (await openCheckpointOf(sql, clock, student.id)) {
+        return { ok: false, reason: "checkpoint-open" };
+      }
       // Checked before anything is recorded or revealed.
       if (!(await liveAttempt(student, attemptId))) {
         return { ok: false, reason: "not-found" };
@@ -492,6 +497,10 @@ export function practiceOperations({
     async submitAnswer(sessionToken, attemptId, answer) {
       const student = await studentFor(sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
+      // Grading gives the correction: none is given while a checkpoint is open.
+      if (await openCheckpointOf(sql, clock, student.id)) {
+        return { ok: false, reason: "checkpoint-open" };
+      }
       const attempt = await liveAttempt(student, attemptId);
       if (!attempt) return { ok: false, reason: "not-found" };
       if (attempt.confidence === null) {
@@ -500,7 +509,7 @@ export function practiceOperations({
       if (attempt.answered_at !== null) {
         return { ok: false, reason: "already-answered" };
       }
-      const graded = await grade(attempt, student.id, answer);
+      const graded = await gradeAnswer(mathsChecker, attempt, student.id, answer);
       if (typeof graded === "string") return { ok: false, reason: graded };
       const now = clock.now();
       // An int column: an attempt left open for weeks is capped, not refused.
@@ -595,7 +604,7 @@ export function practiceOperations({
         {
           item_id: string;
           version: number;
-          kind: "answer" | "chain";
+          kind: "answer" | "chain" | "checkpoint";
           correct: boolean;
           confidence: Confidence | null;
           hint_level: number;
@@ -613,6 +622,12 @@ export function practiceOperations({
         from learning_event event
         join content_item_version version on version.id = event.item_version_id
         where event.account_id = ${student.id}
+          and not exists (
+            select 1 from checkpoint_item question
+            join checkpoint on checkpoint.id = question.checkpoint_id
+            where question.id = event.checkpoint_item_id
+              and checkpoint.closed_at is null
+          )
         order by event.created_at desc, event.seq desc
       `;
       return {
