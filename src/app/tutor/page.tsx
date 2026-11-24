@@ -24,6 +24,15 @@ type Query = {
 const isCode = (value: string | undefined): value is string =>
   value !== undefined && /^[A-Za-z0-9.-]{1,40}$/.test(value);
 
+/** What each level of help is, in words. Level 0: the tutor only asked for an attempt. */
+const levelLabels: Record<number, string> = {
+  0: "Le tuteur attend d'abord ton essai",
+  1: "Aide de niveau 1 sur 4 : un coup de pouce",
+  2: "Aide de niveau 2 sur 4 : un rappel de la notion",
+  3: "Aide de niveau 3 sur 4 : l'étape suivante",
+  4: "Aide de niveau 4 sur 4 : la solution complète",
+};
+
 function Message({ message }: { message: TutorMessage }) {
   if (message.role === "student") {
     return (
@@ -36,7 +45,14 @@ function Message({ message }: { message: TutorMessage }) {
   return (
     <article className="tutor-message tutor-reply">
       <h2 className="tutor-who">Tuteur</h2>
-      <p className="ai-label">Réponse générée par une IA</p>
+      <p className="ai-label">
+        {message.aiGenerated ? "Réponse générée par une IA" : "Message automatique"}
+      </p>
+      {message.hintLevel !== null && (
+        <p className="notion">
+          <strong>{levelLabels[message.hintLevel]}</strong>
+        </p>
+      )}
       <p className="content">
         <Maths text={message.content} />
       </p>
@@ -120,6 +136,12 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
           <h2 id="tutor-exercise">Ton exercice</h2>
           <p className="question">
             <Maths text={statement} />
+          </p>
+          <p className="hint">
+            Le tuteur te demande d&apos;abord ton essai. Ensuite, chaque demande monte
+            d&apos;un niveau : un coup de pouce, un rappel de la notion, l&apos;étape
+            suivante, puis la solution complète. Une réponse trouvée avec de l&apos;aide
+            compte moins dans ta maîtrise ; après la solution, elle ne compte plus.
           </p>
           {backHref && (
             <p>

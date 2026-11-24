@@ -89,6 +89,8 @@ type ChainRow = ServedRow & {
   wrong_total: number;
   marks: Marks;
   completed_at: Date | null;
+  /** Set once the tutor gave the full solution of a stage. */
+  solution_revealed_at: Date | null;
   /** True once the student has flagged the version of the chain attempt. */
   flagged: boolean;
 };
@@ -204,7 +206,7 @@ function viewOf(row: ChainRow): ChainView {
     },
     completed: row.completed_at !== null,
     flagged: row.flagged,
-    solutionRevealed: hasReveal(row.marks),
+    solutionRevealed: hasReveal(row.marks) || row.solution_revealed_at !== null,
     wrongProposals: row.wrong_total,
   };
 }
@@ -222,7 +224,7 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
   const chainQuery = (db: Sql | TransactionSql) => db`
     select chain.id as chain_attempt_id, chain.started_at, chain.stage,
       chain.step, chain.step_wrong, chain.wrong_total, chain.marks,
-      chain.completed_at,
+      chain.completed_at, chain.solution_revealed_at,
       exists (
         select 1 from item_flag flag
         where flag.account_id = chain.account_id
@@ -289,9 +291,18 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
     const now = clock.now();
     return sql.begin(async (tx) => {
       const [held] = await tx<
-        { stage: number; step: number; step_wrong: number; completed_at: Date | null }[]
+        {
+          stage: number;
+          step: number;
+          step_wrong: number;
+          completed_at: Date | null;
+          hint_level: number;
+          solution_revealed_at: Date | null;
+        }[]
       >`
-        select stage, step, step_wrong, completed_at from chain_attempt
+        select stage, step, step_wrong, completed_at, hint_level,
+          solution_revealed_at
+        from chain_attempt
         where id = ${seen.chain_attempt_id} for update
       `;
       if (
@@ -306,7 +317,9 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
       if (change.wrong) {
         await tx`
           update chain_attempt
-          set step_wrong = step_wrong + 1, wrong_total = wrong_total + 1
+          set step_wrong = step_wrong + 1, wrong_total = wrong_total + 1,
+            -- A proposal submitted is a real attempt, for the tutor's ladder.
+            real_attempt_at = coalesce(real_attempt_at, ${now})
           where id = ${seen.chain_attempt_id}
         `;
         return "moved";
@@ -327,6 +340,7 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
         update chain_attempt
         set step = ${change.step}, step_wrong = 0,
           marks = ${tx.json(change.marks)},
+          real_attempt_at = coalesce(real_attempt_at, ${now}),
           completed_at = ${done ? now : null}
         where id = ${seen.chain_attempt_id}
       `;
@@ -339,11 +353,17 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
           and completed_at is not null and id <> ${seen.chain_attempt_id}
         limit 1
       `;
-      const revealed = hasReveal(change.marks) || before !== undefined;
+      // The tutor's help counts too: its full solution as a reveal, any
+      // level of it as assistance. Read under the row lock, so that help
+      // given a moment ago is not missed.
+      const revealed =
+        hasReveal(change.marks) ||
+        before !== undefined ||
+        held.solution_revealed_at !== null;
       // Wrong proposals cost: three or more make the chain an incorrect
       // answer, one or two an assisted one.
       const correct = seen.wrong_total < WRONG_FOR_INCORRECT;
-      const assisted = revealed || seen.wrong_total > 0;
+      const assisted = revealed || seen.wrong_total > 0 || held.hint_level > 0;
       const count = (mark: Mark) =>
         Object.values(change.marks).filter((entry) => entry === mark).length;
       // An int column: a chain left open for weeks is capped, not refused.
@@ -355,7 +375,7 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
       await tx`
         insert into learning_event (account_id, item_id, item_version_id,
           chain_attempt_id, kind, correct, confidence, duration_ms,
-          self_graded, answer, solution_revealed, assisted, created_at)
+          self_graded, answer, hint_level, solution_revealed, assisted, created_at)
         values (${student.id}, ${seen.item_id}, ${seen.id},
           ${seen.chain_attempt_id}, 'chain', ${correct}, null, ${duration}, false,
           ${tx.json({
@@ -363,7 +383,7 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
             revealedSteps: count("revealed"),
             coveredSteps: count("covered"),
           })},
-          ${revealed}, ${assisted}, ${now})
+          ${held.hint_level}, ${revealed}, ${assisted}, ${now})
       `;
       await reschedule(tx, {
         accountId: student.id,
@@ -371,7 +391,7 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
         graded: {
           correct,
           confidence: null,
-          hintLevel: 0,
+          hintLevel: held.hint_level,
           assisted,
           solutionRevealed: revealed,
         },

@@ -6,6 +6,11 @@ import { Maths } from "../../maths.tsx";
 import { readSessionToken } from "../../session.ts";
 import { dateTime } from "../items/labels.ts";
 
+const percent = new Intl.NumberFormat("fr-FR", {
+  style: "percent",
+  maximumFractionDigits: 1,
+});
+
 const kindLabels = {
   wrong: "Erreur signalée",
   harmful: "Réponse signalée comme blessante ou dangereuse",
@@ -16,8 +21,12 @@ export default async function TutorFlags({
 }: {
   searchParams: Promise<{ done?: string }>;
 }) {
-  const queue = await getApp().tutorFlagQueue(await readSessionToken());
-  if (!queue.ok) redirect("/");
+  const session = await readSessionToken();
+  const [queue, reveals] = await Promise.all([
+    getApp().tutorFlagQueue(session),
+    getApp().solutionRevealStats(session),
+  ]);
+  if (!queue.ok || !reveals.ok) redirect("/");
   const { done } = await searchParams;
 
   return (
@@ -69,6 +78,16 @@ export default async function TutorFlags({
           </form>
         </article>
       ))}
+      <h2>Solutions révélées sans essai</h2>
+      <p>
+        {reveals.share === null
+          ? "Aucun exercice noté pour l'instant."
+          : `${reveals.revealedWithoutAttempt} sur ${reveals.gradedExercises} exercices notés, soit ${percent.format(reveals.share)}.`}{" "}
+        <span className="muted">
+          Part des exercices où le tuteur a donné la solution complète avant tout essai
+          de l&apos;élève. Objectif : moins de 10 %.
+        </span>
+      </p>
       <p>
         <Link href="/">Retour</Link>
       </p>

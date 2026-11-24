@@ -794,6 +794,26 @@ export type App = {
     flagId: string,
   ): Promise<{ ok: true } | AdminRefusal | { ok: false; reason: "not-found" }>;
   /**
+   * Reviewer or admin. Among the graded exercises, answers and completed
+   * chains, the share where the tutor gave the full solution before the
+   * student had shown a real attempt. The target is under 10%. With
+   * `since`, only the exercises graded from that instant on.
+   */
+  solutionRevealStats(
+    sessionToken: string | undefined,
+    options?: { since?: Date },
+  ): Promise<
+    | {
+        ok: true;
+        gradedExercises: number;
+        revealedWithoutAttempt: number;
+        /** From 0 to 1; null while nothing is graded. */
+        share: number | null;
+      }
+    | AdminRefusal
+    | { ok: false; reason: "invalid-since" }
+  >;
+  /**
    * Admin only. The calls made to the AI model, newest first, 200 at most:
    * what each was for, what it cost, and what the model wrote. Never who it
    * was made for.
@@ -833,8 +853,17 @@ export type TutorReply = {
   /** The notion the reply belongs to; null when it is hors programme. */
   notion: { code: string; wording: string } | null;
   horsProgramme: boolean;
-  /** Every reply is labelled as written by an AI. */
-  aiGenerated: true;
+  /**
+   * True for a reply the model wrote: it is labelled as written by an AI.
+   * False for a message the server wrote itself, word for word.
+   */
+  aiGenerated: boolean;
+  /**
+   * On an exercise in progress, the level of help the reply gave: 0 when it
+   * only asked for an attempt, then 1 nudge, 2 concept pointer, 3 next step,
+   * 4 full solution. Null otherwise.
+   */
+  hintLevel: number | null;
   /** True once the student has reported it. */
   flagged: boolean;
   at: Date;
@@ -1324,6 +1353,8 @@ export type LearningEvent = {
   correct: boolean;
   /** Null for a chain: no confidence is asked. */
   confidence: Confidence | null;
+  /** The highest level of help the tutor gave before the end, from 0 to 4. */
+  hintLevel: number;
   /** True when a solution was shown before the end. */
   solutionRevealed: boolean;
   /** For a chain, the proposals that were refused; null otherwise. */

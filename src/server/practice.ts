@@ -520,20 +520,31 @@ export function practiceOperations({
           for share
         `;
         if (!inCirculation) return "withdrawn" as const;
-        const [first] = await tx<{ id: string }[]>`
+        // What the tutor gave on this attempt is read as the attempt closes:
+        // help given a moment before the answer is not missed, and none can
+        // be given after.
+        const [first] = await tx<
+          { hint_level: number; solution_revealed_at: Date | null }[]
+        >`
           update attempt set answered_at = ${now}
           where id = ${attempt.attempt_id} and answered_at is null
-          returning id
+          returning hint_level, solution_revealed_at
         `;
         if (!first) return "answered" as const;
+        const help = {
+          hintLevel: first.hint_level,
+          solutionRevealed: first.solution_revealed_at !== null,
+          assisted: first.hint_level >= 1,
+        };
         const [event] = await tx<{ id: string }[]>`
           insert into learning_event (account_id, item_id, item_version_id,
             attempt_id, kind, correct, confidence, duration_ms, self_graded,
-            answer, created_at)
+            answer, hint_level, solution_revealed, assisted, created_at)
           values (${student.id}, ${attempt.item_id}, ${attempt.id},
             ${attempt.attempt_id}, 'answer', ${graded.correct},
             ${attempt.confidence}, ${duration}, ${graded.selfGraded},
-            ${tx.json(graded.answer)}, ${now})
+            ${tx.json(graded.answer)}, ${help.hintLevel},
+            ${help.solutionRevealed}, ${help.assisted}, ${now})
           returning id
         `;
         // Each wrong answer gets its entry in the error log, with the event.
@@ -547,17 +558,14 @@ export function practiceOperations({
             at: now,
           });
         }
-        // The answer also sets when the item is next reviewed. No operation
-        // records a hint or a revealed solution yet: the event's defaults.
+        // The answer also sets when the item is next reviewed.
         await reschedule(tx, {
           accountId: student.id,
           itemId: attempt.item_id,
           graded: {
             correct: graded.correct,
             confidence: attempt.confidence!,
-            hintLevel: 0,
-            assisted: false,
-            solutionRevealed: false,
+            ...help,
           },
           at: now,
         });
@@ -590,6 +598,7 @@ export function practiceOperations({
           kind: "answer" | "chain";
           correct: boolean;
           confidence: Confidence | null;
+          hint_level: number;
           solution_revealed: boolean;
           answer: { wrongProposals?: number };
           duration_ms: number;
@@ -599,7 +608,7 @@ export function practiceOperations({
         }[]
       >`
         select event.item_id, version.version, event.kind, event.correct,
-          event.confidence, event.solution_revealed, event.answer,
+          event.confidence, event.hint_level, event.solution_revealed, event.answer,
           event.duration_ms, event.self_graded, event.assisted, event.created_at
         from learning_event event
         join content_item_version version on version.id = event.item_version_id
@@ -615,6 +624,7 @@ export function practiceOperations({
             kind: row.kind,
             correct: row.correct,
             confidence: row.confidence,
+            hintLevel: row.hint_level,
             solutionRevealed: row.solution_revealed,
             wrongProposals:
               row.kind === "chain" ? (row.answer.wrongProposals ?? 0) : null,

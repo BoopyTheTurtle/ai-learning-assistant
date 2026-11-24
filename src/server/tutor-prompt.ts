@@ -3,6 +3,8 @@
 // model must open its reply with. The server never trusts what comes back:
 // see `readHeader` and its caller.
 
+import { LEVEL_INSTRUCTIONS, type HintLevel } from "./tutor-ladder.ts";
+
 /** Longest message a student may send, in characters. */
 export const MAX_MESSAGE = 2000;
 
@@ -55,6 +57,19 @@ export type ContextInput = {
   excerpts: { nodes: string[]; text: string }[];
   /** The exercise the conversation is about, as the student sees it. */
   exercise?: string;
+  /**
+   * On an exercise in progress, the one level of help the server has
+   * decided on, with what it releases for that level and nothing more.
+   */
+  help?: {
+    level: HintLevel;
+    /** The stored next step: only ever passed at level 3. */
+    nextStep?: string;
+    /** The stored solution: only ever passed at level 4. */
+    solution?: string;
+  };
+  /** The solution of a graded exercise, which the student has already seen. */
+  shownSolution?: string;
 };
 
 /** The per-request part of the prompt: what the server looked up. */
@@ -74,6 +89,22 @@ export function tutorContext(input: ContextInput): string {
   }
   if (input.exercise !== undefined) {
     lines.push("", "EXERCICE EN COURS (énoncé vu par l'élève) :", input.exercise);
+  }
+  if (input.help) {
+    const { level, nextStep, solution } = input.help;
+    lines.push(
+      "",
+      `NIVEAU D'AIDE : ${level} sur 4. Donne ${LEVEL_INSTRUCTIONS[level]}. Rien de plus que ce niveau.`,
+    );
+    if (nextStep !== undefined) lines.push("ÉTAPE SUIVANTE ENREGISTRÉE :", nextStep);
+    if (solution !== undefined) lines.push("SOLUTION ENREGISTRÉE :", solution);
+  }
+  if (input.shownSolution !== undefined) {
+    lines.push(
+      "",
+      "CORRIGÉ DÉJÀ AFFICHÉ À L'ÉLÈVE (l'exercice est terminé, tu peux l'expliquer) :",
+      input.shownSolution,
+    );
   }
   return lines.join("\n");
 }

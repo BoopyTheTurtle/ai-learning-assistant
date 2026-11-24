@@ -195,9 +195,23 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
   await studentPage.getByRole("link", { name: "Demander de l'aide au tuteur" }).click();
   await expect(studentPage.getByRole("heading", { name: "Ton exercice" })).toBeVisible();
   await expect(studentPage.locator(".question")).toContainText("Quel sigle désigne");
-  await studentPage.getByLabel("Ton message").fill("Je pense que c'est la ZEE, est-ce juste ?");
+  // Attempt first: a bare request gets no help, in the server's own words.
+  await studentPage.getByLabel("Ton message").fill("Aide-moi.");
   await studentPage.getByRole("button", { name: "Envoyer", exact: true }).click();
   await expect(replies.first()).toContainText("Notion du programme : Les océans");
+  await expect(replies.first()).toContainText("j'ai besoin de voir ton essai");
+  await expect(replies.first()).toContainText("Message automatique");
+  await expect(replies.first()).toContainText("Le tuteur attend d'abord ton essai");
+  // With an attempt, help climbs one level at a time.
+  await studentPage.getByLabel("Ton message").fill("Je pense que c'est la ZEE, est-ce juste ?");
+  await studentPage.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(replies).toHaveCount(2);
+  await expect(replies.nth(1)).toContainText("Aide de niveau 1 sur 4 : un coup de pouce");
+  await expect(replies.nth(1)).toContainText("Réponse générée par une IA");
+  await studentPage.getByLabel("Ton message").fill("Encore un indice.");
+  await studentPage.getByRole("button", { name: "Envoyer", exact: true }).click();
+  await expect(replies).toHaveCount(3);
+  await expect(replies.nth(2)).toContainText("Aide de niveau 2 sur 4 : un rappel de la notion");
   await noOverflow(studentPage);
   await studentPage.getByRole("link", { name: "Retour à l'exercice" }).click();
   await expect(studentPage.getByText("Avant de répondre")).toBeVisible();

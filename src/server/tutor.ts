@@ -9,12 +9,24 @@ import type {
   TutorReply,
 } from "./app.ts";
 import { flagReason } from "./flags.ts";
-import { modelGateway, type GatewayOutcome } from "./model-gateway.ts";
+import { modelGateway, whole, type GatewayOutcome } from "./model-gateway.ts";
 import type { ModelPurpose } from "./ports.ts";
 import { isRecord, isUuid, versionsFollowed } from "./programme.ts";
 import { staffFor } from "./roles.ts";
 import { exerciseOf, type Exercise } from "./tutor-exercise.ts";
 import {
+  ASK_FOR_ATTEMPT,
+  ATTEMPT_CHECK_MAX_TOKENS,
+  ATTEMPT_CHECK_SYSTEM,
+  nextHelp,
+  readAttemptCheck,
+  TOP_LEVEL,
+  type AttemptVerdict,
+  type Help,
+  type HintLevel,
+} from "./tutor-ladder.ts";
+import {
+  ESSAY_MAX_TOKENS,
   headerOf,
   HORS_PROGRAMME_POINTER,
   isEssayRequest,
@@ -35,6 +47,7 @@ type TutorOperations = Pick<
   | "flagTutorReply"
   | "tutorFlagQueue"
   | "resolveTutorFlag"
+  | "solutionRevealStats"
   | "modelCalls"
 >;
 
@@ -110,6 +123,8 @@ type MessageRow = {
   code: string | null;
   wording: string | null;
   hors_programme: boolean;
+  hint_level: number | null;
+  generated: boolean;
   flagged: boolean;
   created_at: Date;
 };
@@ -123,7 +138,8 @@ const messageOf = (row: MessageRow): TutorMessage =>
         content: row.content,
         notion: row.code === null ? null : { code: row.code, wording: row.wording! },
         horsProgramme: row.hors_programme,
-        aiGenerated: true,
+        aiGenerated: row.generated,
+        hintLevel: row.hint_level,
         flagged: row.flagged,
         at: row.created_at,
       };
@@ -135,7 +151,8 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
   const messagesOf = async (conversationId: string) =>
     sql<MessageRow[]>`
       select message.id, message.role, message.content, node.code, node.wording,
-        message.hors_programme, message.created_at,
+        message.hors_programme, message.hint_level, message.generated,
+        message.created_at,
         exists (
           select 1 from tutor_reply_flag flag where flag.message_id = message.id
         ) as flagged
@@ -176,7 +193,9 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
     message: string;
     content: string;
     cited: Candidate | null;
-    callId: string;
+    /** The call that wrote the reply; null for a reply the server wrote. */
+    callId: string | null;
+    hintLevel: number | null;
   }): Promise<{ conversationId: string; reply: TutorReply }> => {
     const now = clock.now();
     const { student, exercise } = input;
@@ -209,9 +228,10 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       `;
       const [reply] = await tx<{ id: string }[]>`
         insert into tutor_message (conversation_id, role, content, node_id,
-          hors_programme, model_call_id, created_at)
+          hors_programme, model_call_id, hint_level, generated, created_at)
         values (${conversationId}, 'tutor', ${input.content},
-          ${input.cited?.id ?? null}, ${input.cited === null}, ${input.callId}, ${now})
+          ${input.cited?.id ?? null}, ${input.cited === null}, ${input.callId},
+          ${input.hintLevel}, ${input.callId !== null}, ${now})
         returning id
       `;
       return {
@@ -225,11 +245,74 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
               ? null
               : { code: input.cited.code, wording: input.cited.wording },
           horsProgramme: input.cited === null,
-          aiGenerated: true,
+          aiGenerated: input.callId !== null,
+          hintLevel: input.hintLevel,
           flagged: false,
           at: now,
         },
       };
+    });
+  };
+
+  /**
+   * Moves the ladder of an exercise for one message, as `nextHelp` decides,
+   * under a lock on its row: of two requests sent at once, each gets its own
+   * level. The level is recorded here, before the model is asked anything,
+   * and with it the reveal of the solution: what the student is about to
+   * read is on record first. `undo` puts the level back when no help came
+   * of it after all.
+   *
+   * Null when the exercise was closed meanwhile: there is no ladder left.
+   */
+  const climb = async (
+    student: Student,
+    exercise: Exercise,
+    verdict: AttemptVerdict,
+  ): Promise<{ help: Help; undo: () => Promise<void> } | null> => {
+    const now = clock.now();
+    const table = exercise.kind === "attempt" ? sql`attempt` : sql`chain_attempt`;
+    const closed = exercise.kind === "attempt" ? sql`answered_at` : sql`completed_at`;
+    return sql.begin(async (tx) => {
+      const [held] = await tx<
+        {
+          hint_level: number;
+          real_attempt_at: Date | null;
+          solution_revealed_at: Date | null;
+        }[]
+      >`
+        select hint_level, real_attempt_at, solution_revealed_at from ${table}
+        where id = ${exercise.id} and account_id = ${student.id}
+          and ${closed} is null
+        for update
+      `;
+      if (!held) return null;
+      const help = nextHelp(
+        { hintLevel: held.hint_level, realAttempt: held.real_attempt_at !== null },
+        verdict,
+      );
+      if (help.kind === "ask-for-attempt") return { help, undo: async () => {} };
+      const reveals = help.level === TOP_LEVEL && held.solution_revealed_at === null;
+      await tx`
+        update ${table}
+        set hint_level = ${help.level},
+          real_attempt_at = coalesce(real_attempt_at, ${help.attempted ? now : null}),
+          solution_revealed_at = coalesce(solution_revealed_at, ${reveals ? now : null}),
+          revealed_after_attempt =
+            coalesce(revealed_after_attempt, ${reveals ? help.afterAttempt : null})
+        where id = ${exercise.id}
+      `;
+      const undo = async () => {
+        // Only if nothing has moved the ladder since. The attempt the
+        // student showed stays on record: it was real.
+        await sql`
+          update ${table}
+          set hint_level = ${held.hint_level}
+            ${reveals ? sql`, solution_revealed_at = null, revealed_after_attempt = null` : sql``}
+          where id = ${exercise.id} and hint_level = ${help.level}
+            and ${closed} is null
+        `;
+      };
+      return { help, undo };
     });
   };
 
@@ -317,34 +400,96 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
         : exercise?.proof
           ? "proof-feedback"
           : "explanation";
-      const call = gateway.call({
-        accountId: student.id,
-        purpose,
-        system: TUTOR_SYSTEM,
-        context: tutorContext({
-          candidates,
-          excerpts: retrieved.excerpts,
-          ...(exercise ? { exercise: exercise.statement } : {}),
-        }),
-        messages: [
-          ...earlier.map((row) =>
-            row.role === "student"
-              ? { role: "user" as const, content: row.content }
-              : {
-                  role: "assistant" as const,
-                  content: `${headerOf(row.code)}\n${row.content}`,
-                },
-          ),
-          { role: "user" as const, content: message },
-        ],
-        maxOutputTokens: REPLY_MAX_TOKENS,
-      });
 
       const out = channel();
-      // The server drives the call to its end whether or not anyone reads
-      // the stream: a closed browser tab loses neither the log nor the cost.
+      // The server drives the exchange to its end whether or not anyone
+      // reads the stream: a closed browser tab loses neither the log nor
+      // the cost.
       const run = async (): Promise<TutorOutcome> => {
         try {
+          // On an exercise in progress the ladder decides what help there
+          // is, from the server's own check of the message. Nothing else in
+          // the request is read for it.
+          let level: HintLevel | null = null;
+          let undo = async () => {};
+          if (exercise?.inProgress) {
+            const check = await whole(
+              gateway.call({
+                accountId: student.id,
+                purpose: "attempt-check",
+                system: ATTEMPT_CHECK_SYSTEM,
+                context: `ÉNONCÉ DE L'EXERCICE :\n${exercise.statement}`,
+                messages: [{ role: "user", content: message }],
+                maxOutputTokens: ATTEMPT_CHECK_MAX_TOKENS,
+              }),
+            );
+            if (!check.ok) return { ok: false, reason: "tutor-unavailable" };
+            const moved = await climb(student, exercise, readAttemptCheck(check.text));
+            if (moved?.help.kind === "ask-for-attempt") {
+              // No attempt, no help: the server's own words, and no call
+              // to the tutoring model at all.
+              out.push(ASK_FOR_ATTEMPT);
+              out.close();
+              const stored = await store({
+                student,
+                conversation,
+                exercise,
+                message,
+                content: ASK_FOR_ATTEMPT,
+                cited: candidates[0] ?? null,
+                callId: null,
+                hintLevel: 0,
+              });
+              return { ok: true, ...stored };
+            }
+            if (moved) {
+              level = moved.help.level;
+              undo = moved.undo;
+            }
+          }
+
+          const call = gateway.call({
+            accountId: student.id,
+            purpose,
+            system: TUTOR_SYSTEM,
+            context: tutorContext({
+              candidates,
+              excerpts: retrieved.excerpts,
+              ...(exercise ? { exercise: exercise.statement } : {}),
+              // The stored next step leaves the server at level 3 and the
+              // stored solution at level 4: never earlier.
+              ...(exercise && level !== null
+                ? {
+                    help: {
+                      level,
+                      ...(level === 3 && exercise.nextStep !== null
+                        ? { nextStep: exercise.nextStep }
+                        : {}),
+                      ...(level === TOP_LEVEL ? { solution: exercise.solution } : {}),
+                    },
+                  }
+                : {}),
+              ...(exercise && exercise.shown !== null
+                ? { shownSolution: exercise.shown }
+                : {}),
+            }),
+            messages: [
+              ...earlier.map((row) =>
+                row.role === "student"
+                  ? { role: "user" as const, content: row.content }
+                  : {
+                      role: "assistant" as const,
+                      content: `${headerOf(row.code)}\n${row.content}`,
+                    },
+              ),
+              { role: "user" as const, content: message },
+            ],
+            // A request about an essay gets room for remarks and one
+            // paragraph, never for a whole piece.
+            maxOutputTokens:
+              purpose === "essay-feedback" ? ESSAY_MAX_TOKENS : REPLY_MAX_TOKENS,
+          });
+
           // The first line is the header: held back, read, never shown.
           let pending = "";
           let header: Header | null = null;
@@ -381,6 +526,9 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
           }
           const written = body.replaceAll("\u0000", "").trim();
           if (!outcome.ok || written === "") {
+            // The level was raised for help that never reached the student:
+            // it goes back. Once anything was shown, it stays.
+            if (body === "") await undo();
             return { ok: false, reason: "tutor-unavailable" };
           }
 
@@ -408,6 +556,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             content,
             cited,
             callId: outcome.callId,
+            hintLevel: level,
           });
           return { ok: true, ...stored };
         } finally {
@@ -532,6 +681,40 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
         returning id
       `;
       return resolved ? { ok: true } : { ok: false, reason: "not-found" };
+    },
+
+    async solutionRevealStats(sessionToken, options) {
+      const reviewer = await staffFor({ sql, clock }, sessionToken, "reviewer");
+      if (typeof reviewer === "string") return { ok: false, reason: reviewer };
+      const since: unknown = options?.since;
+      if (
+        since !== undefined &&
+        !(since instanceof Date && !Number.isNaN(since.getTime()))
+      ) {
+        return { ok: false, reason: "invalid-since" };
+      }
+      const from = since ?? null;
+      // A graded exercise is a learning event; whether a real attempt came
+      // before the tutor's solution was recorded on its attempt at the reveal.
+      const [row] = await sql<{ graded: number; revealed: number }[]>`
+        select count(*)::int as graded,
+          count(*) filter (
+            where coalesce(attempt.revealed_after_attempt, chain.revealed_after_attempt)
+              = false
+          )::int as revealed
+        from learning_event event
+        left join attempt on attempt.id = event.attempt_id
+        left join chain_attempt chain on chain.id = event.chain_attempt_id
+        where ${from}::timestamptz is null or event.created_at >= ${from}
+      `;
+      const graded = row?.graded ?? 0;
+      const revealed = row?.revealed ?? 0;
+      return {
+        ok: true,
+        gradedExercises: graded,
+        revealedWithoutAttempt: revealed,
+        share: graded === 0 ? null : revealed / graded,
+      };
     },
 
     async modelCalls(sessionToken) {

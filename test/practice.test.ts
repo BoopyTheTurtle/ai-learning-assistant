@@ -549,6 +549,7 @@ describe("answering", () => {
         kind: "answer",
         correct: true,
         confidence: 2,
+        hintLevel: 0,
         solutionRevealed: false,
         wrongProposals: null,
         durationMs: 83_500,

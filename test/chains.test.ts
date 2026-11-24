@@ -707,6 +707,7 @@ describe("the learning event of a chain", () => {
         kind: "chain",
         correct: true,
         confidence: null,
+        hintLevel: 0,
         solutionRevealed: false,
         wrongProposals: 2,
         durationMs: minutes(4),

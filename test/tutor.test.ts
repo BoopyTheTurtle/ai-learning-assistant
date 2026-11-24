@@ -215,6 +215,7 @@ describe("asking the tutor", () => {
           },
           horsProgramme: false,
           aiGenerated: true,
+          hintLevel: null,
           flagged: false,
           at: expect.any(Date),
         },
