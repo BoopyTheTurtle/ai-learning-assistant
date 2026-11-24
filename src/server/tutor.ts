@@ -1,0 +1,586 @@
+import { activeStudent, type Student } from "./accounts.ts";
+import type {
+  App,
+  AppDeps,
+  ModelCall,
+  TutorFlag,
+  TutorMessage,
+  TutorOutcome,
+  TutorReply,
+} from "./app.ts";
+import { flagReason } from "./flags.ts";
+import { modelGateway, type GatewayOutcome } from "./model-gateway.ts";
+import type { ModelPurpose } from "./ports.ts";
+import { isRecord, isUuid, versionsFollowed } from "./programme.ts";
+import { staffFor } from "./roles.ts";
+import { exerciseOf, type Exercise } from "./tutor-exercise.ts";
+import {
+  headerOf,
+  HORS_PROGRAMME_POINTER,
+  isEssayRequest,
+  MAX_HEADER,
+  MAX_MESSAGE,
+  readHeader,
+  REPLY_MAX_TOKENS,
+  TUTOR_SYSTEM,
+  tutorContext,
+  type Header,
+} from "./tutor-prompt.ts";
+import { retrieve, type Candidate } from "./tutor-retrieval.ts";
+
+type TutorOperations = Pick<
+  App,
+  | "askTutor"
+  | "tutorConversation"
+  | "flagTutorReply"
+  | "tutorFlagQueue"
+  | "resolveTutorFlag"
+  | "modelCalls"
+>;
+
+/** Earlier messages of the conversation the model is shown again. */
+const HISTORY = 10;
+/** Replies whose notion stays a candidate for the next question. */
+const CARRIED_NOTIONS = 3;
+const MAX_MODEL_CALLS = 200;
+
+/**
+ * A student's message as it is stored and sent, or null when it will not
+ * do. Line ends become "\n". The other control characters go, the null
+ * character among them, and so do the characters that reorder text. Then it
+ * is trimmed and must hold 1 to 2000 characters.
+ */
+export function tutorMessage(value: unknown): string | null {
+  // Bounded before any work is done on it.
+  if (typeof value !== "string" || value.length > MAX_MESSAGE * 4) return null;
+  const clean = value
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, (character) =>
+      character === "\n" ? "\n" : character === "\t" ? " " : "",
+    )
+    .trim();
+  const length = [...clean].length;
+  return length >= 1 && length <= MAX_MESSAGE ? clean : null;
+}
+
+/** A queue the reply is written to as it comes and read from as a stream. */
+function channel() {
+  const queued: string[] = [];
+  let closed = false;
+  let wake: (() => void) | null = null;
+  const signal = () => {
+    wake?.();
+    wake = null;
+  };
+  return {
+    push(text: string) {
+      if (text === "" || closed) return;
+      queued.push(text);
+      signal();
+    },
+    close() {
+      closed = true;
+      signal();
+    },
+    stream: {
+      async *[Symbol.asyncIterator]() {
+        for (;;) {
+          while (queued.length > 0) yield queued.shift()!;
+          if (closed) return;
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+        }
+      },
+    },
+  };
+}
+
+type ConversationRow = {
+  id: string;
+  started_at: Date;
+  attempt_id: string | null;
+  chain_attempt_id: string | null;
+};
+
+type MessageRow = {
+  id: string;
+  role: "student" | "tutor";
+  content: string;
+  code: string | null;
+  wording: string | null;
+  hors_programme: boolean;
+  flagged: boolean;
+  created_at: Date;
+};
+
+const messageOf = (row: MessageRow): TutorMessage =>
+  row.role === "student"
+    ? { id: row.id, role: "student", content: row.content, at: row.created_at }
+    : {
+        id: row.id,
+        role: "tutor",
+        content: row.content,
+        notion: row.code === null ? null : { code: row.code, wording: row.wording! },
+        horsProgramme: row.hors_programme,
+        aiGenerated: true,
+        flagged: row.flagged,
+        at: row.created_at,
+      };
+
+export function tutorOperations(deps: AppDeps): TutorOperations {
+  const { sql, clock } = deps;
+  const gateway = modelGateway(deps);
+
+  const messagesOf = async (conversationId: string) =>
+    sql<MessageRow[]>`
+      select message.id, message.role, message.content, node.code, node.wording,
+        message.hors_programme, message.created_at,
+        exists (
+          select 1 from tutor_reply_flag flag where flag.message_id = message.id
+        ) as flagged
+      from tutor_message message
+      left join node on node.id = message.node_id
+      where message.conversation_id = ${conversationId}
+      order by message.seq
+    `;
+
+  /** One of the student's own conversations, by id or by its exercise. */
+  const conversationOf = async (
+    student: Student,
+    ref: { id: string } | { attemptId: string } | { chainAttemptId: string },
+  ): Promise<ConversationRow | null> => {
+    const key = "id" in ref ? ref.id : "attemptId" in ref ? ref.attemptId : ref.chainAttemptId;
+    if (typeof key !== "string" || !isUuid(key)) return null;
+    const [row] = await sql<ConversationRow[]>`
+      select id, started_at, attempt_id, chain_attempt_id from tutor_conversation
+      where account_id = ${student.id} and ${
+        "id" in ref
+          ? sql`id = ${key}`
+          : "attemptId" in ref
+            ? sql`attempt_id = ${key}`
+            : sql`chain_attempt_id = ${key}`
+      }
+    `;
+    return row ?? null;
+  };
+
+  /**
+   * Stores the exchange, whole: the conversation when it is new, the
+   * student's message, and the reply.
+   */
+  const store = async (input: {
+    student: Student;
+    conversation: ConversationRow | null;
+    exercise: Exercise | null;
+    message: string;
+    content: string;
+    cited: Candidate | null;
+    callId: string;
+  }): Promise<{ conversationId: string; reply: TutorReply }> => {
+    const now = clock.now();
+    const { student, exercise } = input;
+    return sql.begin(async (tx) => {
+      let conversationId = input.conversation?.id;
+      if (conversationId === undefined) {
+        const attemptId = exercise?.kind === "attempt" ? exercise.id : null;
+        const chainAttemptId = exercise?.kind === "chain" ? exercise.id : null;
+        // One conversation per exercise: of two first messages sent at
+        // once, the second joins the conversation the first opened.
+        const [created] = await tx<{ id: string }[]>`
+          insert into tutor_conversation (account_id, started_at, attempt_id,
+            chain_attempt_id)
+          values (${student.id}, ${now}, ${attemptId}, ${chainAttemptId})
+          on conflict do nothing
+          returning id
+        `;
+        const [existing] = created
+          ? [created]
+          : await tx<{ id: string }[]>`
+              select id from tutor_conversation
+              where account_id = ${student.id}
+                and (attempt_id = ${attemptId} or chain_attempt_id = ${chainAttemptId})
+            `;
+        conversationId = existing!.id;
+      }
+      await tx`
+        insert into tutor_message (conversation_id, role, content, created_at)
+        values (${conversationId}, 'student', ${input.message}, ${now})
+      `;
+      const [reply] = await tx<{ id: string }[]>`
+        insert into tutor_message (conversation_id, role, content, node_id,
+          hors_programme, model_call_id, created_at)
+        values (${conversationId}, 'tutor', ${input.content},
+          ${input.cited?.id ?? null}, ${input.cited === null}, ${input.callId}, ${now})
+        returning id
+      `;
+      return {
+        conversationId,
+        reply: {
+          id: reply!.id,
+          role: "tutor",
+          content: input.content,
+          notion:
+            input.cited === null
+              ? null
+              : { code: input.cited.code, wording: input.cited.wording },
+          horsProgramme: input.cited === null,
+          aiGenerated: true,
+          flagged: false,
+          at: now,
+        },
+      };
+    });
+  };
+
+  return {
+    async askTutor(sessionToken, input) {
+      const student = await activeStudent(sql, clock, sessionToken);
+      if (typeof student === "string") return { ok: false, reason: student };
+      if (!isRecord(input)) return { ok: false, reason: "invalid-message" };
+      const message = tutorMessage(input.message);
+      if (message === null) return { ok: false, reason: "invalid-message" };
+
+      const followed = (await versionsFollowed(sql, student.profile, clock.now())).map(
+        (version) => version.id,
+      );
+
+      // What the conversation is about: the one named, or else the one the
+      // named exercise already has. Only these three fields are read.
+      let conversation: ConversationRow | null = null;
+      let exercise: Exercise | null = null;
+      if (input.conversationId !== undefined && input.conversationId !== null) {
+        if (typeof input.conversationId !== "string") {
+          return { ok: false, reason: "not-found" };
+        }
+        conversation = await conversationOf(student, { id: input.conversationId });
+        if (!conversation) return { ok: false, reason: "not-found" };
+      }
+      const ref = conversation
+        ? conversation.attempt_id !== null
+          ? { attemptId: conversation.attempt_id }
+          : conversation.chain_attempt_id !== null
+            ? { chainAttemptId: conversation.chain_attempt_id }
+            : null
+        : input.attemptId !== undefined && input.attemptId !== null
+          ? { attemptId: input.attemptId }
+          : input.chainAttemptId !== undefined && input.chainAttemptId !== null
+            ? { chainAttemptId: input.chainAttemptId }
+            : null;
+      if (ref) {
+        exercise = await exerciseOf({ sql, clock }, student, followed, ref);
+        if (!exercise) return { ok: false, reason: "not-found" };
+        conversation ??= await conversationOf(
+          student,
+          exercise.kind === "attempt"
+            ? { attemptId: exercise.id }
+            : { chainAttemptId: exercise.id },
+        );
+      }
+
+      // The exchange so far, for the model, and the notions it has cited.
+      const earlier = conversation
+        ? await sql<
+            {
+              role: "student" | "tutor";
+              content: string;
+              node_id: string | null;
+              code: string | null;
+            }[]
+          >`
+            select message.role, message.content, message.node_id, node.code
+            from tutor_message message
+            left join node on node.id = message.node_id
+            where message.conversation_id = ${conversation.id}
+            order by message.seq desc
+            limit ${HISTORY}
+          `
+        : [];
+      earlier.reverse();
+      while (earlier[0]?.role === "tutor") earlier.shift();
+      const carried = earlier
+        .filter((row) => row.node_id !== null)
+        .slice(-CARRIED_NOTIONS)
+        .map((row) => row.node_id!)
+        .reverse();
+
+      // Grounding: looked up before the model is asked anything.
+      const retrieved = await retrieve(sql, {
+        versions: followed,
+        message,
+        first: [...(exercise?.nodeIds ?? []), ...carried],
+      });
+      const { candidates } = retrieved;
+
+      const purpose: ModelPurpose = isEssayRequest(message)
+        ? "essay-feedback"
+        : exercise?.proof
+          ? "proof-feedback"
+          : "explanation";
+      const call = gateway.call({
+        accountId: student.id,
+        purpose,
+        system: TUTOR_SYSTEM,
+        context: tutorContext({
+          candidates,
+          excerpts: retrieved.excerpts,
+          ...(exercise ? { exercise: exercise.statement } : {}),
+        }),
+        messages: [
+          ...earlier.map((row) =>
+            row.role === "student"
+              ? { role: "user" as const, content: row.content }
+              : {
+                  role: "assistant" as const,
+                  content: `${headerOf(row.code)}\n${row.content}`,
+                },
+          ),
+          { role: "user" as const, content: message },
+        ],
+        maxOutputTokens: REPLY_MAX_TOKENS,
+      });
+
+      const out = channel();
+      // The server drives the call to its end whether or not anyone reads
+      // the stream: a closed browser tab loses neither the log nor the cost.
+      const run = async (): Promise<TutorOutcome> => {
+        try {
+          // The first line is the header: held back, read, never shown.
+          let pending = "";
+          let header: Header | null = null;
+          let headerRead = false;
+          let body = "";
+          const show = (text: string) => {
+            body += text;
+            out.push(text);
+          };
+          let outcome: GatewayOutcome;
+          for (;;) {
+            const next = await call.next();
+            if (next.done) {
+              outcome = next.value;
+              break;
+            }
+            if (headerRead) {
+              show(next.value);
+              continue;
+            }
+            pending = (pending + next.value).trimStart();
+            const lineEnd = pending.indexOf("\n");
+            if (lineEnd === -1 && pending.length <= MAX_HEADER) continue;
+            headerRead = true;
+            if (lineEnd !== -1) {
+              header = readHeader(pending.slice(0, lineEnd));
+              if (header) pending = pending.slice(lineEnd + 1);
+            }
+            show(pending);
+          }
+          if (!headerRead) {
+            header = readHeader(pending);
+            if (!header) show(pending);
+          }
+          const written = body.replaceAll("\u0000", "").trim();
+          if (!outcome.ok || written === "") {
+            return { ok: false, reason: "tutor-unavailable" };
+          }
+
+          // The model proposes, the server decides. A reply is attached to a
+          // node only if that node is one of the candidates looked up in the
+          // student's programme; a code from anywhere else falls back to the
+          // best candidate. Without a candidate, or when the model says so,
+          // the reply is hors programme and carries the pointer back.
+          const cited =
+            candidates.length === 0 || header?.kind === "hors-programme"
+              ? null
+              : ((header && candidates.find((entry) => entry.code === header.code)) ??
+                candidates[0]!);
+          let content = written;
+          if (cited === null) {
+            out.push(`\n\n${HORS_PROGRAMME_POINTER}`);
+            content = `${written}\n\n${HORS_PROGRAMME_POINTER}`;
+          }
+          out.close();
+          const stored = await store({
+            student,
+            conversation,
+            exercise,
+            message,
+            content,
+            cited,
+            callId: outcome.callId,
+          });
+          return { ok: true, ...stored };
+        } finally {
+          out.close();
+        }
+      };
+      const done = run();
+      // A caller that only reads the stream must not crash the process.
+      done.catch(() => {});
+      return { ok: true, stream: out.stream, done };
+    },
+
+    async tutorConversation(sessionToken, ref) {
+      const student = await activeStudent(sql, clock, sessionToken);
+      if (typeof student === "string") return { ok: false, reason: student };
+      if (!isRecord(ref)) return { ok: false, reason: "not-found" };
+      const conversation = await conversationOf(student, ref as { id: string });
+      if (!conversation) return { ok: false, reason: "not-found" };
+      const rows = await messagesOf(conversation.id);
+      return {
+        ok: true,
+        conversation: {
+          id: conversation.id,
+          startedAt: conversation.started_at,
+          attemptId: conversation.attempt_id,
+          chainAttemptId: conversation.chain_attempt_id,
+          messages: rows.map(messageOf),
+        },
+      };
+    },
+
+    async flagTutorReply(sessionToken, messageId, flag) {
+      const student = await activeStudent(sql, clock, sessionToken);
+      if (typeof student === "string") return { ok: false, reason: student };
+      if (typeof messageId !== "string" || !isUuid(messageId)) {
+        return { ok: false, reason: "not-found" };
+      }
+      const kind: unknown = isRecord(flag) ? flag.kind : undefined;
+      if (kind !== "wrong" && kind !== "harmful") {
+        return { ok: false, reason: "invalid-kind" };
+      }
+      const why = flagReason((flag as { reason?: unknown }).reason);
+      if (why === null) return { ok: false, reason: "invalid-reason" };
+      // Only a reply, and only one of the caller's own.
+      const [reply] = await sql<{ id: string }[]>`
+        select message.id from tutor_message message
+        join tutor_conversation conversation
+          on conversation.id = message.conversation_id
+        where message.id = ${messageId} and message.role = 'tutor'
+          and conversation.account_id = ${student.id}
+      `;
+      if (!reply) return { ok: false, reason: "not-found" };
+      // The unique index decides between two reports sent at once.
+      const [created] = await sql<{ id: string }[]>`
+        insert into tutor_reply_flag (message_id, kind, reason, created_at)
+        values (${messageId}, ${kind}, ${why}, ${clock.now()})
+        on conflict (message_id) do nothing
+        returning id
+      `;
+      return created ? { ok: true } : { ok: false, reason: "already-flagged" };
+    },
+
+    async tutorFlagQueue(sessionToken) {
+      const reviewer = await staffFor({ sql, clock }, sessionToken, "reviewer");
+      if (typeof reviewer === "string") return { ok: false, reason: reviewer };
+      // The reply, the question before it, and the reason: nothing of the
+      // account is read at all.
+      const rows = await sql<
+        {
+          id: string;
+          kind: "wrong" | "harmful";
+          reason: string;
+          created_at: Date;
+          reply: string;
+          question: string | null;
+          code: string | null;
+          wording: string | null;
+          hors_programme: boolean;
+        }[]
+      >`
+        select flag.id, flag.kind, flag.reason, flag.created_at,
+          reply.content as reply, node.code, node.wording, reply.hors_programme,
+          (
+            select question.content from tutor_message question
+            where question.conversation_id = reply.conversation_id
+              and question.role = 'student' and question.seq < reply.seq
+            order by question.seq desc limit 1
+          ) as question
+        from tutor_reply_flag flag
+        join tutor_message reply on reply.id = flag.message_id
+        left join node on node.id = reply.node_id
+        where flag.resolved_at is null
+        order by (flag.kind = 'harmful') desc, flag.created_at, flag.seq
+      `;
+      return {
+        ok: true,
+        flags: rows.map(
+          (row): TutorFlag => ({
+            id: row.id,
+            kind: row.kind,
+            reason: row.reason,
+            at: row.created_at,
+            question: row.question ?? "",
+            reply: row.reply,
+            notion: row.code === null ? null : { code: row.code, wording: row.wording! },
+            horsProgramme: row.hors_programme,
+          }),
+        ),
+      };
+    },
+
+    async resolveTutorFlag(sessionToken, flagId) {
+      const reviewer = await staffFor({ sql, clock }, sessionToken, "reviewer");
+      if (typeof reviewer === "string") return { ok: false, reason: reviewer };
+      if (typeof flagId !== "string" || !isUuid(flagId)) {
+        return { ok: false, reason: "not-found" };
+      }
+      const [resolved] = await sql<{ id: string }[]>`
+        update tutor_reply_flag
+        set resolved_at = ${clock.now()}, resolved_by_email = ${reviewer.email}
+        where id = ${flagId} and resolved_at is null
+        returning id
+      `;
+      return resolved ? { ok: true } : { ok: false, reason: "not-found" };
+    },
+
+    async modelCalls(sessionToken) {
+      const admin = await staffFor({ sql, clock }, sessionToken, "admin");
+      if (typeof admin === "string") return { ok: false, reason: admin };
+      const rows = await sql<
+        {
+          purpose: ModelCall["purpose"];
+          tier: ModelCall["tier"];
+          model: string;
+          input_tokens: number;
+          output_tokens: number;
+          cached_input_tokens: number;
+          cache_write_tokens: number;
+          cost: string;
+          duration_ms: number;
+          outcome: ModelCall["outcome"];
+          output: string | null;
+          created_at: Date;
+        }[]
+      >`
+        select call.purpose, call.tier, call.model, call.input_tokens,
+          call.output_tokens, call.cached_input_tokens, call.cache_write_tokens,
+          call.cost_micro_eur::text as cost, call.duration_ms, call.outcome,
+          output.output, call.created_at
+        from model_call call
+        left join model_output output on output.model_call_id = call.id
+        order by call.seq desc
+        limit ${MAX_MODEL_CALLS}
+      `;
+      return {
+        ok: true,
+        calls: rows.map(
+          (row): ModelCall => ({
+            purpose: row.purpose,
+            tier: row.tier,
+            model: row.model,
+            inputTokens: row.input_tokens,
+            outputTokens: row.output_tokens,
+            cachedInputTokens: row.cached_input_tokens,
+            cacheWriteTokens: row.cache_write_tokens,
+            costMicroEur: Number(row.cost),
+            durationMs: row.duration_ms,
+            outcome: row.outcome,
+            output: row.output,
+            at: row.created_at,
+          }),
+        ),
+      };
+    },
+  };
+}

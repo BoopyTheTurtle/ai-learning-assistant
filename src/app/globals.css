@@ -442,3 +442,45 @@ td {
   border-left: 4px solid var(--error);
   overflow-wrap: anywhere;
 }
+
+/* The tutor: one block per message. Who speaks is said in words. */
+.tutor-message {
+  margin: 1rem 0;
+  padding: 0 0.75rem 0.5rem;
+  border: 1px solid #767676;
+  border-radius: 0.375rem;
+  overflow-wrap: anywhere;
+}
+
+.tutor-reply {
+  border-left: 4px solid var(--accent);
+}
+
+.tutor-who {
+  margin: 0.5rem 0 0;
+  font-size: 1rem;
+}
+
+.tutor-message .content {
+  margin: 0.5rem 0;
+}
+
+/* Every reply of the tutor is labelled as written by an AI. */
+.ai-label {
+  display: inline-block;
+  margin: 0.25rem 0 0;
+  padding: 0 0.375rem;
+  border: 1px solid currentColor;
+  border-radius: 0.375rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.notion {
+  margin: 0.5rem 0;
+  font-size: 0.9375rem;
+}
+
+.help {
+  margin: 1.25rem 0;
+}

@@ -219,6 +219,14 @@ export default async function Chain({
         </form>
       )}
 
+      {!chain.completed && (
+        <p className="help">
+          <Link href={`/tutor?chain=${encodeURIComponent(chain.id)}`} prefetch={false}>
+            Demander de l&apos;aide au tuteur
+          </Link>
+        </p>
+      )}
+
       <FlagForm key={chain.id} item={itemId} flagged={chain.flagged} />
 
       <p>

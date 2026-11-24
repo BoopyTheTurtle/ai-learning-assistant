@@ -7,6 +7,7 @@ import type { FlagState } from "./flag/messages.ts";
 import { writeProblems } from "./flash.ts";
 import type { MathsAnswerState } from "./practice/messages.ts";
 import type { ReflectionState } from "./today/messages.ts";
+import type { ReplyFlagState } from "./tutor/messages.ts";
 import {
   clearSessionToken,
   readSessionToken,
@@ -558,4 +559,76 @@ export async function endToday(): Promise<void> {
     redirect("/");
   }
   redirect("/today");
+}
+
+/**
+ * Sends a message to the tutor without JavaScript: the reply is awaited
+ * whole, then the page of the conversation shows it. With JavaScript the
+ * form streams through `/api/tutor` instead; both call the same operation.
+ */
+export async function askTutor(form: FormData): Promise<void> {
+  const text = (name: string) => {
+    const value = form.get(name);
+    return typeof value === "string" && value !== "" ? value : undefined;
+  };
+  const back = new URLSearchParams();
+  for (const name of ["attempt", "chain", "from", "code"]) {
+    const value = text(name);
+    if (value !== undefined) back.set(name, value);
+  }
+  const conversation = text("conversation");
+  const asked = await getApp().askTutor(await readSessionToken(), {
+    message: text("message"),
+    conversationId: conversation,
+    attemptId: text("attempt"),
+    chainAttemptId: text("chain"),
+  });
+  if (!asked.ok) {
+    if (asked.reason === "not-signed-in") redirect("/sign-in");
+    if (asked.reason === "not-active") redirect("/");
+    if (conversation !== undefined) back.set("conversation", conversation);
+    back.set("error", asked.reason);
+    redirect(`/tutor?${back}`);
+  }
+  const outcome = await asked.done;
+  if (!outcome.ok) {
+    if (conversation !== undefined) back.set("conversation", conversation);
+    back.set("error", outcome.reason);
+    redirect(`/tutor?${back}`);
+  }
+  back.delete("attempt");
+  back.delete("chain");
+  back.set("conversation", outcome.conversationId);
+  redirect(`/tutor?${back}`);
+}
+
+/**
+ * Reports a tutor reply as wrong or harmful. The outcome comes back as the
+ * form's state: the conversation stays on screen.
+ */
+export async function flagTutorReply(
+  _previous: ReplyFlagState,
+  form: FormData,
+): Promise<ReplyFlagState> {
+  const reason = String(form.get("reason") ?? "");
+  const result = await getApp().flagTutorReply(
+    await readSessionToken(),
+    String(form.get("message") ?? ""),
+    { kind: String(form.get("kind") ?? ""), reason },
+  );
+  if (result.ok || result.reason === "already-flagged") {
+    return { done: true, error: null, reason: "" };
+  }
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  return { done: false, error: result.reason, reason };
+}
+
+/** Marks a reported tutor reply as dealt with. */
+export async function resolveTutorFlag(form: FormData): Promise<void> {
+  const result = await getApp().resolveTutorFlag(
+    await readSessionToken(),
+    String(form.get("flag") ?? ""),
+  );
+  if (!result.ok && result.reason !== "not-found") redirect("/");
+  redirect("/review/tutor?done=1");
 }

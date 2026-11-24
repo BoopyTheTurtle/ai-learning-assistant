@@ -27,6 +27,9 @@ export default defineConfig({
       // developer's running site does not use.
       MATHS_CHECKER_URL: "",
       MATHS_CHECKER_PORT: "8191",
+      // The scripted model of development: the browser tests need no key.
+      TUTOR_MODEL: "fake",
+      ANTHROPIC_API_KEY: "",
     },
   },
 });

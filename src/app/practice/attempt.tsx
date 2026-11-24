@@ -41,6 +41,14 @@ function Verdict({ correct }: { correct: boolean }) {
   );
 }
 
+/** The tutor, opened about this attempt, with the way back to it. */
+function tutorHref(attempt: string, origin: AttemptOrigin): string {
+  const query = new URLSearchParams({ attempt });
+  if (origin === "today") query.set("from", "today");
+  else if ("code" in origin) query.set("code", origin.code);
+  return `/tutor?${query}`;
+}
+
 /** Where the link under the feedback leads. */
 type Next = { href: string; label: string };
 
@@ -296,6 +304,14 @@ export function AttemptPanel({
         <AnswerControl attempt={attempt} origin={origin} />
       ) : (
         <Feedback attempt={attempt} origin={origin} result={attempt.result} next={next} />
+      )}
+
+      {attempt.result === null && (
+        <p className="help">
+          <Link href={tutorHref(attempt.id, origin)} prefetch={false}>
+            Demander de l&apos;aide au tuteur
+          </Link>
+        </p>
       )}
 
       {/* A form of its own for each question served. */}

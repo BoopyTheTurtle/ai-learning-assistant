@@ -30,3 +30,63 @@ export type MathsOutcome =
 export type MathsChecker = {
   check(student: string, expected: string): Promise<MathsOutcome>;
 };
+
+/** `fast`: the cheaper model; `strong`: the one for essay and proof feedback. */
+export type ModelTier = "fast" | "strong";
+
+/**
+ * What a call to the model is for. The gateway records it; an adapter may
+ * read it but must not change what it sends because of it.
+ */
+export type ModelPurpose =
+  | "explanation"
+  | "essay-feedback"
+  | "proof-feedback"
+  | "attempt-check"
+  | "distress-check";
+
+export type ModelRequest = {
+  tier: ModelTier;
+  purpose: ModelPurpose;
+  /** The fixed part of the prompt: the same text at every call, cached. */
+  system: string;
+  /** What the server looked up for this request: never cached. */
+  context: string;
+  /** The exchange so far, oldest first; the last message is the student's. */
+  messages: { role: "user" | "assistant"; content: string }[];
+  maxOutputTokens: number;
+};
+
+export type ModelUsage = {
+  /** Input tokens billed at the full price. */
+  inputTokens: number;
+  outputTokens: number;
+  /** Input tokens read from the prompt cache. */
+  cachedInputTokens: number;
+  /** Input tokens written to the prompt cache. */
+  cacheWriteTokens: number;
+};
+
+/**
+ * - `text`: the next piece of the reply.
+ * - `end`: the reply is complete; always the last event of a call that worked.
+ * - `failed`: no reply, or not a whole one; always the last event. `refused`
+ *   when the provider declined to answer, `unavailable` for anything else.
+ */
+export type ModelEvent =
+  | { type: "text"; text: string }
+  | { type: "end"; model: string; usage: ModelUsage }
+  | {
+      type: "failed";
+      reason: "unavailable" | "refused";
+      model?: string;
+      usage?: ModelUsage;
+    };
+
+/**
+ * The AI model behind the tutor: one streaming call. Faked in tests. Only the
+ * model gateway calls it. It never throws: a failure is its last event.
+ */
+export type TutorModel = {
+  reply(request: ModelRequest): AsyncIterable<ModelEvent>;
+};

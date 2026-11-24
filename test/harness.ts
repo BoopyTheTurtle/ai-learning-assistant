@@ -3,7 +3,14 @@ import postgres from "postgres";
 import { inject } from "vitest";
 import { createApp, type App } from "../src/server/app.ts";
 import { TEMPLATE_DATABASE } from "./template.ts";
-import type { EmailMessage, MathsOutcome } from "../src/server/ports.ts";
+import type {
+  EmailMessage,
+  MathsOutcome,
+  ModelEvent,
+  ModelPurpose,
+  ModelRequest,
+  ModelUsage,
+} from "../src/server/ports.ts";
 
 /**
  * Stands in for the maths checker service. Unscripted, it calls two
@@ -21,6 +28,41 @@ export type FakeMathsChecker = {
   hold(): () => void;
 };
 
+/** What the fake model answers to one call. */
+export type ScriptedReply = {
+  /** The whole output, sent in one piece. */
+  text?: string;
+  /** Or the output in the pieces it is streamed in. */
+  chunks?: string[];
+  /** Missing counts are 0: an unscripted call costs nothing. */
+  usage?: Partial<ModelUsage>;
+  model?: string;
+  /** The call fails, after its pieces if it has any. */
+  fail?: "unavailable" | "refused";
+};
+
+/**
+ * Stands in for the AI model. Unscripted, a tutoring call answers a short
+ * reply marked hors programme, the check of an attempt says there is one,
+ * and the distress check says there is nothing to report.
+ */
+export type FakeTutorModel = {
+  /** Queues the answer to the next call made for this purpose. */
+  script(purpose: ModelPurpose, reply: ScriptedReply | string): void;
+  /** Fixes the answer to every call for this purpose that is not queued. */
+  always(purpose: ModelPurpose, reply: ScriptedReply | string): void;
+  /** Every call the app has made, oldest first, with what the model was shown. */
+  calls: ModelRequest[];
+};
+
+const MODEL_DEFAULTS: Record<ModelPurpose, string> = {
+  explanation: "HORS-PROGRAMME\nRéponse d’essai.",
+  "essay-feedback": "HORS-PROGRAMME\nRéponse d’essai.",
+  "proof-feedback": "HORS-PROGRAMME\nRéponse d’essai.",
+  "attempt-check": "TENTATIVE",
+  "distress-check": "RAS",
+};
+
 export type TestApp = {
   app: App;
   /** Every message the app has sent, oldest first. */
@@ -28,6 +70,7 @@ export type TestApp = {
   /** Moves the fake clock forward. */
   advance(ms: number): void;
   mathsChecker: FakeMathsChecker;
+  tutorModel: FakeTutorModel;
   close(): Promise<void>;
 };
 
@@ -92,6 +135,41 @@ export async function createTestApp(
   };
   const spaceless = (text: string) => text.replace(/\s+/g, "");
 
+  const queued = new Map<ModelPurpose, ScriptedReply[]>();
+  const fixed = new Map<ModelPurpose, ScriptedReply>();
+  const scriptOf = (reply: ScriptedReply | string): ScriptedReply =>
+    typeof reply === "string" ? { text: reply } : reply;
+  const tutorModel: FakeTutorModel = {
+    script(purpose, reply) {
+      queued.set(purpose, [...(queued.get(purpose) ?? []), scriptOf(reply)]);
+    },
+    always(purpose, reply) {
+      fixed.set(purpose, scriptOf(reply));
+    },
+    calls: [],
+  };
+  async function* modelReply(request: ModelRequest): AsyncGenerator<ModelEvent> {
+    tutorModel.calls.push(structuredClone(request));
+    const scripted = queued.get(request.purpose)?.shift() ??
+      fixed.get(request.purpose) ?? { text: MODEL_DEFAULTS[request.purpose] };
+    const model = scripted.model ?? `fake-${request.tier}`;
+    const usage: ModelUsage = {
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedInputTokens: 0,
+      cacheWriteTokens: 0,
+      ...scripted.usage,
+    };
+    for (const text of scripted.chunks ?? (scripted.text ? [scripted.text] : [])) {
+      // A real stream arrives over several turns of the event loop.
+      await Promise.resolve();
+      yield { type: "text", text };
+    }
+    yield scripted.fail
+      ? { type: "failed", reason: scripted.fail, model, usage }
+      : { type: "end", model, usage };
+  }
+
   const app = createApp({
     sql,
     email: {
@@ -110,6 +188,7 @@ export async function createTestApp(
         );
       },
     },
+    tutorModel: { reply: modelReply },
     baseUrl: "https://app.test",
     firstAdminEmail: options.firstAdminEmail,
   });
@@ -121,6 +200,7 @@ export async function createTestApp(
       now += ms;
     },
     mathsChecker,
+    tutorModel,
     // The file's database stays open for its next test; global setup
     // drops every test database when the run ends.
     async close() {},

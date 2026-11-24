@@ -1,8 +1,13 @@
 import postgres from "postgres";
 import { fileOutbox } from "./adapters/file-outbox.ts";
+import {
+  anthropicTutorModel,
+  DEFAULT_MODELS,
+} from "./adapters/anthropic-tutor-model.ts";
 import { httpMathsChecker } from "./adapters/http-maths-checker.ts";
+import { scriptedTutorModel } from "./adapters/scripted-tutor-model.ts";
 import { createApp, type App } from "./app.ts";
-import type { EmailSender } from "./ports.ts";
+import type { EmailSender, TutorModel } from "./ports.ts";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -24,6 +29,27 @@ function emailFromEnv(): EmailSender {
   );
 }
 
+/**
+ * The AI model behind the tutor. Without a key the tutor answers
+ * "unavailable" and the rest of the site is unaffected. The key is read here
+ * and handed to the adapter: it is never logged and never sent to a browser.
+ */
+function tutorModelFromEnv(): TutorModel {
+  if (process.env.TUTOR_MODEL === "fake") {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("TUTOR_MODEL=fake is for development only");
+    }
+    return scriptedTutorModel();
+  }
+  return anthropicTutorModel({
+    apiKey: process.env.ANTHROPIC_API_KEY || undefined,
+    models: {
+      fast: process.env.TUTOR_MODEL_FAST || DEFAULT_MODELS.fast,
+      strong: process.env.TUTOR_MODEL_STRONG || DEFAULT_MODELS.strong,
+    },
+  });
+}
+
 // Kept on globalThis so development hot reloads reuse one connection pool.
 const holder = globalThis as typeof globalThis & { __app?: App };
 
@@ -35,6 +61,7 @@ export function getApp(): App {
     clock: { now: () => new Date() },
     // Unset, maths answers are refused as "checker unavailable".
     mathsChecker: httpMathsChecker(process.env.MATHS_CHECKER_URL || undefined),
+    tutorModel: tutorModelFromEnv(),
     baseUrl: required("BASE_URL").replace(/\/$/, ""),
     firstAdminEmail: process.env.FIRST_ADMIN_EMAIL || undefined,
   });

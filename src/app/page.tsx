@@ -36,6 +36,11 @@ export default async function Home() {
             <Link href="/errors">Mes erreurs</Link>
           </p>
           <p>
+            <Link href="/tutor" prefetch={false}>
+              Tuteur
+            </Link>
+          </p>
+          <p>
             <Link href="/settings">Réglages</Link>
           </p>
         </>
@@ -47,6 +52,9 @@ export default async function Home() {
           </p>
           <p>
             <Link href="/review/items">Relecture des contenus</Link>
+          </p>
+          <p>
+            <Link href="/review/tutor">Réponses du tuteur signalées</Link>
           </p>
         </>
       )}

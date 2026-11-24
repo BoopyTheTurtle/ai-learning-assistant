@@ -6,7 +6,14 @@ import { errorOperations } from "./errors.ts";
 import { examSpecOperations } from "./exam-spec.ts";
 import { flagOperations } from "./flags.ts";
 import { learnerOperations } from "./learner.ts";
-import type { Clock, EmailSender, MathsChecker } from "./ports.ts";
+import type {
+  Clock,
+  EmailSender,
+  MathsChecker,
+  ModelPurpose,
+  ModelTier,
+  TutorModel,
+} from "./ports.ts";
 import { practiceOperations } from "./practice.ts";
 import { profileOperations } from "./profile.ts";
 import { reviewOperations } from "./reviews.ts";
@@ -14,12 +21,15 @@ import { programmeOperations } from "./programme.ts";
 import { roleOperations } from "./roles.ts";
 import { signInOperations } from "./sign-in.ts";
 import { todayOperations } from "./today.ts";
+import { tutorOperations } from "./tutor.ts";
 
 export type AppDeps = {
   sql: Sql;
   email: EmailSender;
   clock: Clock;
   mathsChecker: MathsChecker;
+  /** The AI model behind the tutor. Only the model gateway calls it. */
+  tutorModel: TutorModel;
   /** Origin of the site, used to build links in emails. */
   baseUrl: string;
   /**
@@ -723,6 +733,155 @@ export type App = {
   todayHistory(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; sessions: PastSession[] } | StudentRefusal>;
+
+  /**
+   * The tutor's one entry point: an active student sends a message and
+   * receives the reply as a stream, then its final form. `input` arrives
+   * untrusted: `{ message, conversationId?, attemptId?, chainAttemptId? }`.
+   * The message holds 1 to 2000 characters once control characters are
+   * dropped. `conversationId` continues one of the student's conversations;
+   * `attemptId` or `chainAttemptId` names one of their own exercises, and
+   * continues the conversation about it when there is one. Anything else in
+   * `input` is ignored: the browser decides nothing but these.
+   *
+   * Before the model is called the server looks up the matching nodes of the
+   * programmes the student follows and approved items. The reply that is
+   * stored and shown names one of those nodes, or is marked hors programme
+   * and ends with a pointer back to the programme: whatever the model wrote.
+   * When the model fails, nothing of the exchange is stored.
+   */
+  askTutor(sessionToken: string | undefined, input: unknown): Promise<AskTutorResult>;
+  /**
+   * One of the caller's own conversations, oldest message first: by its id,
+   * or by the exercise it is about.
+   */
+  tutorConversation(
+    sessionToken: string | undefined,
+    ref: { id: string } | { attemptId: string } | { chainAttemptId: string },
+  ): Promise<
+    | { ok: true; conversation: TutorConversation }
+    | StudentRefusal
+    | { ok: false; reason: "not-found" }
+  >;
+  /**
+   * Reports one of the caller's own tutor replies as wrong or harmful, with
+   * a reason of 3 to 500 characters, cleaned as for `flagItem`. One report
+   * per reply.
+   */
+  flagTutorReply(
+    sessionToken: string | undefined,
+    messageId: string,
+    flag: { kind: string; reason: string },
+  ): Promise<
+    | { ok: true }
+    | StudentRefusal
+    | {
+        ok: false;
+        reason: "not-found" | "invalid-kind" | "invalid-reason" | "already-flagged";
+      }
+  >;
+  /**
+   * Reviewer or admin. The reported replies not yet dealt with, harmful
+   * ones first, then the oldest first: the reply, the question it answered,
+   * and the reason. Never who asked.
+   */
+  tutorFlagQueue(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; flags: TutorFlag[] } | AdminRefusal>;
+  /** Reviewer or admin. Marks a report as dealt with: it leaves the queue. */
+  resolveTutorFlag(
+    sessionToken: string | undefined,
+    flagId: string,
+  ): Promise<{ ok: true } | AdminRefusal | { ok: false; reason: "not-found" }>;
+  /**
+   * Admin only. The calls made to the AI model, newest first, 200 at most:
+   * what each was for, what it cost, and what the model wrote. Never who it
+   * was made for.
+   */
+  modelCalls(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; calls: ModelCall[] } | AdminRefusal>;
+};
+
+export type AskTutorResult =
+  | {
+      ok: true;
+      /** The reply as it is written, without its header line. */
+      stream: AsyncIterable<string>;
+      /** Settles once the exchange is stored, or has failed. */
+      done: Promise<TutorOutcome>;
+    }
+  | StudentRefusal
+  | {
+      ok: false;
+      reason:
+        | "invalid-message"
+        /** The conversation or the exercise is not one of the caller's. */
+        | "not-found";
+    };
+
+export type TutorOutcome =
+  | { ok: true; conversationId: string; reply: TutorReply }
+  /** The model gave no whole reply: nothing was stored. */
+  | { ok: false; reason: "tutor-unavailable" };
+
+export type TutorReply = {
+  id: string;
+  role: "tutor";
+  /** As the student saw it: the pointer back included, the header not. */
+  content: string;
+  /** The notion the reply belongs to; null when it is hors programme. */
+  notion: { code: string; wording: string } | null;
+  horsProgramme: boolean;
+  /** Every reply is labelled as written by an AI. */
+  aiGenerated: true;
+  /** True once the student has reported it. */
+  flagged: boolean;
+  at: Date;
+};
+
+export type TutorMessage =
+  | { id: string; role: "student"; content: string; at: Date }
+  | TutorReply;
+
+export type TutorConversation = {
+  id: string;
+  startedAt: Date;
+  /** The exercise it is about, if any. */
+  attemptId: string | null;
+  chainAttemptId: string | null;
+  messages: TutorMessage[];
+};
+
+/** A reported reply, as a reviewer reads it: nothing says who asked. */
+export type TutorFlag = {
+  id: string;
+  kind: "wrong" | "harmful";
+  reason: string;
+  at: Date;
+  /** The student's message the reply answered. */
+  question: string;
+  reply: string;
+  notion: { code: string; wording: string } | null;
+  horsProgramme: boolean;
+};
+
+/** One call to the AI model, as the gateway metered it. */
+export type ModelCall = {
+  purpose: ModelPurpose;
+  tier: ModelTier;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+  cacheWriteTokens: number;
+  /** Millionths of a euro. */
+  costMicroEur: number;
+  durationMs: number;
+  outcome: "ok" | "unavailable" | "refused";
+  /** What the model wrote, whole; null once its account is deleted. */
+  output: string | null;
+  at: Date;
 };
 
 /**
@@ -1601,5 +1760,6 @@ export function createApp(deps: AppDeps): App {
     ...examSpecOperations(deps),
     ...reviewOperations(deps),
     ...todayOperations(deps),
+    ...tutorOperations(deps),
   };
 }
