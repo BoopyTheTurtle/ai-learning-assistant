@@ -64,7 +64,15 @@ const done: Record<string, string> = {
 
 const statuses: ItemStatus[] = ["pending", "approved", "rejected"];
 
+const percent = new Intl.NumberFormat("fr-FR", {
+  style: "percent",
+  maximumFractionDigits: 1,
+});
+
 type Filter = { programme: string; status: string; node: string };
+
+/** The texts of the student flags on the version students receive. */
+type Flags = { reason: string; at: Date }[];
 
 /** Carries the current filter through a decision, back to the same list. */
 function FilterFields({ filter }: { filter: Filter }) {
@@ -168,11 +176,13 @@ function EditFields({ item }: { item: ReviewItem }) {
 function Item({
   item,
   filter,
+  flags,
   message,
   flash,
 }: {
   item: ReviewItem;
   filter: Filter;
+  flags: Flags;
   message?: string;
   flash: Flash | null;
 }) {
@@ -216,6 +226,26 @@ function Item({
             </button>
           </form>
         </>
+      )}
+
+      {item.flagCount > 0 && (
+        <section aria-labelledby={id("flags")} className="flags">
+          <h3 id={id("flags")}>
+            Signalements d&apos;élèves sur la version {item.approvedVersion} :{" "}
+            {item.flagCount}
+          </h3>
+          <ul>
+            {flags.map((flag, index) => (
+              <li key={index}>
+                {flag.reason} <span className="muted">({dateTime.format(flag.at)})</span>
+              </li>
+            ))}
+          </ul>
+          <p className="hint">
+            Trois signalements d&apos;élèves différents retirent le contenu. Une
+            modification crée une nouvelle version, dont le compte repart de zéro.
+          </p>
+        </section>
       )}
 
       <h3>Texte officiel</h3>
@@ -354,12 +384,13 @@ export default async function Items({
   }>;
 }) {
   const session = await readSessionToken();
-  const [listed, pool, account] = await Promise.all([
+  const [listed, pool, stats, account] = await Promise.all([
     getApp().listProgrammes(session),
     getApp().nonCommercialPool(session),
+    getApp().flagStats(session),
     currentAccount(),
   ]);
-  if (!listed.ok || !pool.ok || !account) redirect("/");
+  if (!listed.ok || !pool.ok || !stats.ok || !account) redirect("/");
 
   const query = await searchParams;
   // A draft programme carries no content.
@@ -371,22 +402,39 @@ export default async function Items({
   const status = statuses.find((entry) => entry === query.status);
   const all = query.status === "all";
   const withdrawn = query.status === "withdrawn";
+  const flagged = query.status === "flagged";
   const filter: Filter = {
     programme: programme?.id ?? "",
-    status: all ? "all" : withdrawn ? "withdrawn" : (status ?? "pending"),
+    status: all
+      ? "all"
+      : withdrawn
+        ? "withdrawn"
+        : flagged
+          ? "flagged"
+          : (status ?? "pending"),
     node: (query.node ?? "").trim().slice(0, 64),
   };
 
   const found = programme
     ? await getApp().listItems(session, {
         programmeId: programme.id,
-        status: all || withdrawn ? undefined : (status ?? "pending"),
+        status: all || withdrawn || flagged ? undefined : (status ?? "pending"),
         withdrawn: withdrawn ? true : undefined,
+        flagged: flagged ? true : undefined,
         node: filter.node || undefined,
       })
     : null;
   if (found && !found.ok) redirect("/");
   const items = found?.items ?? [];
+  // The texts of the flags, for the items that have some.
+  const flags = new Map<string, Flags>();
+  for (const item of items.filter((entry) => entry.flagCount > 0)) {
+    const read = await getApp().itemFlags(session, item.id);
+    const served = read.ok
+      ? read.versions.find((entry) => entry.version === item.approvedVersion)
+      : undefined;
+    flags.set(item.id, served?.flags ?? []);
+  }
 
   const message = query.error ? errors[query.error as Refusal] : undefined;
   // Problems come from a short-lived cookie, never from the address.
@@ -418,6 +466,12 @@ export default async function Items({
         </div>
       )}
 
+      <p className="muted">
+        Contenus servis à des élèves : {stats.itemsServed}. Signalés au moins une fois :{" "}
+        {stats.itemsFlagged}
+        {stats.share !== null && <> ({percent.format(stats.share)} des contenus servis)</>}.
+      </p>
+
       {programme ? (
         <>
           <form action="/review/items" method="get">
@@ -440,6 +494,7 @@ export default async function Items({
                   </option>
                 ))}
                 <option value="withdrawn">retirés de la circulation</option>
+                <option value="flagged">signalés par des élèves</option>
                 <option value="all">tous</option>
               </select>
             </div>
@@ -462,6 +517,7 @@ export default async function Items({
               key={item.id}
               item={item}
               filter={filter}
+              flags={flags.get(item.id) ?? []}
               message={onItem && item.id === query.item ? message : undefined}
               flash={flash}
             />

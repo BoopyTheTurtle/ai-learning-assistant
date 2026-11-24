@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { getApp } from "../server/runtime.ts";
 import type { ProposalState } from "./chain/messages.ts";
+import type { FlagState } from "./flag/messages.ts";
 import { writeProblems } from "./flash.ts";
 import type { MathsAnswerState } from "./practice/messages.ts";
 import type { ReflectionState } from "./today/messages.ts";
@@ -361,6 +362,25 @@ export async function stateConfidence(form: FormData): Promise<void> {
   if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
   if (result.reason === "not-found") redirect(answeringPath(form));
   backToAttempt(form, result.reason);
+}
+
+/**
+ * Reports an item as wrong or unclear. The outcome comes back as the form's
+ * state: the page stays as it is, even when the flag pulls the item.
+ */
+export async function flagItem(_previous: FlagState, form: FormData): Promise<FlagState> {
+  const reason = String(form.get("reason") ?? "");
+  const result = await getApp().flagItem(
+    await readSessionToken(),
+    String(form.get("item") ?? ""),
+    reason,
+  );
+  // Recorded now or earlier: either way the student's flag is in.
+  if (result.ok || result.reason === "already-flagged") {
+    return { done: true, error: null, reason: "" };
+  }
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  return { done: false, error: result.reason, reason };
 }
 
 /** Records the cause the student gives to their wrong answer. */

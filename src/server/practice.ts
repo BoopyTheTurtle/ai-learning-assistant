@@ -74,6 +74,8 @@ export type AttemptRow = ServedRow & {
   /** The entry of the error log, for an incorrect answer. */
   error_type: ErrorType | null;
   error_chosen: boolean | null;
+  /** True once the student has flagged the version of the attempt. */
+  flagged: boolean;
 };
 
 /**
@@ -136,7 +138,13 @@ export function attemptStore(sql: Sql, clock: Clock) {
     select attempt.id as attempt_id, attempt.started_at, attempt.confidence,
       attempt.answered_at, event.correct as graded_correct,
       event.id as event_id, error.type as error_type,
-      error.chosen as error_chosen, version.*,
+      error.chosen as error_chosen,
+      exists (
+        select 1 from item_flag flag
+        where flag.account_id = attempt.account_id
+          and flag.item_version_id = attempt.item_version_id
+      ) as flagged,
+      version.*,
       item.id as item_id, item.ref, item.type
     from attempt
     join content_item_version version on version.id = attempt.item_version_id
@@ -222,6 +230,7 @@ export function attemptViewOf(attempt: AttemptRow, accountId: string): AttemptVi
     item: practiceItemOf(attempt, accountId),
     confidence: attempt.confidence,
     revealed: revealedBy(attempt),
+    flagged: attempt.flagged,
     // The solution leaves the server only with a verdict.
     result:
       attempt.graded_correct === null

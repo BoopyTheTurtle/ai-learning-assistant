@@ -158,6 +158,7 @@ test("a student works through a chain: the worked example, the half-worked one w
     "Partie 1 sur 3 · Exemple résolu",
   ]);
   await expect(studentPage.getByText("Vérifié par un enseignant")).toBeVisible();
+  await expect(studentPage.getByText("Signaler un problème")).toBeVisible();
   await expect(studentPage.locator(".chain-stage .katex").first()).toBeVisible();
   await expect(studentPage.locator(".chain-stage li")).toHaveCount(2);
   await expect(studentPage.locator(".chain-stage")).not.toContainText("$");

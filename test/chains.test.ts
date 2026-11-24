@@ -251,6 +251,7 @@ describe("the three stages, in order", () => {
       ],
       current: null,
       completed: false,
+      flagged: false,
       solutionRevealed: false,
       wrongProposals: 0,
     });

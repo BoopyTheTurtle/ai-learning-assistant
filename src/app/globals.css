@@ -422,3 +422,22 @@ td {
   text-align: left;
   vertical-align: top;
 }
+
+/* The control that reports an item, under each question. */
+.flag {
+  margin: 1.25rem 0;
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+.flag summary {
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+/* The student flags of an item, in the reviewer's console. */
+.flags {
+  padding: 0 0.75rem;
+  border-left: 4px solid var(--error);
+  overflow-wrap: anywhere;
+}

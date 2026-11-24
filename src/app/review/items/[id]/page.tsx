@@ -16,11 +16,16 @@ export default async function ItemHistory({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const history = await getApp().itemHistory(await readSessionToken(), id);
+  const session = await readSessionToken();
+  const history = await getApp().itemHistory(session, id);
   if (!history.ok) {
     if (history.reason === "not-found") notFound();
     redirect("/");
   }
+  const flagged = await getApp().itemFlags(session, id);
+  const flagsOf = (version: number) =>
+    (flagged.ok ? flagged.versions.find((entry) => entry.version === version) : undefined)
+      ?.flags ?? [];
 
   return (
     <>
@@ -54,6 +59,19 @@ export default async function ItemHistory({
             )}
             {version.rejectReason && <> Motif : {version.rejectReason}</>}
           </p>
+          {flagsOf(version.version).length > 0 && (
+            <>
+              <h3>Signalements d&apos;élèves : {flagsOf(version.version).length}</h3>
+              <ul>
+                {flagsOf(version.version).map((flag, index) => (
+                  <li key={index}>
+                    {flag.reason}{" "}
+                    <span className="muted">({dateTime.format(flag.at)})</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <Body type={history.type} body={version.body} />
           <dl className="content">
             <dt>Source</dt>

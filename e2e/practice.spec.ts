@@ -20,7 +20,7 @@ async function stateConfidence(page: Page, label: string) {
   await expect(page.getByText(`Ta confiance : ${label}`)).toBeVisible();
 }
 
-test("a student states confidence, answers a QCM, a text, a maths, and a recall question, sees each graded, and finds the map updated", async ({
+test("a student states confidence, answers a QCM, a text, a maths, and a recall question, sees each graded, flags one, and finds the map updated", async ({
   page,
   browser,
 }) => {
@@ -263,6 +263,9 @@ test("a student states confidence, answers a QCM, a text, a maths, and a recall 
   await expect(studentPage.locator(".question")).not.toContainText("$");
   await expect(studentPage.getByText("Vérifié par un enseignant")).toBeVisible();
   await expect(studentPage.getByText("Licence : CC BY 4.0")).toBeVisible();
+  // Every question can be reported, before it is answered and after.
+  const flag = studentPage.getByText("Signaler un problème");
+  await expect(flag).toBeVisible();
   const right = studentPage.getByRole("radio", { name: /divergente vers/ });
   await expect(right).toBeDisabled();
   await expect(studentPage.getByRole("button", { name: "Valider", exact: true })).toBeDisabled();
@@ -342,6 +345,33 @@ test("a student states confidence, answers a QCM, a text, a maths, and a recall 
   await studentPage.getByRole("button", { name: "Je ne le savais pas" }).click();
   await expect(verdict).toHaveText("À revoir");
   await expect(feedback.getByRole("img", { name: "Incorrect", exact: true })).toBeVisible();
+
+  // The student reports this question, with a short reason.
+  await flag.click();
+  const reason = studentPage.getByLabel("Qu'est-ce qui est faux ou peu clair ?");
+  await reason.fill("La réponse ne dit pas ce qu'est A.");
+  await noOverflow(studentPage);
+  await studentPage.getByRole("button", { name: "Envoyer le signalement" }).click();
+  await expect(studentPage.getByText("Signalement enregistré.")).toBeVisible();
+  await expect(reason).toHaveCount(0);
+  await expect(flag).toHaveCount(0);
+  // The reviewer reads the reason, not who sent it.
+  await teacherPage.goto("/review/items");
+  await teacherPage.getByLabel("Programme").selectOption({ label: `Programme ${key}` });
+  await teacherPage.getByLabel("État").selectOption("flagged");
+  await teacherPage.getByRole("button", { name: "Filtrer" }).click();
+  await expect(teacherPage.getByText("1 contenu.")).toBeVisible();
+  const flags = teacherPage.locator("section.flags");
+  await expect(flags.getByRole("heading")).toHaveText(
+    "Signalements d'élèves sur la version 1 : 1",
+  );
+  await expect(flags).toContainText("La réponse ne dit pas ce qu'est A.");
+  await expect(flags).not.toContainText("Léa");
+  await expect(flags).not.toContainText("pratique-eleve");
+  await expect(teacherPage.getByText(/Signalés au moins une fois : [1-9]/)).toBeVisible();
+  // One flag leaves the question in circulation.
+  await studentPage.reload();
+  await expect(studentPage.getByText("Signalement enregistré.")).toBeVisible();
   await next();
 
   // Everything is answered for today; the student may start again.

@@ -52,6 +52,8 @@ type ChainRow = ServedRow & {
   wrong_total: number;
   marks: Marks;
   completed_at: Date | null;
+  /** True once the student has flagged the version of the chain attempt. */
+  flagged: boolean;
 };
 
 const stagesOf = (row: ChainRow) => (row.body as ChainBody).stages;
@@ -161,6 +163,7 @@ function viewOf(row: ChainRow): ChainView {
       canReveal: row.step_wrong >= WRONG_BEFORE_REVEAL,
     },
     completed: row.completed_at !== null,
+    flagged: row.flagged,
     solutionRevealed: hasReveal(row.marks),
     wrongProposals: row.wrong_total,
   };
@@ -179,7 +182,13 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
   const chainQuery = (db: Sql | TransactionSql) => db`
     select chain.id as chain_attempt_id, chain.started_at, chain.stage,
       chain.step, chain.step_wrong, chain.wrong_total, chain.marks,
-      chain.completed_at, version.*, item.id as item_id, item.ref, item.type
+      chain.completed_at,
+      exists (
+        select 1 from item_flag flag
+        where flag.account_id = chain.account_id
+          and flag.item_version_id = chain.item_version_id
+      ) as flagged,
+      version.*, item.id as item_id, item.ref, item.type
     from chain_attempt chain
     join content_item_version version on version.id = chain.item_version_id
     join content_item item on item.id = chain.item_id

@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import type { ChainStep, ChainView } from "../../../server/app.ts";
 import { getApp } from "../../../server/runtime.ts";
 import { advanceChain } from "../../actions.ts";
+import { FlagForm } from "../../flag/flag-form.tsx";
 import { FocusOnArrival } from "../../focus.tsx";
 import { Maths } from "../../maths.tsx";
 import { stageLabels } from "../../review/items/labels.ts";
@@ -186,6 +187,8 @@ export default async function Chain({
           </button>
         </form>
       )}
+
+      <FlagForm key={chain.id} item={itemId} flagged={chain.flagged} />
 
       <p>
         <Link href="/programme">Retour au programme</Link>

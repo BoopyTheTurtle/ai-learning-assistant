@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { AttemptView, ErrorType } from "../../server/app.ts";
 import { chooseErrorType, stateConfidence, submitAnswer } from "../actions.ts";
 import { errorTypeLabels } from "../errors/labels.ts";
+import { FlagForm } from "../flag/flag-form.tsx";
 import { Maths } from "../maths.tsx";
 import { AttemptFields } from "./attempt-fields.tsx";
 import { MathsAnswer } from "./maths-answer.tsx";
@@ -296,6 +297,9 @@ export function AttemptPanel({
       ) : (
         <Feedback attempt={attempt} origin={origin} result={attempt.result} next={next} />
       )}
+
+      {/* A form of its own for each question served. */}
+      <FlagForm key={attempt.id} item={item.id} flagged={attempt.flagged} />
     </>
   );
 }

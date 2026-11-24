@@ -942,6 +942,7 @@ describe("reading an attempt back", () => {
       item: start.item,
       confidence: null,
       revealed: null,
+      flagged: false,
       result: null,
     });
   });

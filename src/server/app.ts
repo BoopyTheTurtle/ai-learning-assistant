@@ -4,6 +4,7 @@ import { chainOperations } from "./chains.ts";
 import { contentOperations } from "./content.ts";
 import { errorOperations } from "./errors.ts";
 import { examSpecOperations } from "./exam-spec.ts";
+import { flagOperations } from "./flags.ts";
 import { learnerOperations } from "./learner.ts";
 import type { Clock, EmailSender, MathsChecker } from "./ports.ts";
 import { practiceOperations } from "./practice.ts";
@@ -326,6 +327,58 @@ export type App = {
   myLearningEvents(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; events: LearningEvent[] } | StudentRefusal>;
+
+  /**
+   * Reports an item as wrong or unclear, with a reason of 3 to 500
+   * characters. The student must have been served the item, by an attempt or
+   * a chain attempt, and the gate must still serve it to them. The flag is on
+   * the version they were last served: one per student and version. The
+   * third flag on the version being served pulls the item from circulation.
+   */
+  flagItem(
+    sessionToken: string | undefined,
+    itemId: string,
+    reason: string,
+  ): Promise<
+    | { ok: true }
+    | StudentRefusal
+    | { ok: false; reason: "not-found" | "invalid-reason" | "already-flagged" }
+  >;
+  /**
+   * Reviewer or admin. The flags of an item, by version, the newest version
+   * first: the reason and the date of each, never who sent it.
+   */
+  itemFlags(
+    sessionToken: string | undefined,
+    itemId: string,
+  ): Promise<
+    | {
+        ok: true;
+        versions: {
+          version: number;
+          count: number;
+          /** Oldest first. */
+          flags: { reason: string; at: Date }[];
+        }[];
+      }
+    | AdminRefusal
+    | { ok: false; reason: "not-found" }
+  >;
+  /**
+   * Reviewer or admin. How many distinct items were served to students, by
+   * an attempt or a chain attempt, how many of them were flagged at least
+   * once, and the share.
+   */
+  flagStats(sessionToken: string | undefined): Promise<
+    | {
+        ok: true;
+        itemsServed: number;
+        itemsFlagged: number;
+        /** From 0 to 1; null while nothing was served. */
+        share: number | null;
+      }
+    | AdminRefusal
+  >;
 
   /**
    * Changes the type of one of the caller's own wrong answers in their error
@@ -859,6 +912,8 @@ export type AttemptView = {
   confidence: Confidence | null;
   /** The answer of a recall item, once confidence is stated. */
   revealed: string | null;
+  /** True once the student has flagged the version of this attempt. */
+  flagged: boolean;
   /** Null until the answer is graded. */
   result: {
     correct: boolean;
@@ -986,6 +1041,8 @@ export type ChainView = {
     canReveal: boolean;
   } | null;
   completed: boolean;
+  /** True once the student has flagged the version of this chain attempt. */
+  flagged: boolean;
   /** True once any step was revealed. */
   solutionRevealed: boolean;
   /** Wrong proposals over the whole chain. */
@@ -1123,6 +1180,11 @@ export type ItemFilter = {
   node?: string;
   /** Keeps only the withdrawn items, or only those in circulation. */
   withdrawn?: boolean;
+  /**
+   * Keeps only the items with a student flag on the version students
+   * receive, or only those without.
+   */
+  flagged?: boolean;
 };
 
 /** Who pulled an item, when, and why. `by` is null for an automatic pull. */
@@ -1145,6 +1207,8 @@ export type ReviewItem = {
   };
   /** The version students receive, unless the item is withdrawn. */
   approvedVersion: number | null;
+  /** Student flags on that version; `itemFlags` gives their texts. */
+  flagCount: number;
   withdrawn: Withdrawal | null;
   nodes: { code: string; type: NodeType; wording: string }[];
 };
@@ -1463,6 +1527,7 @@ export function createApp(deps: AppDeps): App {
     ...practiceOperations(deps),
     ...chainOperations(deps),
     ...errorOperations(deps),
+    ...flagOperations(deps),
     ...learnerOperations(deps),
     ...examSpecOperations(deps),
     ...reviewOperations(deps),

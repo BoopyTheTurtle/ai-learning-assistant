@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type postgres from "postgres";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { accountForSession } from "./accounts.ts";
 import type {
   App,
@@ -751,7 +751,7 @@ export function practiceItemOf(row: ServedRow, accountId: string): PracticeItem 
  * transaction or outside one: the update is conditional.
  */
 export async function withdrawItemById(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   input: {
     itemId: string;
     reason: string;
@@ -961,7 +961,7 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
     async listItems(sessionToken, filter) {
       const reviewer = await staff(sessionToken, "reviewer");
       if (typeof reviewer === "string") return { ok: false, reason: reviewer };
-      const { programmeId, status, node, withdrawn } = filter;
+      const { programmeId, status, node, withdrawn, flagged } = filter;
       if (typeof programmeId !== "string" || !isUuid(programmeId)) {
         return { ok: true, items: [] };
       }
@@ -986,6 +986,7 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
             ref: string;
             type: ItemType;
             approved_version: number | null;
+            flag_count: number;
           })[]
       >`
         select latest.*, item.id as item_id, item.ref, item.type,
@@ -993,8 +994,20 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
           (
             select max(version) from content_item_version
             where item_id = item.id and status = 'approved'
-          ) as approved_version
+          ) as approved_version,
+          flags.count as flag_count
         from content_item item
+        -- The student flags on the version students receive: the newest
+        -- approved one.
+        join lateral (
+          select count(flag.id)::int as count
+          from (
+            select id from content_item_version
+            where item_id = item.id and status = 'approved'
+            order by version desc limit 1
+          ) served
+          left join item_flag flag on flag.item_version_id = served.id
+        ) flags on true
         join lateral (
           select * from content_item_version
           where item_id = item.id
@@ -1007,6 +1020,13 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
               ? sql`and item.withdrawn_at is not null`
               : withdrawn === false
                 ? sql`and item.withdrawn_at is null`
+                : sql``
+          }
+          ${
+            flagged === true
+              ? sql`and flags.count > 0`
+              : flagged === false
+                ? sql`and flags.count = 0`
                 : sql``
           }
           ${
@@ -1045,6 +1065,7 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
             rejectReason: row.reject_reason,
           },
           approvedVersion: row.approved_version,
+          flagCount: row.flag_count,
           withdrawn: withdrawalOf(row),
           nodes: tags
             .filter((tag) => tag.item_id === row.item_id)
