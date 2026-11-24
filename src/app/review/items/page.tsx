@@ -10,6 +10,7 @@ import { getApp } from "../../../server/runtime.ts";
 import {
   importItems,
   reinstateItem,
+  rerunItemChecks,
   reviewItem,
   setNonCommercialPool,
   withdrawItem,
@@ -20,6 +21,7 @@ import { Problems } from "../problems.tsx";
 import { currentAccount, readSessionToken } from "../../session.ts";
 import { typeLabels } from "../programmes/labels.ts";
 import { Body, bodyAs } from "./body.tsx";
+import { CheckRules, Checks } from "./checks.tsx";
 import { dateTime, itemStatusLabels, itemTypeLabels, poolLabels } from "./labels.ts";
 
 type Refusal =
@@ -48,6 +50,10 @@ const errors: Partial<Record<Refusal, string>> = {
   "missing-attribution":
     "Impossible d'approuver : la source, la licence et l'attribution doivent toutes être renseignées.",
   "invalid-item": "La modification n'est pas valide.",
+  "held-by-checks":
+    "Bloqué par la vérification des réponses de maths : corrigez le contenu, ou relancez les vérifications.",
+  "duplicate-unconfirmed":
+    "Ce contenu est le doublon d'un autre : cochez la case pour le garder, ou rejetez l'un des deux.",
   "invalid-document": "Le fichier n'est pas un lot de contenus valide.",
   "unknown-programme": "Le lot désigne un programme qui n'est pas chargé.",
   "programme-not-signed-off":
@@ -60,6 +66,7 @@ const done: Record<string, string> = {
   edited: "La modification est enregistrée et approuvée sous votre nom.",
   withdrawn: "Le contenu est retiré de la circulation.",
   reinstated: "Le contenu est remis en circulation.",
+  rechecked: "Les vérifications automatiques ont été relancées.",
 };
 
 const statuses: ItemStatus[] = ["pending", "approved", "rejected"];
@@ -270,16 +277,34 @@ function Item({
         <dd>{poolLabels[item.pool]}</dd>
       </dl>
 
+      <Checks item={item}>
+        <FilterFields filter={filter} />
+      </Checks>
+
       {item.latest.status === "pending" && (
         <>
-          <form action={reviewItem}>
-            <FilterFields filter={filter} />
-            <input type="hidden" name="id" value={item.id} />
-            <input type="hidden" name="version" value={item.latest.version} />
-            <button type="submit" name="decision" value="approve">
-              Approuver
-            </button>
-          </form>
+          {item.checks.held ? (
+            <p>
+              <strong>Approbation bloquée :</strong> la vérification des réponses de
+              maths a échoué. Corrigez le contenu par une modification, ou relancez les
+              vérifications.
+            </p>
+          ) : (
+            <form action={reviewItem}>
+              <FilterFields filter={filter} />
+              <input type="hidden" name="id" value={item.id} />
+              <input type="hidden" name="version" value={item.latest.version} />
+              {item.checks.duplicates.some((other) => other.kind === "duplicate") && (
+                <label className="check">
+                  <input type="checkbox" name="confirmDuplicate" required />
+                  J&apos;ai comparé ce contenu avec son doublon et je garde celui-ci.
+                </label>
+              )}
+              <button type="submit" name="decision" value="approve">
+                Approuver
+              </button>
+            </form>
+          )}
           <form action={reviewItem}>
             <FilterFields filter={filter} />
             <input type="hidden" name="id" value={item.id} />
@@ -427,7 +452,9 @@ export default async function Items({
   const message = query.error ? errors[query.error as Refusal] : undefined;
   // Problems come from a short-lived cookie, never from the address.
   const flash =
-    query.error === "invalid-document" || query.error === "invalid-item"
+    query.error === "invalid-document" ||
+    query.error === "invalid-item" ||
+    query.error === "held-by-checks"
       ? await readProblems()
       : null;
   const counts = /^\d+-\d+-\d+$/.test(query.imported ?? "")
@@ -528,6 +555,19 @@ export default async function Items({
             </div>
             <button type="submit" className="secondary">
               Filtrer
+            </button>
+          </form>
+
+          <p>
+            <Link href={`/review/coverage?programme=${programme.id}`}>
+              Rapport de couverture de ce programme
+            </Link>
+          </p>
+          <CheckRules />
+          <form action={rerunItemChecks}>
+            <FilterFields filter={filter} />
+            <button type="submit" className="secondary">
+              Relancer les vérifications des contenus en attente non vérifiés
             </button>
           </form>
 

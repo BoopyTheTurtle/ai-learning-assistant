@@ -8,6 +8,8 @@ import { distressOperations } from "./distress.ts";
 import { errorOperations } from "./errors.ts";
 import { examSpecOperations } from "./exam-spec.ts";
 import { flagOperations } from "./flags.ts";
+import { coverageOperations } from "./coverage.ts";
+import { itemCheckOperations } from "./item-checks.ts";
 import { learnerOperations } from "./learner.ts";
 import type {
   Clock,
@@ -206,6 +208,11 @@ export type App = {
    * author. The decision names the version the reviewer read; it is refused
    * when a newer one has arrived since. Approving or editing reinstates a
    * withdrawn item.
+   *
+   * A version the maths check has failed is held: it is not approved, and an
+   * edit that fails the check is refused. A version that repeats another
+   * item of its chapter word for word is approved only with
+   * `confirmDuplicate`. No verdict from the maths checker stops nothing.
    */
   reviewItem(
     sessionToken: string | undefined,
@@ -240,6 +247,32 @@ export type App = {
     | { ok: true }
     | AdminRefusal
     | { ok: false; reason: "not-found" | "not-withdrawn" }
+  >;
+  /**
+   * Reviewer or admin. Runs the automated checks again and stores what they
+   * find: on the latest version of one item, or on every draft of a
+   * programme still waiting for review that no check has settled.
+   */
+  rerunItemChecks(
+    sessionToken: string | undefined,
+    target: { itemId: string } | { programmeId: string },
+  ): Promise<
+    | { ok: true; checked: number }
+    | AdminRefusal
+    | { ok: false; reason: "not-found" }
+  >;
+  /**
+   * Reviewer or admin. For each chapter of a programme, the approved items
+   * in circulation against the content targets, and whether the
+   * content-coverage gate passes: every chapter meets every target.
+   */
+  coverageReport(
+    sessionToken: string | undefined,
+    programmeId: string,
+  ): Promise<
+    | { ok: true; report: CoverageReport }
+    | AdminRefusal
+    | { ok: false; reason: "not-found" }
   >;
   /** Reviewer or admin. Every version of an item, oldest first. */
   itemHistory(
@@ -2111,6 +2144,90 @@ export type ReviewItem = {
   flags: { reason: string; at: Date }[];
   withdrawn: Withdrawal | null;
   nodes: { code: string; type: NodeType; wording: string }[];
+  /** What the automated checks found on the latest version. */
+  checks: ItemChecks;
+};
+
+/**
+ * One thing the maths check found. `where` is a path in the body, such as
+ * `accept.expected`, `answer`, `choices[2]`, or `stages[1].steps[0].expected`.
+ *
+ * - `unparseable-expected`: the maths checker cannot read the expected
+ *   expression.
+ * - `disagreement`: no formula of the stated answer equals the expected
+ *   expression; `stated` is one that differs.
+ * - `equivalent-choices`: this choice equals the one marked correct.
+ * - `no-verdict`: the checker timed out or was unavailable. Not a failure.
+ * - `not-comparable`: there is no formula here that the checker can read.
+ *   Not a failure.
+ */
+export type MathsFinding = {
+  where: string;
+  kind:
+    | "unparseable-expected"
+    | "disagreement"
+    | "equivalent-choices"
+    | "no-verdict"
+    | "not-comparable";
+  /** In the maths checker's syntax. */
+  expected?: string;
+  stated?: string;
+};
+
+export type ItemChecks = {
+  /** Null while no check has run on this version. */
+  checkedAt: Date | null;
+  /**
+   * - `passed`: everything the checker can recompute agrees.
+   * - `failed`: the version is held.
+   * - `not-checked`: something could not be settled; see the findings.
+   * - `not-applicable`: the item has nothing the checker can recompute.
+   */
+  maths: {
+    outcome: "passed" | "failed" | "not-checked" | "not-applicable";
+    findings: MathsFinding[];
+  };
+  /**
+   * The other items of the chapter, of the same type, that ask the same
+   * thing: word for word once case, accents, punctuation, and formula
+   * spacing are set aside, or with a similarity of 0.8 or more.
+   */
+  duplicates: {
+    itemId: string;
+    ref: string;
+    kind: "duplicate" | "near-duplicate";
+    similarity: number;
+  }[];
+  /**
+   * Listed maths terms the item uses and the official wording of its
+   * chapter does not. `chapter` is another chapter that carries the term;
+   * null for a term of no Terminale programme.
+   */
+  terms: { term: string; chapter: { code: string; wording: string } | null }[];
+  /** True when the maths check failed: the version cannot be approved. */
+  held: boolean;
+};
+
+export type CoverageCategory = "review-questions" | "chains" | "exam-tasks" | "summaries";
+
+export type CoverageReport = {
+  programme: { id: string; key: string; title: string; subject: string };
+  /** `light` for the subjects that get review decks only. */
+  depth: "full" | "light";
+  targets: Record<CoverageCategory, number>;
+  chapters: {
+    code: string;
+    wording: string;
+    /** Approved items in circulation. */
+    counts: Record<CoverageCategory, number>;
+    /** How many more each target needs; 0 once it is met. */
+    missing: Record<CoverageCategory, number>;
+    complete: boolean;
+  }[];
+  /** Approved items in circulation tagged to no chapter: counted nowhere. */
+  outsideChapters: number;
+  /** True when the programme has chapters and each one meets every target. */
+  gatePasses: boolean;
 };
 
 export type ItemVersion = {
@@ -2133,7 +2250,8 @@ export type ItemVersion = {
  * what changes, and must change something; the rest carries over.
  */
 export type ReviewDecision = { version: number } & (
-  | { action: "approve" }
+  /** `confirmDuplicate`: the reviewer has seen the duplicate and keeps this item. */
+  | { action: "approve"; confirmDuplicate?: boolean }
   | { action: "reject"; reason: string }
   | {
       action: "edit";
@@ -2170,8 +2288,12 @@ export type ReviewItemResult =
         | "nothing-pending"
         | "reason-required"
         | "unchanged"
-        | "missing-attribution";
+        | "missing-attribution"
+        /** The version repeats another item of its chapter word for word. */
+        | "duplicate-unconfirmed";
     }
+  /** The maths check failed on the version, or on what the edit would store. */
+  | { ok: false; reason: "held-by-checks"; findings: MathsFinding[] }
   | { ok: false; reason: "invalid-item"; problems: string[] };
 
 /** A step the student sees, or the place of one they must find. */
@@ -2429,6 +2551,8 @@ export function createApp(deps: AppDeps): App {
     ...roleOperations(deps),
     ...programmeOperations(deps),
     ...contentOperations(deps),
+    ...itemCheckOperations(deps),
+    ...coverageOperations(deps),
     ...practiceOperations(deps),
     ...chainOperations(deps),
     ...errorOperations(deps),

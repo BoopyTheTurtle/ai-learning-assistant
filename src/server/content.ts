@@ -17,6 +17,7 @@ import type {
   ReviewItem,
   Withdrawal,
 } from "./app.ts";
+import { checksFor, mathsCheck, runChecker, runChecks } from "./item-checks.ts";
 import { isNodeCode, isRecord, isUuid, versionsFollowed } from "./programme.ts";
 import { staffFor } from "./roles.ts";
 
@@ -793,7 +794,7 @@ export async function withdrawItemById(
   return item.withdrawn_at ? "already-withdrawn" : "not-approved";
 }
 
-export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
+export function contentOperations({ sql, clock, mathsChecker }: AppDeps): ContentOperations {
   const staff = (sessionToken: string | undefined, minimum: "reviewer" | "admin") =>
     staffFor({ sql, clock }, sessionToken, minimum);
 
@@ -821,8 +822,11 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
         return { ok: false, reason: "invalid-document", problems };
       }
       const now = clock.now();
+      // The versions this import adds: the automated checks run on them
+      // once the batch is in.
+      const added: string[] = [];
 
-      return sql.begin(async (tx) => {
+      const imported = await sql.begin(async (tx) => {
         // One import per programme at a time, so that two batches naming the
         // same new ref cannot both create it.
         await tx`select pg_advisory_xact_lock(hashtext(${`content:${batch.programme}`}))`;
@@ -917,13 +921,17 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
           return { ok: false, reason: "invalid-document", problems } as const;
         }
 
-        const insertVersion = (itemId: string, number: number, draft: Draft) => tx`
-          insert into content_item_version (item_id, version, body, source,
-            licence, attribution, pool, status, created_at)
-          values (${itemId}, ${number}, ${tx.json(draft.body as postgres.JSONValue)},
-            ${draft.source}, ${draft.licence}, ${draft.attribution},
-            ${draft.pool}, 'pending', ${now})
-        `;
+        const insertVersion = async (itemId: string, number: number, draft: Draft) => {
+          const [row] = await tx<{ id: string }[]>`
+            insert into content_item_version (item_id, version, body, source,
+              licence, attribution, pool, status, created_at)
+            values (${itemId}, ${number}, ${tx.json(draft.body as postgres.JSONValue)},
+              ${draft.source}, ${draft.licence}, ${draft.attribution},
+              ${draft.pool}, 'pending', ${now})
+            returning id
+          `;
+          added.push(row!.id);
+        };
         const insertTags = async (itemId: string, draft: Draft) => {
           for (const code of draft.nodes) {
             await tx`
@@ -968,6 +976,9 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
           unchanged: count("unchanged"),
         } as const;
       });
+      // Outside the transaction: the maths checker is a network service.
+      if (imported.ok) await runChecks({ sql, clock, mathsChecker }, added);
+      return imported;
     },
 
     async listItems(sessionToken, filter) {
@@ -1075,6 +1086,7 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
               where item_version_id in ${sql(flaggedVersions)}
               order by created_at, seq
             `;
+      const checks = await checksFor(sql, rows.map((row) => row.id));
       const items = rows.map(
         (row): ReviewItem => ({
           id: row.item_id,
@@ -1099,6 +1111,7 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
           nodes: tags
             .filter((tag) => tag.item_id === row.item_id)
             .map(({ code, type, wording }) => ({ code, type, wording })),
+          checks: checks.get(row.id)!,
         }),
       );
       return { ok: true, items };
@@ -1135,7 +1148,34 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
       }
       const now = clock.now();
 
-      return sql.begin(async (tx) => {
+      // An edit is approved as it is stored, so the maths check runs on what
+      // it would store before anything is written, and outside the
+      // transaction: the checker is a network service. A version is never
+      // rewritten, so what is read here is what the transaction finds under
+      // the same version number.
+      let precheck: Awaited<ReturnType<typeof mathsCheck>> | null = null;
+      if (decision.action === "edit") {
+        const [current] = await sql<{ type: ItemType; version: number; body: ItemBody }[]>`
+          select item.type, version.version, version.body
+          from content_item item
+          join content_item_version version on version.item_id = item.id
+          where item.id = ${itemId}
+          order by version.version desc limit 1
+        `;
+        if (current && current.version === decision.version) {
+          const problems: string[] = [];
+          const body =
+            decision.body === undefined
+              ? current.body
+              : checkBody(current.type, decision.body, problems);
+          if (problems.length === 0) {
+            precheck = await mathsCheck(runChecker(mathsChecker), current.type, body);
+          }
+        }
+      }
+      const written: { versionId: string | null } = { versionId: null };
+
+      const outcome = await sql.begin(async (tx) => {
         // The lock makes two reviewers decide one after the other: the second
         // finds the version already decided.
         const [item] = await tx<{ id: string; type: ItemType }[]>`
@@ -1192,13 +1232,20 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
           if (!hasCredits(edited)) {
             return { ok: false, reason: "missing-attribution" } as const;
           }
+          if (precheck?.outcome === "failed") {
+            return {
+              ok: false,
+              reason: "held-by-checks",
+              findings: precheck.findings,
+            } as const;
+          }
           await tx`
             update content_item_version set status = 'superseded'
             where item_id = ${itemId} and status = 'pending'
           `;
           // The reviewer vouches for what they wrote: the new version is
           // approved under their name, and the earlier one stays in history.
-          await tx`
+          const [stored] = await tx<{ id: string }[]>`
             insert into content_item_version (item_id, version, body, source,
               licence, attribution, pool, status, reviewed_by,
               reviewed_by_email, reviewed_at, created_at)
@@ -1206,7 +1253,9 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
               ${tx.json(edited.body as postgres.JSONValue)}, ${edited.source},
               ${edited.licence}, ${edited.attribution}, ${edited.pool},
               'approved', ${reviewer.id}, ${reviewer.email}, ${now}, ${now})
+            returning id
           `;
+          written.versionId = stored!.id;
           await reinstate();
           return { ok: true, version: latest.version + 1, status: "approved" } as const;
         }
@@ -1217,6 +1266,25 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
         const status = decision.action === "approve" ? "approved" : "rejected";
         if (status === "approved" && !hasCredits(latest)) {
           return { ok: false, reason: "missing-attribution" } as const;
+        }
+        if (decision.action === "approve") {
+          const checks = (await checksFor(tx, [latest.id])).get(latest.id)!;
+          // Held until an edit fixes it or a new run of the checks passes.
+          if (checks.held) {
+            return {
+              ok: false,
+              reason: "held-by-checks",
+              findings: checks.maths.findings,
+            } as const;
+          }
+          // Nothing is deleted for being a duplicate: the reviewer keeps
+          // this one knowingly, or rejects one of the two.
+          if (
+            checks.duplicates.some((other) => other.kind === "duplicate") &&
+            decision.confirmDuplicate !== true
+          ) {
+            return { ok: false, reason: "duplicate-unconfirmed" } as const;
+          }
         }
         await tx`
           update content_item_version
@@ -1230,6 +1298,16 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
         if (status === "approved") await reinstate();
         return { ok: true, version: latest.version, status } as const;
       });
+      // The edited version is checked like any other. Its maths result is
+      // the one worked out above.
+      if (outcome.ok && written.versionId !== null) {
+        await runChecks(
+          { sql, clock, mathsChecker },
+          [written.versionId],
+          precheck ? new Map([[written.versionId, precheck]]) : undefined,
+        );
+      }
+      return outcome;
     },
 
     async withdrawItem(sessionToken, itemId, reason) {

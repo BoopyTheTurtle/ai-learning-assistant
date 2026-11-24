@@ -443,6 +443,13 @@ td {
   overflow-wrap: anywhere;
 }
 
+/* What the automated checks found on an item. Each result is said in words. */
+.checks {
+  padding: 0 0.75rem;
+  border-left: 4px solid var(--muted, currentColor);
+  overflow-wrap: anywhere;
+}
+
 /* The tutor: one block per message. Who speaks is said in words. */
 .tutor-message {
   margin: 1rem 0;

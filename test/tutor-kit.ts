@@ -203,9 +203,11 @@ export async function tutorKit(
     if (!list.ok) throw new Error(`List failed: ${list.reason}`);
     const found = list.items.find((entry) => entry.ref === draft.ref);
     if (!found) throw new Error(`Item ${draft.ref} was not imported`);
+    // A test may approve one draft under two refs: kept knowingly.
     const review = await t.app.reviewItem(reviewer, found.id, {
       action: "approve",
       version: 1,
+      confirmDuplicate: true,
     });
     if (!review.ok) throw new Error(`Approval failed: ${JSON.stringify(review)}`);
     return found.id;

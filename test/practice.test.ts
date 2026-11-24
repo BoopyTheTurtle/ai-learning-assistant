@@ -163,13 +163,21 @@ async function imported(draft: Draft, key = KEY, programme = programmeId): Promi
   if (!list.ok) throw new Error(`List failed: ${list.reason}`);
   const found = list.items.find((entry) => entry.ref === draft.ref);
   if (!found) throw new Error(`Item ${draft.ref} was not imported`);
+  // The draft checks asked the maths checker about the item: the tests
+  // below count what a student's answers ask.
+  t.mathsChecker.calls.length = 0;
   return found.id;
 }
 
 /** Imports one item, has the reviewer approve it, and returns its id. */
 async function approved(draft: Draft, key = KEY, programme = programmeId): Promise<string> {
   const id = await imported(draft, key, programme);
-  const result = await t.app.reviewItem(reviewer, id, { action: "approve", version: 1 });
+  // These fixtures reuse one question under several refs: kept knowingly.
+  const result = await t.app.reviewItem(reviewer, id, {
+    action: "approve",
+    version: 1,
+    confirmDuplicate: true,
+  });
   if (!result.ok) throw new Error(`Approval failed: ${JSON.stringify(result)}`);
   return id;
 }

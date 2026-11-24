@@ -7,6 +7,7 @@ import { positionFrom, type CheckpointMathsState } from "./checkpoint/messages.t
 import type { FlagState } from "./flag/messages.ts";
 import { writeProblems } from "./flash.ts";
 import type { MathsAnswerState } from "./practice/messages.ts";
+import { findingText } from "./review/items/finding-text.ts";
 import type { ReflectionState } from "./today/messages.ts";
 import type { ReplyFlagState } from "./tutor/messages.ts";
 import {
@@ -317,13 +318,32 @@ export async function reviewItem(form: FormData): Promise<void> {
       : action === "reject"
         ? { action, version, reason: field(form, "reason") }
         : // Anything else is for the server to refuse.
-          ({ action, version } as { action: "approve"; version: number }),
+          ({
+            action,
+            version,
+            confirmDuplicate: form.get("confirmDuplicate") !== null,
+          } as { action: "approve"; version: number; confirmDuplicate: boolean }),
   );
   if (result.ok) {
     backToItems(form, { done: action === "edit" ? "edited" : result.status });
   }
   if (refused(result.reason)) redirect("/");
   if (result.reason === "invalid-item") await writeProblems(result.problems);
+  if (result.reason === "held-by-checks") {
+    await writeProblems(result.findings.map(findingText));
+  }
+  backToItems(form, { error: result.reason });
+}
+
+/** Runs the automated checks again: on one item, or on a programme's drafts. */
+export async function rerunItemChecks(form: FormData): Promise<void> {
+  const id = String(form.get("id") ?? "");
+  const result = await getApp().rerunItemChecks(
+    await readSessionToken(),
+    id ? { itemId: id } : { programmeId: String(form.get("programme") ?? "") },
+  );
+  if (result.ok) backToItems(form, { done: "rechecked" });
+  if (refused(result.reason)) redirect("/");
   backToItems(form, { error: result.reason });
 }
 

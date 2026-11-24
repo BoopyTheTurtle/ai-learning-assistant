@@ -193,7 +193,12 @@ async function imported(changes: Record<string, unknown> = {}): Promise<string> 
 
 async function approved(changes: Record<string, unknown> = {}): Promise<string> {
   const id = await imported(changes);
-  const result = await t.app.reviewItem(reviewer, id, { action: "approve", version: 1 });
+  // These fixtures reuse one question under several refs: kept knowingly.
+  const result = await t.app.reviewItem(reviewer, id, {
+    action: "approve",
+    version: 1,
+    confirmDuplicate: true,
+  });
   if (!result.ok) throw new Error(`Approval failed: ${JSON.stringify(result)}`);
   return id;
 }
@@ -241,6 +246,13 @@ describe("import", () => {
             wording: "Établir la convergence d’une suite.",
           },
         ],
+        checks: {
+          checkedAt: new Date("2027-01-18T08:00:00Z"),
+          maths: { outcome: "not-applicable", findings: [] },
+          duplicates: [],
+          terms: [],
+          held: false,
+        },
       },
     ]);
   });
@@ -769,7 +781,12 @@ describe("review", () => {
       item({ ref: "limites-r1", nodes: ["AN.2"] }),
     );
     const first = (await listed()).find((entry) => entry.ref === "suites-r1");
-    await t.app.reviewItem(reviewer, first!.id, { action: "approve", version: 1 });
+    // The drafts ask the same question: this one is kept knowingly.
+    await t.app.reviewItem(reviewer, first!.id, {
+      action: "approve",
+      version: 1,
+      confirmDuplicate: true,
+    });
 
     expect((await listed("pending")).map((entry) => entry.ref)).toEqual([
       "limites-r1",

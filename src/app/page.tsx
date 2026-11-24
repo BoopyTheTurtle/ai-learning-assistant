@@ -83,6 +83,9 @@ export default async function Home({
             <Link href="/review/items">Relecture des contenus</Link>
           </p>
           <p>
+            <Link href="/review/coverage">Rapport de couverture</Link>
+          </p>
+          <p>
             <Link href="/review/tutor">Réponses du tuteur signalées</Link>
           </p>
           <p>
