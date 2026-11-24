@@ -262,6 +262,8 @@ function parentMessage(
       "Pour donner votre accord, ouvrez ce lien :",
       link,
       "",
+      "Ce lien est valable 30 jours. Sans accord de votre part d'ici là, le compte et ce qu'il contient sont supprimés.",
+      "",
       "Si vous n'êtes pas concerné, ignorez ce message : le compte restera bloqué.",
       "",
     ].join("\n"),

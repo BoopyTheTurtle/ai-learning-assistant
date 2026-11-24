@@ -57,6 +57,12 @@ export type FakeTutorModel = {
   calls: ModelRequest[];
   /** The abort signal each call was given, in the same order. */
   signals: (AbortSignal | undefined)[];
+  /**
+   * Holds every call for this purpose from now on, once it is listed in
+   * `calls`, until the returned function is called: something else can
+   * then be made to happen while the model is answering.
+   */
+  hold(purpose: ModelPurpose): () => void;
 };
 
 const MODEL_DEFAULTS: Record<ModelPurpose, string> = {
@@ -147,6 +153,7 @@ export async function createTestApp(
 
   const queued = new Map<ModelPurpose, ScriptedReply[]>();
   const fixed = new Map<ModelPurpose, ScriptedReply>();
+  const heldCalls = new Map<ModelPurpose, Promise<void>>();
   const scriptOf = (reply: ScriptedReply | string): ScriptedReply =>
     typeof reply === "string" ? { text: reply } : reply;
   const tutorModel: FakeTutorModel = {
@@ -158,6 +165,19 @@ export async function createTestApp(
     },
     calls: [],
     signals: [],
+    hold(purpose) {
+      let release = () => {};
+      heldCalls.set(
+        purpose,
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+      );
+      return () => {
+        heldCalls.delete(purpose);
+        release();
+      };
+    },
   };
   async function* modelReply(
     request: ModelRequest,
@@ -165,6 +185,7 @@ export async function createTestApp(
   ): AsyncGenerator<ModelEvent> {
     tutorModel.calls.push(structuredClone(request));
     tutorModel.signals.push(call?.signal);
+    await heldCalls.get(request.purpose);
     const scripted = queued.get(request.purpose)?.shift() ??
       fixed.get(request.purpose) ?? { text: MODEL_DEFAULTS[request.purpose] };
     const model = scripted.model ?? `fake-${request.tier}`;

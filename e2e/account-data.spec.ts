@@ -24,7 +24,8 @@ test("a student downloads their data from settings, deletes the account, and sig
 
   // The export is a file, in UTF-8, that holds the profile.
   await page.getByRole("link", { name: "Réglages" }).click();
-  await expect(page.getByRole("heading", { name: "Mes données" })).toBeVisible();
+  await page.getByRole("link", { name: "Mes données et mon compte" }).click();
+  await expect(page.getByRole("heading", { name: "Mes données", exact: true })).toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
@@ -66,11 +67,23 @@ test("a student downloads their data from settings, deletes the account, and sig
     "Ton compte et toutes tes données sont supprimés.",
   );
   await expect(page.getByRole("link", { name: "Se connecter" })).toBeVisible();
-  await page.goto("/settings");
+  await page.goto("/account");
   await expect(page).toHaveURL(/\/sign-in/);
 
   // The same address signs up again, as a new account with no profile.
   await signIn(page, address);
   await expect(page.getByLabel("Pseudo")).toBeVisible();
   await expect(page.getByLabel("Pseudo")).toHaveValue("");
+  await expect(page.getByText("inachevée pendant 30 jours")).toBeVisible();
+
+  // Without a profile the student can still read their data and leave.
+  await page.getByRole("link", { name: "Mes données et mon compte" }).click();
+  await expect(page.getByRole("heading", { name: "Supprimer mon compte" })).toBeVisible();
+  const unfinished = await page.request.get("/settings/export");
+  expect(((await unfinished.json()) as { profile: unknown }).profile).toBeNull();
+  await page.getByLabel(/Pour confirmer, écris l'adresse e-mail/).fill(address);
+  await page.getByRole("button", { name: "Supprimer définitivement mon compte" }).click();
+  await expect(page.getByRole("status")).toHaveText(
+    "Ton compte et toutes tes données sont supprimés.",
+  );
 });

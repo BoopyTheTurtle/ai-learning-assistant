@@ -205,20 +205,49 @@ describe("accounts idle for 12 months", () => {
 });
 
 describe("accounts that never finished signing up", () => {
-  test("an account with no profile after 30 days is deleted, without a warning", async () => {
+  test("an account with no profile, left for 30 days, is deleted, without a warning", async () => {
     t = await createTestApp();
     const old = await accountOf("nouveau@example.test");
 
     t.advance(days(30) - minutes(1));
     expect(await run()).toMatchObject({ stuckDeleted: 0 });
-    // Signing in again does not restart the 30 days: there is still no profile.
-    expect((await accountOf("nouveau@example.test")).id).toBe(old.id);
 
     t.advance(minutes(1));
     expect(await run()).toMatchObject({ stuckDeleted: 1, deleted: 0, warned: 0 });
     expect(await run()).toMatchObject({ stuckDeleted: 0 });
     expect((await accountOf("nouveau@example.test")).id).not.toBe(old.id);
     expect(warnings()).toEqual([]);
+  });
+
+  test("signing in to finish the sign-up restarts the 30 days", async () => {
+    t = await createTestApp();
+    const old = await accountOf("nouveau@example.test");
+
+    // Day 31: the job has not run yet, and the student comes back.
+    t.advance(days(31));
+    expect((await accountOf("nouveau@example.test")).id).toBe(old.id);
+    expect(await run()).toMatchObject({ stuckDeleted: 0 });
+
+    // Thirty days after that sign-in, still without a profile.
+    t.advance(days(30) - minutes(1));
+    expect(await run()).toMatchObject({ stuckDeleted: 0 });
+    t.advance(minutes(1));
+    expect(await run()).toMatchObject({ stuckDeleted: 1 });
+    expect((await accountOf("nouveau@example.test")).id).not.toBe(old.id);
+  });
+
+  test("the parent is told that the link and the account lapse after 30 days", async () => {
+    t = await createTestApp();
+    const tom = await newStudent("tom@example.test", {
+      birthYear: 2012,
+      birthMonth: 6,
+      parentEmail: "faux@example.test",
+    });
+    expect(t.emails.at(-1)!.text).toContain("30 jours");
+
+    await t.app.changeParentEmail(tom, "parent@example.test");
+    expect(t.emails.at(-1)).toMatchObject({ to: "parent@example.test" });
+    expect(t.emails.at(-1)!.text).toContain("30 jours");
   });
 
   test("an account whose profile is given in time is kept", async () => {
@@ -322,8 +351,60 @@ describe("accounts that never finished signing up", () => {
   });
 });
 
+describe("sign-in links and sessions that have expired", () => {
+  test("a link is removed a day after it expired, used or not, and a session once it has expired", async () => {
+    t = await createTestApp();
+    // One link used to sign in, one never followed: both expire in 15 minutes.
+    await newStudent();
+    await t.app.requestSignInLink("jamais@example.test");
+    const unused = t.emails.at(-1)!;
+
+    t.advance(days(1) + minutes(14));
+    expect(await run()).toMatchObject({ linksRemoved: 0, sessionsRemoved: 0 });
+    t.advance(minutes(1));
+    expect(await run()).toMatchObject({ linksRemoved: 2, sessionsRemoved: 0 });
+    expect(await run()).toMatchObject({ linksRemoved: 0 });
+    // Gone, not merely expired.
+    expect(await t.app.signInWithLink(tokenIn(unused))).toEqual({ ok: false, reason: "invalid" });
+
+    // The session of the sign-in lasts 30 days.
+    t.advance(days(29) - minutes(16));
+    expect(await run()).toMatchObject({ sessionsRemoved: 0 });
+    t.advance(minutes(1));
+    expect(await run()).toMatchObject({ sessionsRemoved: 1, failed: 0 });
+    expect(await run()).toMatchObject({ sessionsRemoved: 0 });
+  });
+});
+
 describe("tutor conversations after 90 days", () => {
   const question = { message: "Que veut dire qu’une suite converge ?" };
+
+  test("a reply to a conversation purged at that instant gives a result, not an exception", async () => {
+    const k = await tutorKit();
+    t = k.t;
+    const first = await k.reply(k.student, question);
+    t.advance(days(90));
+    const student = await signIn(t, LEA);
+
+    // The model is answering when the job removes the old messages and the
+    // conversation they leave empty.
+    const release = t.tutorModel.hold("explanation");
+    const asked = await t.app.askTutor(student, {
+      message: "Et une suite qui diverge ?",
+      conversationId: first.conversationId,
+    });
+    if (!asked.ok) throw new Error(asked.reason);
+    while (!t.tutorModel.calls.some((call) => call.purpose === "explanation" &&
+      call.messages.at(-1)!.content.includes("diverge"))) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(await run()).toMatchObject({ messagesRemoved: 2, conversationsRemoved: 1 });
+    release();
+
+    expect(await asked.done).toEqual({ ok: false, reason: "tutor-unavailable" });
+    // The message was not counted against the day.
+    expect(await t.app.tutorAllowance(student)).toMatchObject({ remaining: 30 });
+  });
 
   test("the messages are removed 90 days after they were written, and the empty conversation with them", async () => {
     const k = await tutorKit();

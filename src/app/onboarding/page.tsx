@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { CompleteProfileResult } from "../../server/app.ts";
 import { openSessionYears } from "../../server/app.ts";
 import { completeProfile } from "../actions.ts";
@@ -50,6 +51,10 @@ export default async function Onboarding({
       <p>
         Quelques informations pour te proposer le bon programme. Nous ne
         demandons ni ton nom, ni ton lycée.
+      </p>
+      <p className="muted">
+        Une inscription laissée inachevée pendant 30 jours est supprimée ; tu pourras
+        la recommencer.
       </p>
       {message && (
         <p className="error" role="alert">
@@ -127,6 +132,9 @@ export default async function Onboarding({
         </label>
         <button type="submit">Créer mon profil</button>
       </form>
+      <p>
+        <Link href="/account">Mes données et mon compte</Link>
+      </p>
     </>
   );
 }

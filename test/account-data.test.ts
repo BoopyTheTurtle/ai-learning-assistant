@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { DataExport, PracticeItem } from "../src/server/app.ts";
 import { signIn, tokenIn } from "./harness.ts";
-import { tutorKit, type TutorKit } from "./tutor-kit.ts";
+import { drafts, tutorKit, type TutorKit } from "./tutor-kit.ts";
 
 // The fake clock stands still at this instant unless a test moves it.
 const START = new Date("2027-01-18T08:00:00Z");
@@ -105,6 +105,7 @@ describe("exporting my data", () => {
       status: "active",
       createdAt: START,
       lastActiveAt: START,
+      inactivityWarnedAt: null,
       waitlistedAt: null,
       admittedAt: null,
     });
@@ -153,12 +154,24 @@ describe("exporting my data", () => {
             role: "student",
             content: "Question de Léa sur les suites ?",
             report: null,
+            distress: false,
+            safetyMessage: false,
+            notion: null,
+            horsProgramme: false,
+            hintLevel: null,
+            incomplete: false,
           },
           {
             at: START,
             role: "tutor",
             content: expect.stringContaining("Réponse d’essai."),
             report: { kind: "wrong", reason: "Erreur vue par Léa", at: START },
+            distress: false,
+            safetyMessage: false,
+            notion: null,
+            horsProgramme: true,
+            hintLevel: null,
+            incomplete: false,
           },
         ],
       },
@@ -173,6 +186,8 @@ describe("exporting my data", () => {
       expect.objectContaining({ itemId: item, question: QUESTION, reviews: 2, lastReviewAt: START }),
     ]);
     expect(data.exercisesInProgress).toEqual([]);
+    // The replies are in the conversations: no other output is held.
+    expect(data.modelOutputs).toEqual([]);
     expect(data.usage).toEqual({
       tutorMessages: [{ day: "2027-01-18", messages: 1 }],
       detailedFeedbacks: [],
@@ -269,12 +284,94 @@ describe("exporting my data", () => {
     const confirmed = await exportOf(tom);
 
     expect(locked.account.status).toBe("awaiting-parent");
-    expect(locked.parent).toEqual({ email: "parent@example.test", consentedAt: null });
+    expect(locked.parent).toEqual({
+      email: "parent@example.test",
+      consentedAt: null,
+      confirmationSentAt: [START],
+    });
     expect(confirmed.account.status).toBe("active");
-    expect(confirmed.parent).toEqual({
+    expect(confirmed.parent).toMatchObject({
       email: "parent@example.test",
       consentedAt: new Date(START.getTime() + 60_000),
     });
+  });
+
+  test("a tutor message carries what is stored with it: the notion, the help level, the distress flag", async () => {
+    const exercise = await k.attemptOn(drafts.maths);
+    k.t.tutorModel.script("explanation", "NOTION: AN.1.C1\nRegarde le terme dominant.");
+    await k.reply(k.student, { message: "Je pense que la limite est 3.", attemptId: exercise.attemptId });
+    await k.reply(k.student, { message: "Je n’en peux plus, j’ai envie de mourir." });
+
+    const data = await exportOf(k.student);
+
+    const [onExercise, inDistress] = data.tutorConversations;
+    expect(onExercise!.messages[1]).toMatchObject({
+      role: "tutor",
+      notion: { code: "AN.1.C1", wording: "Convergence d’une suite vers une limite finie." },
+      horsProgramme: false,
+      hintLevel: 1,
+      safetyMessage: false,
+      incomplete: false,
+    });
+    expect(inDistress!.messages).toMatchObject([
+      { role: "student", distress: true, safetyMessage: false },
+      { role: "tutor", distress: false, safetyMessage: true, notion: null },
+    ]);
+    // What the model wrote for this account outside a stored reply: the
+    // check of the attempt. Never the item's answer.
+    expect(data.modelOutputs).toEqual([
+      { at: START, purpose: "attempt-check", output: "ESSAI" },
+    ]);
+    expect(JSON.stringify(data)).not.toContain("secrète");
+  });
+
+  test("a completed chain is exported with its wrong proposals and its revealed steps", async () => {
+    const item = await k.approved(drafts.chain);
+    const chain = await k.t.app.startChain(k.student, item);
+    if (!chain.ok) throw new Error(chain.reason);
+    const id = chain.chainAttemptId;
+    await k.t.app.advanceChain(k.student, id);
+    await k.t.app.proposeStep(k.student, id, "99");
+    await k.t.app.proposeStep(k.student, id, "98");
+    await k.t.app.revealStep(k.student, id);
+    await k.t.app.proposeStep(k.student, id, "23");
+    await k.t.app.advanceChain(k.student, id);
+    for (const step of ["7", "15", "31"]) await k.t.app.proposeStep(k.student, id, step);
+
+    const data = await exportOf(k.student);
+
+    expect(data.learningEvents).toMatchObject([
+      {
+        kind: "chain",
+        question: "Calculer les termes d’une suite récurrente",
+        solutionRevealed: true,
+        answer: { wrongProposals: 2, revealedSteps: 1 },
+      },
+    ]);
+  });
+
+  test("an account on the waitlist, and one with no profile, can export and delete", async () => {
+    await k.t.app.setUsageSettings(k.admin, { monthlyCeilingEuros: 0.01 });
+    k.t.tutorModel.script("explanation", {
+      text: "NOTION: AN.1.C1\nUne réponse.",
+      usage: { outputTokens: 16_000 },
+    });
+    await k.reply(k.student, { message: "Que veut dire qu’une suite converge ?" });
+    const waiting = await signIn(k.t, "attente@example.test");
+    await k.t.app.setUsageSettings(k.admin, { monthlyCeilingEuros: 100 });
+    const fresh = await signIn(k.t, "nouveau@example.test");
+
+    expect(await exportOf(waiting)).toMatchObject({
+      account: { email: "attente@example.test", status: "waitlisted", waitlistedAt: START },
+      profile: null,
+    });
+    expect((await exportOf(fresh)).account.status).toBe("needs-profile");
+    expect(await k.t.app.deleteAccount(waiting, "attente@example.test")).toEqual({ ok: true });
+    expect(await k.t.app.deleteAccount(fresh, "nouveau@example.test")).toEqual({ ok: true });
+    expect(await k.t.app.currentAccount(waiting)).toBeNull();
+    expect(await k.t.app.currentAccount(fresh)).toBeNull();
+    const list = await k.t.app.waitlist(k.admin);
+    expect(list).toEqual({ ok: true, accounts: [] });
   });
 
   test("any signed-in account may export, and no one else", async () => {
@@ -423,6 +520,37 @@ describe("deleting my account", () => {
     expect(await k.t.app.signInWithLink(tokenIn(pending))).toEqual({
       ok: false,
       reason: "invalid",
+    });
+  });
+
+  test("an account deleted while the tutor is answering: the reply is refused and its cost still recorded", async () => {
+    const before = await k.t.app.modelCalls(k.admin);
+    if (!before.ok) throw new Error(before.reason);
+    // 2000 output tokens on the fast tier: 1000 millionths of a euro.
+    k.t.tutorModel.script("explanation", {
+      text: "NOTION: AN.1.C1\nUne réponse.",
+      usage: { outputTokens: 2000 },
+    });
+    const release = k.t.tutorModel.hold("explanation");
+    const asked = await k.t.app.askTutor(k.student, {
+      message: "Que veut dire qu’une suite converge ?",
+    });
+    if (!asked.ok) throw new Error(asked.reason);
+    while (!k.t.tutorModel.calls.some((call) => call.purpose === "explanation")) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+
+    expect(await k.t.app.deleteAccount(k.student, "lea@example.test")).toEqual({ ok: true });
+    release();
+
+    expect(await asked.done).toEqual({ ok: false, reason: "tutor-unavailable" });
+    const after = await k.t.app.modelCalls(k.admin);
+    if (!after.ok) throw new Error(after.reason);
+    const added = after.calls.slice(0, after.calls.length - before.calls.length);
+    expect(added.find((call) => call.purpose === "explanation")).toMatchObject({
+      costMicroEur: 1000,
+      perAccount: false,
+      output: null,
     });
   });
 

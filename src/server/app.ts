@@ -74,7 +74,8 @@ export type App = {
   ): Promise<{ ok: true; data: DataExport } | { ok: false; reason: "not-signed-in" }>;
   /**
    * Deletes the caller's account and every record tied to it, at once and
-   * for good. `confirmation` is the account's own address, typed again.
+   * for good, whatever its status. `confirmation` is the account's own
+   * address, typed again.
    * The address can then sign up as a new account, which starts from
    * nothing. What the AI cost stays in the month's spend, tied to no one.
    * An account that holds a staff role is refused: an admin first takes
@@ -1156,7 +1157,8 @@ export type ExportedAnswer =
   | { text: string }
   | { choice: string }
   | { knewIt: boolean }
-  | { wrongProposals: number };
+  /** A chain: the proposals refused, and the steps whose solution was shown. */
+  | { wrongProposals: number; revealedSteps: number };
 
 /** Everything held on one account. Lists come oldest first. */
 export type DataExport = {
@@ -1167,6 +1169,8 @@ export type DataExport = {
     status: AccountStatus;
     createdAt: Date;
     lastActiveAt: Date;
+    /** When the warning before deletion for inactivity was sent, if pending. */
+    inactivityWarnedAt: Date | null;
     waitlistedAt: Date | null;
     admittedAt: Date | null;
   };
@@ -1180,7 +1184,12 @@ export type DataExport = {
     consentedAt: Date | null;
   } | null;
   /** For an account opened under 15: the record of the parent's consent. */
-  parent: { email: string; consentedAt: Date | null } | null;
+  parent: {
+    email: string;
+    consentedAt: Date | null;
+    /** When each confirmation link still held was emailed. */
+    confirmationSentAt: Date[];
+  } | null;
   learningEvents: {
     at: Date;
     kind: LearningEvent["kind"];
@@ -1220,8 +1229,25 @@ export type DataExport = {
       content: string;
       /** The student's report of a reply. */
       report: { kind: "wrong" | "harmful"; reason: string; at: Date } | null;
+      /** On the student's message: the distress check flagged it. */
+      distress: boolean;
+      /** On a reply: it is the fixed wording given to a student in distress. */
+      safetyMessage: boolean;
+      /** The notion a reply was attached to. */
+      notion: { code: string; wording: string } | null;
+      horsProgramme: boolean;
+      /** The level of help a reply gave on an exercise. */
+      hintLevel: number | null;
+      /** True for a reply that failed midway. */
+      incomplete: boolean;
     }[];
   }[];
+  /**
+   * What the model wrote for this account that is not a stored reply: the
+   * check of an attempt, or a reply that was never shown whole. Removed
+   * after 90 days, like the conversations.
+   */
+  modelOutputs: { at: Date; purpose: ModelPurpose; output: string }[];
   checkpoints: {
     week: string;
     startedAt: Date;

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { signOut } from "../actions.ts";
 import { requireAccount } from "../gate.ts";
 
@@ -20,6 +21,9 @@ export default async function Waitlist() {
       <p>
         Tu recevras un e-mail à l&apos;adresse <strong>{account.email}</strong> dès que
         ta place sera ouverte. Tu n&apos;as rien d&apos;autre à faire d&apos;ici là.
+      </p>
+      <p>
+        <Link href="/account">Mes données et mon compte</Link>
       </p>
       <form action={signOut}>
         <button type="submit" className="secondary">

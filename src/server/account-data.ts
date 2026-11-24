@@ -1,4 +1,4 @@
-import type { TransactionSql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 import { accountForSession } from "./accounts.ts";
 import type {
   App,
@@ -11,6 +11,7 @@ import type {
   LearningEvent,
   Role,
 } from "./app.ts";
+import type { ModelPurpose } from "./ports.ts";
 import { normaliseEmail } from "./tokens.ts";
 
 // A student's rights over their own data: read all of it, and delete it.
@@ -26,9 +27,10 @@ type AccountDataOperations = Pick<App, "exportMyData" | "deleteAccount">;
  * links, role changes, attempts, chain attempts, learning events and the
  * error log, the review schedule, Today sessions, checkpoints, tutor
  * conversations with their messages and reports, the log of model outputs,
- * and the usage counters. Two do not, and are removed here: the student's
- * flags on items, whose reason is text they wrote, and the sign-in links
- * sent to the address, which no foreign key ties to the account.
+ * and the usage counters. The student's flags on items do not, and are
+ * removed here: their reason is text the student wrote. The sign-in links
+ * sent to the address are tied to the account by no foreign key: the caller
+ * removes them with `forgetAddress` once this transaction has committed.
  *
  * What stays, with the account reference set to null: the cost rows of
  * `model_call`, so that the month's spend never goes down, and the name
@@ -39,8 +41,19 @@ export async function removeAccount(
   account: { id: string; email: string },
 ): Promise<void> {
   await tx`delete from item_flag where account_id = ${account.id}`;
-  await tx`delete from sign_in_link where email = ${account.email}`;
   await tx`delete from account where id = ${account.id}`;
+}
+
+/**
+ * Server-internal. Removes the sign-in links sent to the address of an
+ * account that has just been deleted. Call it after that transaction has
+ * committed, never inside it: signing in locks a link and then the account,
+ * and a deletion that held the account while it waited for the link would
+ * deadlock with it. A link followed in between signs the address up as a
+ * new account, as it would a moment later.
+ */
+export async function forgetAddress(sql: Sql, email: string): Promise<void> {
+  await sql`delete from sign_in_link where email = ${email}`;
 }
 
 /** The question a student was shown, or the title of a chain. */
@@ -56,6 +69,7 @@ type StoredAnswer = {
   index?: unknown;
   knewIt?: unknown;
   wrongProposals?: unknown;
+  revealedSteps?: unknown;
 };
 
 /** What the student answered, in words: the choice picked, not its key. */
@@ -67,6 +81,7 @@ function answerOf(answer: StoredAnswer, body: { choices?: unknown }): ExportedAn
   }
   return {
     wrongProposals: typeof answer.wrongProposals === "number" ? answer.wrongProposals : 0,
+    revealedSteps: typeof answer.revealedSteps === "number" ? answer.revealedSteps : 0,
   };
 }
 
@@ -83,6 +98,7 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
         {
           created_at: Date;
           last_active_at: Date;
+          inactivity_warned_at: Date | null;
           waitlisted_at: Date | null;
           admitted_at: Date | null;
           display_name: string | null;
@@ -96,7 +112,8 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
           parent_confirmed_at: Date | null;
         }[]
       >`
-        select created_at, last_active_at, waitlisted_at, admitted_at,
+        select created_at, last_active_at, inactivity_warned_at,
+          waitlisted_at, admitted_at,
           display_name, birth_year, birth_month, session_year, specialities,
           options, consented_at, parent_email, parent_confirmed_at
         from account where id = ${id}
@@ -172,17 +189,43 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
           flag_kind: "wrong" | "harmful" | null;
           flag_reason: string | null;
           flagged_at: Date | null;
+          distress: boolean;
+          safety: boolean;
+          hors_programme: boolean;
+          hint_level: number | null;
+          incomplete: boolean;
+          code: string | null;
+          wording: string | null;
         }[]
       >`
         select message.conversation_id, message.created_at, message.role,
           message.content, flag.kind as flag_kind, flag.reason as flag_reason,
-          flag.created_at as flagged_at
+          flag.created_at as flagged_at, message.distress, message.safety,
+          message.hors_programme, message.hint_level, message.incomplete,
+          node.code, node.wording
         from tutor_message message
         join tutor_conversation conversation
           on conversation.id = message.conversation_id
         left join tutor_reply_flag flag on flag.message_id = message.id
+        left join node on node.id = message.node_id
         where conversation.account_id = ${id}
         order by message.seq
+      `;
+      // What the model wrote for the account outside a stored reply.
+      const outputs = await sql<{ created_at: Date; purpose: ModelPurpose; output: string }[]>`
+        select output.created_at, call.purpose, output.output
+        from model_output output
+        join model_call call on call.id = output.model_call_id
+        where output.account_id = ${id}
+          and not exists (
+            select 1 from tutor_message message
+            where message.model_call_id = call.id
+          )
+        order by output.created_at, call.seq
+      `;
+      const parentLinks = await sql<{ created_at: Date }[]>`
+        select created_at from parental_consent_link
+        where account_id = ${id} order by created_at
       `;
       const checkpoints = await sql<
         {
@@ -269,6 +312,7 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
           status: account.status,
           createdAt: row.created_at,
           lastActiveAt: row.last_active_at,
+          inactivityWarnedAt: row.inactivity_warned_at,
           waitlistedAt: row.waitlisted_at,
           admittedAt: row.admitted_at,
         },
@@ -287,7 +331,11 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
         parent:
           row.parent_email === null
             ? null
-            : { email: row.parent_email, consentedAt: row.parent_confirmed_at },
+            : {
+                email: row.parent_email,
+                consentedAt: row.parent_confirmed_at,
+                confirmationSentAt: parentLinks.map((link) => link.created_at),
+              },
         learningEvents: events.map((event) => ({
           at: event.created_at,
           kind: event.kind,
@@ -339,7 +387,21 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
                       reason: message.flag_reason!,
                       at: message.flagged_at!,
                     },
+              distress: message.distress,
+              safetyMessage: message.safety,
+              notion:
+                message.code === null
+                  ? null
+                  : { code: message.code, wording: message.wording! },
+              horsProgramme: message.hors_programme,
+              hintLevel: message.hint_level,
+              incomplete: message.incomplete,
             })),
+        })),
+        modelOutputs: outputs.map((output) => ({
+          at: output.created_at,
+          purpose: output.purpose,
+          output: output.output,
         })),
         checkpoints: checkpoints.map((checkpoint) => ({
           week: checkpoint.week,
@@ -388,7 +450,7 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
       ) {
         return { ok: false, reason: "confirmation-required" };
       }
-      return sql.begin(async (tx): Promise<DeleteAccountResult> => {
+      const result = await sql.begin(async (tx): Promise<DeleteAccountResult> => {
         // Rechecked under the row lock: a role may have been granted since.
         const [current] = await tx<{ role: Role }[]>`
           select role from account where id = ${account.id} for update
@@ -398,6 +460,9 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
         await removeAccount(tx, account);
         return { ok: true };
       });
+      // After the commit: see `forgetAddress`.
+      if (result.ok) await forgetAddress(sql, account.email);
+      return result;
     },
   };
 }

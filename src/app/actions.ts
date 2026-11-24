@@ -95,9 +95,9 @@ export async function deleteAccount(form: FormData): Promise<void> {
     redirect("/?deleted=1");
   }
   if (result.reason === "confirmation-required") {
-    redirect("/settings?error=confirmation-required");
+    redirect("/account?error=confirmation-required");
   }
-  // Signed out, or a staff account, which has no settings page.
+  // Signed out, or a staff account, which is not deleted from here.
   redirect("/");
 }
 

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { ChangeParentEmailResult } from "../../server/app.ts";
 import { changeParentEmail, signOut } from "../actions.ts";
 import { requireAccount } from "../gate.ts";
@@ -25,6 +26,10 @@ export default async function Locked({
         lui avons envoyé un e-mail. Ton compte s&apos;ouvrira dès qu&apos;il
         aura cliqué sur le lien.
       </p>
+      <p>
+        Le lien est valable 30 jours. Sans accord d&apos;ici là, ton inscription est
+        supprimée, avec tout ce qu&apos;elle contient ; tu pourras la recommencer.
+      </p>
       {sent && <p role="status">Un nouvel e-mail vient de partir.</p>}
       {message && (
         <p className="error" role="alert">
@@ -36,6 +41,9 @@ export default async function Locked({
         <input id="parentEmail" name="parentEmail" type="email" required />
         <button type="submit">Renvoyer l&apos;e-mail</button>
       </form>
+      <p>
+        <Link href="/account">Mes données et mon compte</Link>
+      </p>
       <form action={signOut}>
         <button type="submit" className="secondary">
           Se déconnecter

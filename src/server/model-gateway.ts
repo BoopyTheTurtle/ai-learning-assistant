@@ -87,6 +87,10 @@ export async function whole(
   }
 }
 
+/** True for the error Postgres raises when a referenced row is gone. */
+export const isForeignKeyViolation = (error: unknown): boolean =>
+  typeof error === "object" && error !== null && (error as { code?: unknown }).code === "23503";
+
 export function modelGateway(deps: { sql: Sql; clock: Clock; tutorModel: TutorModel }) {
   const { sql, clock, tutorModel } = deps;
 
@@ -123,25 +127,32 @@ export function modelGateway(deps: { sql: Sql; clock: Clock; tutorModel: TutorMo
       outcome = "unavailable";
     }
     const now = clock.now();
-    const callId = await sql.begin(async (tx) => {
+    const record = (owner: string | null) => sql.begin(async (tx) => {
       const [row] = await tx<{ id: string }[]>`
         insert into model_call (account_id, purpose, tier, model, input_tokens,
           output_tokens, cached_input_tokens, cache_write_tokens, cost_micro_eur,
           duration_ms, outcome, created_at)
-        values (${accountId}, ${request.purpose}, ${tier}, ${model},
+        values (${owner}, ${request.purpose}, ${tier}, ${model},
           ${usage.inputTokens}, ${usage.outputTokens}, ${usage.cachedInputTokens},
           ${usage.cacheWriteTokens}, ${costMicroEur(tier, usage)},
           ${Math.min(Math.max(now.getTime() - startedAt.getTime(), 0), 2_147_483_647)},
           ${outcome}, ${now})
         returning id
       `;
-      if (accountId !== null) {
+      if (owner !== null) {
         await tx`
           insert into model_output (model_call_id, account_id, created_at, output)
-          values (${row!.id}, ${accountId}, ${now}, ${text.replaceAll("\u0000", "")})
+          values (${row!.id}, ${owner}, ${now}, ${text.replaceAll("\u0000", "")})
         `;
       }
       return row!.id;
+    });
+    // The account may have been deleted while the model was answering: the
+    // call is then recorded tied to no one and without its output, as its
+    // rows would be left by the deletion. The cost is never lost.
+    const callId = await record(accountId).catch((error: unknown) => {
+      if (accountId === null || !isForeignKeyViolation(error)) throw error;
+      return record(null);
     });
     return outcome === "ok"
       ? { ok: true, callId, text }

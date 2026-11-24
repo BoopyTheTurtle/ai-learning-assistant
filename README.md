@@ -42,7 +42,10 @@ delete `.data/pg` (its data is lost) and start again.
 needs `DATABASE_URL`, `BASE_URL`, and `EMAIL_TRANSPORT`, like the site. It removes tutor
 messages 90 days after they were written, deletes student accounts whose sign-up was
 never finished after 30 days, warns a student account idle for 335 days, and deletes it
-at 365 days if it stayed idle. It prints counts and no address.
+at 365 days if it stayed idle. It also removes expired sessions, and sign-in links a
+day after they expire. It prints counts and no address, and one line on stderr when a
+warning email could not be sent or a deletion failed; both are tried again at the next
+run.
 
 ## Test it
 

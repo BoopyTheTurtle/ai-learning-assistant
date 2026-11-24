@@ -19,7 +19,12 @@ import {
   screenForDistress,
 } from "./distress.ts";
 import { flagReason } from "./flags.ts";
-import { modelGateway, whole, type GatewayOutcome } from "./model-gateway.ts";
+import {
+  isForeignKeyViolation,
+  modelGateway,
+  whole,
+  type GatewayOutcome,
+} from "./model-gateway.ts";
 import type { ModelPurpose } from "./ports.ts";
 import { isRecord, isUuid, versionsFollowed, type VersionRow } from "./programme.ts";
 import { staffFor } from "./roles.ts";
@@ -922,8 +927,14 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
           if (!outcome.ok) await counted.release();
           return outcome;
         },
-        async (error: unknown) => {
+        async (error: unknown): Promise<TutorOutcome> => {
           await counted.release();
+          // The account was deleted, or the conversation purged, while the
+          // model was answering: there is nowhere left to store the
+          // exchange. The student gets a result, not an exception.
+          if (isForeignKeyViolation(error)) {
+            return { ok: false, reason: "tutor-unavailable" };
+          }
           throw error;
         },
       );

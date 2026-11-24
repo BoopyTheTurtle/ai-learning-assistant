@@ -25,6 +25,12 @@ try {
   const report = await jobs.runRetention();
   // Counts only: no address is printed.
   console.log(JSON.stringify(report));
+  // One line an operator cannot miss when something needs a look.
+  if (report.ran && (report.warningsFailed > 0 || report.failed > 0)) {
+    console.error(
+      `retention: ${report.warningsFailed} inactivity warning(s) could not be sent and ${report.failed} account deletion(s) failed; they are tried again at the next run.`,
+    );
+  }
 } finally {
   await sql.end();
 }

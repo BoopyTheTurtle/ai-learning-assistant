@@ -1,5 +1,5 @@
-import type { Sql } from "postgres";
-import { removeAccount } from "./account-data.ts";
+import type { PendingQuery, Row, Sql, TransactionSql } from "postgres";
+import { forgetAddress, removeAccount } from "./account-data.ts";
 import { consentsAlone } from "./accounts.ts";
 import type { AppDeps } from "./app.ts";
 
@@ -21,9 +21,13 @@ export const CONVERSATION_DAYS = 90;
 
 /**
  * An account that has no profile, or still waits for a parent's
- * confirmation, is deleted after this long.
+ * confirmation, is deleted after this long. Also said to the student on the
+ * sign-up pages and to the parent in the confirmation email.
  */
 export const SIGN_UP_DAYS = 30;
+
+/** An expired sign-in link is kept this long, then removed. */
+export const EXPIRED_LINK_DAYS = 1;
 
 /** The advisory lock that keeps two runs from overlapping. */
 const RETENTION_LOCK = 7_421_021;
@@ -39,9 +43,15 @@ export type RetentionReport =
       deleted: number;
       /** Accounts deleted because sign-up was never finished. */
       stuckDeleted: number;
+      /** Accounts a deletion failed on: they are tried again next run. */
+      failed: number;
       messagesRemoved: number;
       conversationsRemoved: number;
       outputsRemoved: number;
+      /** Sign-in links removed, a day after they expired. */
+      linksRemoved: number;
+      /** Expired sessions removed. */
+      sessionsRemoved: number;
     }
   /** Another run holds the lock: this one did nothing. */
   | { ran: false };
@@ -49,18 +59,24 @@ export type RetentionReport =
 export type Jobs = {
   /**
    * Applies the retention rules as of now. Safe to run at any interval, to
-   * run twice, and to run late.
+   * run twice, and to run late. A failure on one account does not stop the
+   * run: it is counted in `failed`.
    *
    * - Tutor messages written 90 days ago or more are removed, with the
    *   reports on them and the log of what the model wrote; a conversation
    *   left empty is removed.
-   * - A student account with no profile 30 days after it was created (or
-   *   admitted from the waitlist), or still waiting for a parent 30 days
-   *   after the last confirmation email, is deleted. An account on the
-   *   waitlist waits on the association, and is kept.
+   * - Sign-in links are removed a day after they expire, sessions once
+   *   they have expired: a link holds an address that may have no account.
+   * - A student account with no profile, 30 days after the latest of its
+   *   creation, its admission from the waitlist, and its last activity, is
+   *   deleted: signing in to finish the sign-up restarts the count. So is
+   *   one still waiting for a parent 30 days after the last confirmation
+   *   email. An account on the waitlist waits on the association, and is
+   *   kept.
    * - A student account idle for 335 days is sent one warning. Idle for 365
    *   days, and warned at least 30 days ago, it is deleted. Any sign-in or
-   *   use of a session in between cancels the warning.
+   *   use of a session in between cancels the warning. Without a warning
+   *   that was delivered, nothing is deleted.
    *
    * Reviewers and admins are never warned or deleted here.
    */
@@ -74,6 +90,37 @@ const frenchDate = new Intl.DateTimeFormat("fr-FR", {
   year: "numeric",
 });
 
+type Db = Sql | TransactionSql;
+
+/** A student account with no profile, left alone since the cutoff. */
+const unfinished = (db: Db, cutoff: Date) => db`
+  account.role = 'student' and account.display_name is null
+  and (account.waitlisted_at is null or account.admitted_at is not null)
+  and greatest(account.created_at, account.admitted_at, account.last_active_at)
+    <= ${cutoff}
+`;
+
+/**
+ * A student account whose parent has not confirmed, the last confirmation
+ * email having gone out by the cutoff. A corrected parent address sends a
+ * new email, and so restarts the count.
+ */
+const unconfirmed = (db: Db, cutoff: Date) => db`
+  account.role = 'student' and account.display_name is not null
+  and account.parent_email is not null
+  and account.parent_confirmed_at is null
+  and greatest(account.consented_at, (
+    select max(link.created_at) from parental_consent_link link
+    where link.account_id = account.id
+  )) <= ${cutoff}
+`;
+
+/** A student account idle since one instant and warned by another. */
+const idleAndWarned = (db: Db, idleSince: Date, warnedBy: Date) => db`
+  account.role = 'student' and account.last_active_at <= ${idleSince}
+  and account.inactivity_warned_at <= ${warnedBy}
+`;
+
 export function createJobs({
   sql,
   clock,
@@ -81,19 +128,21 @@ export function createJobs({
   baseUrl,
 }: Pick<AppDeps, "sql" | "clock" | "email" | "baseUrl">): Jobs {
   /** Removes tutor messages past their 90 days, and what hangs on them. */
-  const purgeConversations = async (db: Sql, now: Date) => {
+  const purgeConversations = async (now: Date) => {
     const cutoff = new Date(now.getTime() - CONVERSATION_DAYS * DAY_MS);
     // The reports and the distress flags go with their messages.
-    const messages = await db`
+    const messages = await sql`
       delete from tutor_message where created_at <= ${cutoff}
     `;
     // What the model wrote, whole, for every call: replies, and the checks.
-    const outputs = await db`
+    const outputs = await sql`
       delete from model_output where created_at <= ${cutoff}
     `;
     // Only a conversation old enough to have lost every message: one being
-    // started at this instant has none yet.
-    const conversations = await db`
+    // started at this instant has none yet. A reply being written to a
+    // conversation removed here is refused by the tutor, not lost in an
+    // exception: see `askTutor`.
+    const conversations = await sql`
       delete from tutor_conversation conversation
       where conversation.started_at <= ${cutoff}
         and not exists (
@@ -108,95 +157,91 @@ export function createJobs({
     };
   };
 
-  /** Deletes the student accounts whose sign-up was never finished. */
-  const deleteStuck = async (db: Sql, now: Date) => {
-    const cutoff = new Date(now.getTime() - SIGN_UP_DAYS * DAY_MS);
+  /** Removes what sign-in leaves behind once it can no longer be used. */
+  const purgeSignIn = async (now: Date) => {
+    const links = await sql`
+      delete from sign_in_link
+      where expires_at <= ${new Date(now.getTime() - EXPIRED_LINK_DAYS * DAY_MS)}
+    `;
+    const sessions = await sql`delete from session where expires_at <= ${now}`;
+    return { linksRemoved: links.count, sessionsRemoved: sessions.count };
+  };
+
+  /**
+   * Deletes each account that still matches the rule once its row is
+   * locked: whatever made it a candidate may have changed since it was
+   * listed. One account at a time, each in its own transaction, so that a
+   * failure on one leaves the others.
+   */
+  const deleteEach = async (
+    candidates: { id: string }[],
+    still: (tx: TransactionSql) => PendingQuery<Row[]>,
+  ) => {
     let deleted = 0;
-    const unfinished = await db<{ id: string; email: string }[]>`
-      select id, email from account
-      where role = 'student' and display_name is null
-        and (waitlisted_at is null or admitted_at is not null)
-        and greatest(created_at, admitted_at) <= ${cutoff}
-    `;
-    for (const account of unfinished) {
-      deleted += await db.begin(async (tx) => {
-        // Rechecked under the lock: the profile may have just been given.
-        const [still] = await tx`
-          select 1 from account
-          where id = ${account.id} and role = 'student' and display_name is null
-          for update
-        `;
-        if (!still) return 0;
-        await removeAccount(tx, account);
-        return 1;
-      });
+    let failed = 0;
+    for (const candidate of candidates) {
+      try {
+        const removed = await sql.begin(async (tx) => {
+          const [account] = await tx<{ id: string; email: string }[]>`
+            select account.id, account.email from account
+            where account.id = ${candidate.id} and ${still(tx)}
+            for update of account
+          `;
+          if (!account) return null;
+          await removeAccount(tx, account);
+          return account;
+        });
+        if (!removed) continue;
+        deleted += 1;
+        // After the commit: see `forgetAddress`.
+        await forgetAddress(sql, removed.email);
+      } catch {
+        failed += 1;
+      }
     }
-    const unconfirmed = await db<
-      { id: string; email: string; birth_year: number; birth_month: number }[]
-    >`
-      select account.id, account.email, account.birth_year, account.birth_month
-      from account
-      where account.role = 'student' and account.display_name is not null
-        and account.parent_email is not null
-        and account.parent_confirmed_at is null
-        and greatest(account.consented_at, (
-          select max(link.created_at) from parental_consent_link link
-          where link.account_id = account.id
-        )) <= ${cutoff}
+    return { deleted, failed };
+  };
+
+  /** Deletes the student accounts whose sign-up was never finished. */
+  const deleteStuck = async (now: Date) => {
+    const cutoff = new Date(now.getTime() - SIGN_UP_DAYS * DAY_MS);
+    const noProfile = await sql<{ id: string }[]>`
+      select account.id from account where ${unfinished(sql, cutoff)}
     `;
-    for (const account of unconfirmed) {
+    const first = await deleteEach(noProfile, (tx) => unfinished(tx, cutoff));
+    const waiting = await sql<{ id: string; birth_year: number; birth_month: number }[]>`
+      select account.id, account.birth_year, account.birth_month
+      from account where ${unconfirmed(sql, cutoff)}
+    `;
+    const second = await deleteEach(
       // A student who has turned 15 since consents alone: the account is open.
-      if (consentsAlone(account.birth_year, account.birth_month, now)) continue;
-      deleted += await db.begin(async (tx) => {
-        const [still] = await tx`
-          select 1 from account
-          where id = ${account.id} and role = 'student'
-            and parent_confirmed_at is null
-          for update
-        `;
-        if (!still) return 0;
-        await removeAccount(tx, account);
-        return 1;
-      });
-    }
-    return deleted;
+      waiting.filter((account) => !consentsAlone(account.birth_year, account.birth_month, now)),
+      (tx) => unconfirmed(tx, cutoff),
+    );
+    return {
+      stuckDeleted: first.deleted + second.deleted,
+      failed: first.failed + second.failed,
+    };
   };
 
   /** Deletes the idle accounts that were warned long enough ago. */
-  const deleteIdle = async (db: Sql, now: Date) => {
+  const deleteIdle = async (now: Date) => {
     const idleSince = new Date(now.getTime() - IDLE_LIMIT_DAYS * DAY_MS);
     const warnedBy = new Date(now.getTime() - WARNING_DAYS * DAY_MS);
-    const idle = await db<{ id: string; email: string }[]>`
-      select id, email from account
-      where role = 'student' and last_active_at <= ${idleSince}
-        and inactivity_warned_at <= ${warnedBy}
+    const idle = await sql<{ id: string }[]>`
+      select account.id from account
+      where ${idleAndWarned(sql, idleSince, warnedBy)}
     `;
-    let deleted = 0;
-    for (const account of idle) {
-      deleted += await db.begin(async (tx) => {
-        // Rechecked under the lock: a sign-in at this instant keeps the
-        // account.
-        const [still] = await tx`
-          select 1 from account
-          where id = ${account.id} and role = 'student'
-            and last_active_at <= ${idleSince}
-            and inactivity_warned_at <= ${warnedBy}
-          for update
-        `;
-        if (!still) return 0;
-        await removeAccount(tx, account);
-        return 1;
-      });
-    }
-    return deleted;
+    // A sign-in at this instant keeps the account.
+    return deleteEach(idle, (tx) => idleAndWarned(tx, idleSince, warnedBy));
   };
 
   /** Warns the accounts that reach 12 months of inactivity in 30 days or less. */
-  const warnIdle = async (db: Sql, now: Date) => {
+  const warnIdle = async (now: Date) => {
     const idleSince = new Date(
       now.getTime() - (IDLE_LIMIT_DAYS - WARNING_DAYS) * DAY_MS,
     );
-    const due = await db<{ id: string; email: string; last_active_at: Date }[]>`
+    const due = await sql<{ id: string; email: string; last_active_at: Date }[]>`
       select id, email, last_active_at from account
       where role = 'student' and last_active_at <= ${idleSince}
         and inactivity_warned_at is null
@@ -212,7 +257,8 @@ export function createJobs({
         ),
       );
       // The email goes first and is recorded after: a send that fails
-      // leaves no trace, and the next run tries again.
+      // leaves no trace, the account is not deleted, and the next run
+      // tries again.
       try {
         await email.send({
           to: account.email,
@@ -223,13 +269,15 @@ export function createJobs({
         failed += 1;
         continue;
       }
-      // Conditional: a sign-in during the send leaves the account unwarned.
-      await db`
+      // Conditional: a sign-in during the send leaves the account
+      // unwarned, and it is not counted.
+      const [recorded] = await sql<{ id: string }[]>`
         update account set inactivity_warned_at = ${now}
         where id = ${account.id} and inactivity_warned_at is null
           and last_active_at <= ${idleSince}
+        returning id
       `;
-      warned += 1;
+      if (recorded) warned += 1;
     }
     return { warned, warningsFailed: failed };
   };
@@ -246,11 +294,20 @@ export function createJobs({
         if (!held?.locked) return { ran: false };
         try {
           const now = clock.now();
-          const purged = await purgeConversations(sql, now);
-          const stuckDeleted = await deleteStuck(sql, now);
-          const deleted = await deleteIdle(sql, now);
-          const warnings = await warnIdle(sql, now);
-          return { ran: true, ...warnings, deleted, stuckDeleted, ...purged };
+          const purged = await purgeConversations(now);
+          const signIn = await purgeSignIn(now);
+          const stuck = await deleteStuck(now);
+          const idle = await deleteIdle(now);
+          const warnings = await warnIdle(now);
+          return {
+            ran: true,
+            ...warnings,
+            deleted: idle.deleted,
+            stuckDeleted: stuck.stuckDeleted,
+            failed: stuck.failed + idle.failed,
+            ...purged,
+            ...signIn,
+          };
         } finally {
           await lock`select pg_advisory_unlock(${RETENTION_LOCK})`;
         }
