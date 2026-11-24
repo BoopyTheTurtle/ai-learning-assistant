@@ -462,6 +462,19 @@ td {
   font-size: 1.125rem;
 }
 
+/* The helplines, on the tutor page in every state. */
+.helplines {
+  margin: 1.5rem 0;
+  padding: 0 0.75rem;
+  border: 1px solid #767676;
+  border-radius: 0.375rem;
+  overflow-wrap: anywhere;
+}
+
+.helplines h2 {
+  font-size: 1.0625rem;
+}
+
 .tutor-who {
   margin: 0.5rem 0 0;
   font-size: 1rem;

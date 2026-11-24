@@ -479,6 +479,7 @@ describe("the model gateway", () => {
           costMicroEur: 328,
           durationMs: 0,
           outcome: "ok",
+          perAccount: true,
           output: "NOTION: AN.1.C1\nUne réponse.",
           at: expect.any(Date),
         },
@@ -494,7 +495,9 @@ describe("the model gateway", () => {
           costMicroEur: 0,
           durationMs: 0,
           outcome: "ok",
-          output: "RAS",
+          // Its verdict is not kept, and no account is on it.
+          output: null,
+          perAccount: false,
           at: expect.any(Date),
         },
       ],

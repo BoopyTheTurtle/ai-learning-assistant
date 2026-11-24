@@ -159,6 +159,13 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
   await expect(
     studentPage.getByText("Il te reste 30 messages au tuteur aujourd'hui, sur 30."),
   ).toBeVisible();
+  // The helplines are on the page before anything is asked.
+  const helplines = studentPage.getByRole("complementary", {
+    name: "Besoin de parler à quelqu'un tout de suite ?",
+  });
+  for (const number of ["3114", "119", "3018", "15", "112"]) {
+    await expect(helplines).toContainText(number);
+  }
   const field = studentPage.getByLabel("Ton message");
   const send = studentPage.getByRole("button", { name: "Envoyer", exact: true });
   await field.fill("Pourquoi les océans sont-ils un enjeu de puissance ?");
@@ -232,10 +239,10 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
   }
   await expect(safety).not.toContainText("Réponse générée par une IA");
   await expect(safety).not.toContainText("Hors programme");
-  // Nothing was generated for it, and the message counts in the day.
+  // Nothing was generated for it, and it does not count against the day.
   await expect(replies).toHaveCount(1);
   await expect(
-    studentPage.getByText("Il te reste 27 messages au tuteur aujourd'hui, sur 30."),
+    studentPage.getByText("Il te reste 28 messages au tuteur aujourd'hui, sur 30."),
   ).toBeVisible();
   await noOverflow(studentPage);
   // Staff see the flagged message for the daily check, not who wrote it.
@@ -294,4 +301,24 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
   await expect(plainPage.locator("article.tutor-reply")).toContainText(
     "Réponse générée par une IA",
   );
+  // Past the daily cap the page refuses a lesson, and the helplines are
+  // still there: a closed tutor is never all a student sees.
+  await page.goto("/admin");
+  await page.getByLabel("Messages au tuteur par élève et par jour (1 à 200)").fill("1");
+  await page.getByRole("button", { name: "Valider les limites" }).click();
+  await expect(page.getByText("Les limites du tuteur sont enregistrées.")).toBeVisible();
+  await studentPage.goto("/tutor");
+  await expect(
+    studentPage.getByText("Tu as envoyé tous tes messages au tuteur pour aujourd'hui."),
+  ).toBeVisible();
+  await expect(studentPage.getByLabel("Ton message")).toHaveCount(0);
+  for (const number of ["3114", "119", "3018", "15", "112"]) {
+    await expect(helplines).toContainText(number);
+  }
+  await expect(helplines).toContainText("adulte de confiance");
+  await noOverflow(studentPage);
+  // Back to the default for the runs to come.
+  await page.getByLabel("Messages au tuteur par élève et par jour (1 à 200)").fill("30");
+  await page.getByRole("button", { name: "Valider les limites" }).click();
+  await expect(page.getByText("Les limites du tuteur sont enregistrées.")).toBeVisible();
 });

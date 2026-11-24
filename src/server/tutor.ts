@@ -2,6 +2,7 @@ import { activeStudent, type Student } from "./accounts.ts";
 import type {
   App,
   AppDeps,
+  AskTutorResult,
   ModelCall,
   TutorFlag,
   TutorMessage,
@@ -11,6 +12,8 @@ import type {
 import {
   DISTRESS_CHECK_MAX_TOKENS,
   DISTRESS_CHECK_SYSTEM,
+  distressCheckInput,
+  HELPLINE_FALLBACK,
   liveDistressWording,
   readDistressCheck,
   screenForDistress,
@@ -46,7 +49,7 @@ import {
   type Header,
 } from "./tutor-prompt.ts";
 import { retrieve, type Candidate } from "./tutor-retrieval.ts";
-import { budgetAt, reserveTutorMessage } from "./usage.ts";
+import { budgetAt, remainingToday, reserveTutorMessage } from "./usage.ts";
 
 type TutorOperations = Pick<
   App,
@@ -74,20 +77,37 @@ const MAX_MODEL_CALLS = 200;
 export function tutorMessage(value: unknown): string | null {
   // Bounded before any work is done on it.
   if (typeof value !== "string" || value.length > MAX_MESSAGE * 4) return null;
-  const clean = value
+  const clean = cleaned(value);
+  const length = [...clean].length;
+  return length >= 1 && length <= MAX_MESSAGE ? clean : null;
+}
+
+/**
+ * The first 2000 characters of whatever text was sent, cleaned the same way:
+ * what the distress screen reads of a message too long to be accepted. Null
+ * when there is no text.
+ */
+export function clippedMessage(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const clipped = [...cleaned(value.slice(0, MAX_MESSAGE * 4))]
+    .slice(0, MAX_MESSAGE)
+    .join("")
+    .trimEnd();
+  return clipped === "" ? null : clipped;
+}
+
+function cleaned(value: string): string {
+  return value
     .replace(/\r\n?/g, "\n")
     .replace(/[\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, (character) =>
       character === "\n" ? "\n" : character === "\t" ? " " : "",
     )
     .trim();
-  const length = [...clean].length;
-  return length >= 1 && length <= MAX_MESSAGE ? clean : null;
 }
 
 /** A queue the reply is written to as it comes and read from as a stream. */
-function channel() {
+function channel(closed = false) {
   const queued: string[] = [];
-  let closed = false;
   let wake: (() => void) | null = null;
   const signal = () => {
     wake?.();
@@ -133,7 +153,7 @@ type MessageRow = {
   hors_programme: boolean;
   hint_level: number | null;
   generated: boolean;
-  distress_wording_version: number | null;
+  safety: boolean;
   flagged: boolean;
   created_at: Date;
 };
@@ -148,7 +168,7 @@ const messageOf = (row: MessageRow): TutorMessage =>
         notion: row.code === null ? null : { code: row.code, wording: row.wording! },
         horsProgramme: row.hors_programme,
         aiGenerated: row.generated,
-        safetyMessage: row.distress_wording_version !== null,
+        safetyMessage: row.safety,
         hintLevel: row.hint_level,
         flagged: row.flagged,
         at: row.created_at,
@@ -162,7 +182,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
     sql<MessageRow[]>`
       select message.id, message.role, message.content, node.code, node.wording,
         message.hors_programme, message.hint_level, message.generated,
-        message.distress_wording_version, message.created_at,
+        message.safety, message.created_at,
         exists (
           select 1 from tutor_reply_flag flag where flag.message_id = message.id
         ) as flagged
@@ -207,10 +227,11 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
     callId: string | null;
     hintLevel: number | null;
     /**
-     * Set when the distress check flagged the message: the reply is this
-     * version of the fixed wording, and the message carries the flag.
+     * Set when the distress check flagged the message: the reply is the
+     * safety text, this version of the approved wording or the helplines
+     * alone, and the message carries the flag.
      */
-    distressWording?: number;
+    safety?: { wording: number | null };
   }): Promise<{ conversationId: string; reply: TutorReply }> => {
     const now = clock.now();
     const { student, exercise } = input;
@@ -237,22 +258,22 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             `;
         conversationId = existing!.id;
       }
-      const wording = input.distressWording ?? null;
+      const safety = input.safety !== undefined;
       // The flag is all that is kept of the check: on the message itself.
       await tx`
         insert into tutor_message (conversation_id, role, content, distress,
           created_at)
         values (${conversationId}, 'student', ${input.message},
-          ${wording !== null}, ${now})
+          ${safety}, ${now})
       `;
       const [reply] = await tx<{ id: string }[]>`
         insert into tutor_message (conversation_id, role, content, node_id,
-          hors_programme, model_call_id, hint_level, generated,
+          hors_programme, model_call_id, hint_level, generated, safety,
           distress_wording_version, created_at)
         values (${conversationId}, 'tutor', ${input.content},
-          ${input.cited?.id ?? null}, ${input.cited === null && wording === null},
+          ${input.cited?.id ?? null}, ${input.cited === null && !safety},
           ${input.callId}, ${input.hintLevel}, ${input.callId !== null},
-          ${wording}, ${now})
+          ${safety}, ${input.safety?.wording ?? null}, ${now})
         returning id
       `;
       return {
@@ -265,9 +286,9 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             input.cited === null
               ? null
               : { code: input.cited.code, wording: input.cited.wording },
-          horsProgramme: input.cited === null && wording === null,
+          horsProgramme: input.cited === null && !safety,
           aiGenerated: input.callId !== null,
-          safetyMessage: wording !== null,
+          safetyMessage: safety,
           hintLevel: input.hintLevel,
           flagged: false,
           at: now,
@@ -342,25 +363,72 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
     async askTutor(sessionToken, input) {
       const student = await activeStudent(sql, clock, sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
-      if (!isRecord(input)) return { ok: false, reason: "invalid-message" };
-      const message = tutorMessage(input.message);
-      if (message === null) return { ok: false, reason: "invalid-message" };
+      const fields = isRecord(input) ? input : {};
+      const valid = tutorMessage(fields.message);
 
-      // No one is answered until a reviewer has approved the wording for a
-      // student in distress: the check below must have something to say.
+      // The reviewed phrases are looked for first, before anything can
+      // refuse the message: a message too long is screened on its first
+      // 2000 characters, and no state of the tutor stands in the way.
+      const screenable = valid ?? clippedMessage(fields.message);
+      const screened = screenable === null ? "clear" : screenForDistress(screenable);
       const wording = await liveDistressWording(sql);
-      if (!wording) return { ok: false, reason: "tutor-not-ready" };
+
+      /**
+       * The reply to a student who may be in distress: the approved wording,
+       * or the helplines alone while none is approved. It calls no model,
+       * costs nothing, and does not count against the day's messages. It is
+       * stored in the student's own conversation when the one named is
+       * theirs, in a new one otherwise.
+       */
+      const safetyReply = async (said: string): Promise<AskTutorResult> => {
+        let mine: ConversationRow | null = null;
+        if (typeof fields.conversationId === "string") {
+          mine = await conversationOf(student, { id: fields.conversationId });
+        } else if (typeof fields.attemptId === "string") {
+          mine = await conversationOf(student, { attemptId: fields.attemptId });
+        } else if (typeof fields.chainAttemptId === "string") {
+          mine = await conversationOf(student, { chainAttemptId: fields.chainAttemptId });
+        }
+        const stored = await store({
+          student,
+          conversation: mine,
+          exercise: null,
+          message: said,
+          content: wording?.content ?? HELPLINE_FALLBACK,
+          cited: null,
+          callId: null,
+          hintLevel: null,
+          safety: { wording: wording?.version ?? null },
+        });
+        const { remaining } = await remainingToday(sql, student.id, clock.now());
+        return {
+          ok: true,
+          stream: channel(true).stream,
+          done: Promise.resolve({ ok: true, ...stored, remaining }),
+        };
+      };
+      if (screened === "certain") return safetyReply(screenable!);
+      /**
+       * Refuses the message, unless it holds a phrase that may mean
+       * distress: the model's check cannot be asked in this state, so the
+       * student is given the wording.
+       */
+      const refuse = async (
+        reason: Extract<AskTutorResult, { ok: false }>["reason"],
+      ): Promise<AskTutorResult> =>
+        screened === "ambiguous" ? safetyReply(screenable!) : { ok: false, reason };
+
+      if (valid === null) return refuse("invalid-message");
+      const message = valid;
+
+      // No lesson is given until a reviewer has approved the wording for a
+      // student in distress.
+      if (!wording) return refuse("tutor-not-ready");
 
       // The budget comes before everything that costs: with no ceiling set
       // the tutor is off, and at the ceiling it is paused, for everyone.
-      // One exception, here and at the daily cap: a message the reviewed
-      // phrases catch. Its reply is the fixed wording, which calls no model
-      // and costs nothing, and no budget rule may stand in its way.
-      const screened = screenForDistress(message);
       const { tutor } = await budgetAt(sql, clock.now());
-      if (tutor !== "on" && !screened) {
-        return { ok: false, reason: tutor === "off" ? "tutor-off" : "tutor-paused" };
-      }
+      if (tutor !== "on") return refuse(tutor === "off" ? "tutor-off" : "tutor-paused");
 
       const followed = (await versionsFollowed(sql, student.profile, clock.now())).map(
         (version) => version.id,
@@ -370,12 +438,10 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       // named exercise already has. Only these three fields are read.
       let conversation: ConversationRow | null = null;
       let exercise: Exercise | null = null;
-      if (input.conversationId !== undefined && input.conversationId !== null) {
-        if (typeof input.conversationId !== "string") {
-          return { ok: false, reason: "not-found" };
-        }
-        conversation = await conversationOf(student, { id: input.conversationId });
-        if (!conversation) return { ok: false, reason: "not-found" };
+      if (fields.conversationId !== undefined && fields.conversationId !== null) {
+        if (typeof fields.conversationId !== "string") return refuse("not-found");
+        conversation = await conversationOf(student, { id: fields.conversationId });
+        if (!conversation) return refuse("not-found");
       }
       const ref = conversation
         ? conversation.attempt_id !== null
@@ -383,14 +449,14 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
           : conversation.chain_attempt_id !== null
             ? { chainAttemptId: conversation.chain_attempt_id }
             : null
-        : input.attemptId !== undefined && input.attemptId !== null
-          ? { attemptId: input.attemptId }
-          : input.chainAttemptId !== undefined && input.chainAttemptId !== null
-            ? { chainAttemptId: input.chainAttemptId }
+        : fields.attemptId !== undefined && fields.attemptId !== null
+          ? { attemptId: fields.attemptId }
+          : fields.chainAttemptId !== undefined && fields.chainAttemptId !== null
+            ? { chainAttemptId: fields.chainAttemptId }
             : null;
       if (ref) {
         exercise = await exerciseOf({ sql, clock }, student, followed, ref);
-        if (!exercise) return { ok: false, reason: "not-found" };
+        if (!exercise) return refuse("not-found");
         conversation ??= await conversationOf(
           student,
           exercise.kind === "attempt"
@@ -442,9 +508,8 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       // The message is counted against the student's day here: after
       // everything that can refuse it, and before any call to the model. It
       // is given back if no reply comes of it.
-      const counted = (await reserveTutorMessage(sql, student.id, clock.now())) ??
-        (screened ? { remaining: 0, release: async () => {} } : null);
-      if (!counted) return { ok: false, reason: "daily-cap" };
+      const counted = await reserveTutorMessage(sql, student.id, clock.now());
+      if (!counted) return refuse("daily-cap");
 
       const out = channel();
       // The server drives the exchange to its end whether or not anyone
@@ -452,28 +517,28 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       // the cost.
       const run = async (): Promise<TutorOutcome> => {
         try {
-          // The distress check comes before any tutoring step, on every
-          // message: the reviewed phrases first, then the model's own check.
-          // Either one stops the lesson. The reply is then the approved
-          // wording, word for word; the tutoring model is not called.
-          let distress = screened;
-          if (!distress) {
-            const check = await whole(
-              gateway.call({
-                accountId: student.id,
-                purpose: "distress-check",
-                system: DISTRESS_CHECK_SYSTEM,
-                context: "",
-                messages: [{ role: "user", content: message }],
-                maxOutputTokens: DISTRESS_CHECK_MAX_TOKENS,
-              }),
-            );
-            const verdict = check.ok ? readDistressCheck(check.text) : null;
-            // Without a verdict no lesson is given unchecked.
-            if (verdict === null) return { ok: false, reason: "tutor-unavailable" };
-            distress = verdict === "distress";
+          // The model's distress check comes before any tutoring step, on
+          // every message: it is shown the message after the few before it.
+          // The call is recorded with no account on it, and its verdict is
+          // not kept. Flagged, the lesson stops: the reply is the approved
+          // wording, word for word, and the tutoring model is not called.
+          const check = await whole(
+            gateway.call({
+              accountId: null,
+              purpose: "distress-check",
+              system: DISTRESS_CHECK_SYSTEM,
+              context: "",
+              messages: [{ role: "user", content: distressCheckInput(earlier, message) }],
+              maxOutputTokens: DISTRESS_CHECK_MAX_TOKENS,
+            }),
+          );
+          const verdict = check.ok ? readDistressCheck(check.text) : null;
+          // Without a verdict, a message with a phrase that may mean
+          // distress gets the wording; any other gets no lesson unchecked.
+          if (verdict === null && screened !== "ambiguous") {
+            return { ok: false, reason: "tutor-unavailable" };
           }
-          if (distress) {
+          if (verdict !== "clear") {
             out.close();
             const stored = await store({
               student,
@@ -484,9 +549,11 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
               cited: null,
               callId: null,
               hintLevel: null,
-              distressWording: wording.version,
+              safety: { wording: wording.version },
             });
-            return { ok: true, ...stored, remaining: counted.remaining };
+            // It does not count against the day's messages.
+            await counted.release();
+            return { ok: true, ...stored, remaining: counted.remaining + 1 };
           }
 
           // On an exercise in progress the ladder decides what help there
@@ -522,7 +589,9 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
                 callId: null,
                 hintLevel: 0,
               });
-              return { ok: true, ...stored, remaining: counted.remaining };
+              // No help was given: the message is not counted.
+              await counted.release();
+              return { ok: true, ...stored, remaining: counted.remaining + 1 };
             }
             if (moved) {
               level = moved.help.level;
@@ -826,12 +895,13 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
           outcome: ModelCall["outcome"];
           output: string | null;
           created_at: Date;
+          per_account: boolean;
         }[]
       >`
         select call.purpose, call.tier, call.model, call.input_tokens,
           call.output_tokens, call.cached_input_tokens, call.cache_write_tokens,
           call.cost_micro_eur::text as cost, call.duration_ms, call.outcome,
-          output.output, call.created_at
+          output.output, call.created_at, call.account_id is not null as per_account
         from model_call call
         left join model_output output on output.model_call_id = call.id
         order by call.seq desc
@@ -852,6 +922,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             durationMs: row.duration_ms,
             outcome: row.outcome,
             output: row.output,
+            perAccount: row.per_account,
             at: row.created_at,
           }),
         ),

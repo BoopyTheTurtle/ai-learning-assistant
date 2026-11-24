@@ -30,19 +30,24 @@ alter table tutor_message
   -- nothing more: no score, no counter, nothing kept outside the
   -- conversation, and gone with it.
   add column distress boolean not null default false,
-  -- On a reply: the version of the fixed wording it is, word for word.
+  -- On a reply: it is the fixed text given to a student in distress, not a
+  -- lesson reply.
+  add column safety boolean not null default false,
+  -- The version of the approved wording it is, word for word. Null when no
+  -- wording was approved yet and the reply was the helplines alone.
   add column distress_wording_version int references distress_wording (version),
   add constraint tutor_message_distress_roles check (
     (not distress or role = 'student')
-    and (distress_wording_version is null or role = 'tutor')
+    and (not safety or role = 'tutor')
+    and (distress_wording_version is null or safety)
   ),
-  -- A reply names a notion, is marked hors programme, or is the fixed wording.
+  -- A reply names a notion, is marked hors programme, or is the safety text.
   drop constraint tutor_message_grounded,
   add constraint tutor_message_grounded check (
     role = 'student'
     or node_id is not null
     or hors_programme
-    or distress_wording_version is not null
+    or safety
   );
 
 create index tutor_message_distress on tutor_message (created_at) where distress;

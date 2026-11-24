@@ -212,15 +212,16 @@ describe("the daily cap on tutor messages", () => {
     expect(await k.t.app.tutorAllowance(k.student)).toMatchObject({ remaining: 30 });
   });
 
-  test("a message that only gets the request for an attempt counts as one message, and the check does not count for another", async () => {
+  test("a message that only gets the request for an attempt is not counted, and the server’s checks never count for a message", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
     k.t.tutorModel.script("attempt-check", "AUCUNE");
     const asked = await k.reply(k.student, { message: "Aide-moi.", attemptId });
-    expect(asked.remaining).toBe(29);
+    expect(asked.remaining).toBe(30);
+    expect(await k.t.app.tutorAllowance(k.student)).toMatchObject({ remaining: 30 });
 
-    // A real attempt: one check and one reply, still one message.
+    // A real attempt: two checks and one reply, one message.
     const helped = await k.reply(k.student, { message: "Je divise par n.", attemptId });
-    expect(helped.remaining).toBe(28);
+    expect(helped.remaining).toBe(29);
   });
 
   test("two messages sent at once cannot both be the last one allowed", async () => {

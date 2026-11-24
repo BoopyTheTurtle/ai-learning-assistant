@@ -936,7 +936,15 @@ export type App = {
   ): Promise<
     | { ok: true; version: number }
     | AdminRefusal
-    | { ok: false; reason: "invalid-wording" | "missing-helpline" | "unchanged" }
+    | {
+        ok: false;
+        reason:
+          | "invalid-wording"
+          | "missing-helpline"
+          /** The text gives a number to call that is not one of the helplines. */
+          | "other-number"
+          | "unchanged";
+      }
   >;
   /**
    * Reviewer or admin. Approves the pending version named, the one the
@@ -954,7 +962,9 @@ export type App = {
         reason:
           | "not-found"
           /** Already approved, or replaced by a newer draft. */
-          | "not-pending";
+          | "not-pending"
+          /** The caller wrote this version: someone else must approve it. */
+          | "edited-by-you";
       }
   >;
   /**
@@ -1111,8 +1121,16 @@ export type ModelCall = {
   costMicroEur: number;
   durationMs: number;
   outcome: "ok" | "unavailable" | "refused";
-  /** What the model wrote, whole; null once its account is deleted. */
+  /**
+   * What the model wrote, whole. Null for the distress check, whose verdict
+   * is never kept, and once the account is deleted.
+   */
   output: string | null;
+  /**
+   * False when the call is tied to no account: the distress check, always,
+   * and any call once its account is deleted.
+   */
+  perAccount: boolean;
   at: Date;
 };
 

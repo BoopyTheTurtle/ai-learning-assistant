@@ -145,7 +145,7 @@ export async function reserveTutorMessage(
 }
 
 /** How many messages the student may still send today. */
-async function remainingToday(sql: Sql, accountId: string, now: Date) {
+export async function remainingToday(sql: Sql, accountId: string, now: Date) {
   const { tutorMessagesPerDay: perDay } = await usageLimits(sql);
   const [row] = await sql<{ messages: number }[]>`
     select messages from tutor_usage

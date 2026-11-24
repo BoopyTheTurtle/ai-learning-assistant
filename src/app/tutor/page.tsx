@@ -6,6 +6,7 @@ import { getApp } from "../../server/runtime.ts";
 import { Maths } from "../maths.tsx";
 import { readSessionToken } from "../session.ts";
 import { TutorChat } from "./chat.tsx";
+import { Helplines } from "./helplines.tsx";
 import { isTutorRefusal, tutorErrors, type TutorRefusal } from "./messages.ts";
 import { ReplyFlagForm } from "./reply-flag.tsx";
 
@@ -212,6 +213,8 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
           </Link>
         </p>
       )}
+      {/* In every state of the tutor, whatever is shown above. */}
+      <Helplines />
       <p>
         <Link href="/">Retour à l&apos;accueil</Link>
       </p>

@@ -55,8 +55,11 @@ export const TIER_FOR: Record<ModelPurpose, ModelTier> = {
 };
 
 export type GatewayRequest = Omit<ModelRequest, "tier"> & {
-  /** The student the call is made for. */
-  accountId: string;
+  /**
+   * The student the call is made for. Null for the distress check: its cost
+   * is metered, and neither its account nor its output is kept.
+   */
+  accountId: string | null;
   /** Overrides the tier the purpose would get. */
   tier?: ModelTier;
 };
@@ -127,10 +130,12 @@ export function modelGateway(deps: { sql: Sql; clock: Clock; tutorModel: TutorMo
           ${outcome}, ${now})
         returning id
       `;
-      await tx`
-        insert into model_output (model_call_id, account_id, output)
-        values (${row!.id}, ${accountId}, ${text.replaceAll("\u0000", "")})
-      `;
+      if (accountId !== null) {
+        await tx`
+          insert into model_output (model_call_id, account_id, output)
+          values (${row!.id}, ${accountId}, ${text.replaceAll("\u0000", "")})
+        `;
+      }
       return row!.id;
     });
     return outcome === "ok"
