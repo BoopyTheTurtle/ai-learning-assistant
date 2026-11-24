@@ -656,7 +656,9 @@ export async function admitWaitlisted(form: FormData): Promise<void> {
     await readSessionToken(),
     form.get("all") ? { all: true } : { email: String(form.get("email") ?? "") },
   );
-  if (result.ok) redirect(`/admin?admitted=${result.admitted}`);
+  if (result.ok) {
+    redirect(`/admin?admitted=${result.admitted}&unsent=${result.notEmailed.length}`);
+  }
   redirect(result.reason === "not-found" ? "/admin?error=not-waiting" : "/");
 }
 

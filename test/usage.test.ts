@@ -439,6 +439,7 @@ describe("the waitlist", () => {
     expect(await k.t.app.admitWaitlisted(k.admin, { email: " Un@Example.test " })).toEqual({
       ok: true,
       admitted: 1,
+      notEmailed: [],
     });
 
     expect((await k.t.app.currentAccount(first))!.status).toBe("needs-profile");
@@ -460,7 +461,11 @@ describe("the waitlist", () => {
     const two = await waitlisted("deux@example.test");
     const sent = k.t.emails.length;
 
-    expect(await k.t.app.admitWaitlisted(k.admin, { all: true })).toEqual({ ok: true, admitted: 2 });
+    expect(await k.t.app.admitWaitlisted(k.admin, { all: true })).toEqual({
+      ok: true,
+      admitted: 2,
+      notEmailed: [],
+    });
 
     expect((await k.t.app.currentAccount(one))!.status).toBe("needs-profile");
     expect((await k.t.app.currentAccount(two))!.status).toBe("needs-profile");
@@ -470,8 +475,73 @@ describe("the waitlist", () => {
     ]);
     expect(await k.t.app.waitlist(k.admin)).toEqual({ ok: true, accounts: [] });
     // Nobody is left: admitting again admits no one and sends nothing.
-    expect(await k.t.app.admitWaitlisted(k.admin, { all: true })).toEqual({ ok: true, admitted: 0 });
+    expect(await k.t.app.admitWaitlisted(k.admin, { all: true })).toEqual({
+      ok: true,
+      admitted: 0,
+      notEmailed: [],
+    });
     expect(k.t.emails).toHaveLength(sent + 2);
+  });
+
+  test("an email that cannot be sent stops nothing: everyone is admitted, the others are told, and the admin learns who was not", async () => {
+    const one = await waitlisted("un@example.test");
+    const two = await waitlisted("deux@example.test");
+    const three = await waitlisted("trois@example.test");
+    k.t.failEmailTo("deux@example.test");
+    const sent = k.t.emails.length;
+
+    const admitted = await k.t.app.admitWaitlisted(k.admin, { all: true });
+
+    expect(admitted).toEqual({ ok: true, admitted: 3, notEmailed: ["deux@example.test"] });
+    for (const session of [one, two, three]) {
+      expect((await k.t.app.currentAccount(session))!.status).toBe("needs-profile");
+    }
+    expect(k.t.emails.slice(sent).map((message) => message.to).sort()).toEqual([
+      "trois@example.test",
+      "un@example.test",
+    ]);
+    expect(await k.t.app.waitlist(k.admin)).toEqual({ ok: true, accounts: [] });
+  });
+
+  test("admitting one student whose email cannot be sent still admits them, and says so", async () => {
+    const session = await waitlisted("un@example.test");
+    k.t.failEmailTo("un@example.test");
+
+    expect(await k.t.app.admitWaitlisted(k.admin, { email: "un@example.test" })).toEqual({
+      ok: true,
+      admitted: 1,
+      notEmailed: ["un@example.test"],
+    });
+    expect((await k.t.app.currentAccount(session))!.status).toBe("needs-profile");
+  });
+
+  test("a waitlisted account cannot read a programme, and neither can an account without a profile or one that awaits a parent", async () => {
+    const waiting = await waitlisted("attente@example.test");
+    await k.t.app.admitWaitlisted(k.admin, { email: "attente@example.test" });
+    const admittedNoProfile = waiting;
+    const stillWaiting = await waitlisted("encore@example.test");
+    // Under 15: locked until a parent confirms.
+    const underAge = await waitlisted("jeune@example.test");
+    await k.t.app.admitWaitlisted(k.admin, { email: "jeune@example.test" });
+    await k.t.app.completeProfile(
+      underAge,
+      k.profile({ birthYear: 2013, parentEmail: "parent@example.test" }),
+    );
+
+    for (const session of [stillWaiting, admittedNoProfile, underAge]) {
+      expect(await k.t.app.getProgramme(session, k.programmeId)).toEqual({
+        ok: false,
+        reason: "not-active",
+      });
+    }
+    // An active student and the staff read it as before.
+    expect((await k.t.app.getProgramme(k.student, k.programmeId)).ok).toBe(true);
+    expect((await k.t.app.getProgramme(k.reviewer, k.programmeId)).ok).toBe(true);
+    expect((await k.t.app.getProgramme(k.admin, k.programmeId)).ok).toBe(true);
+    expect(await k.t.app.getProgramme(undefined, k.programmeId)).toEqual({
+      ok: false,
+      reason: "not-signed-in",
+    });
   });
 
   test("admitting an address that is not on the list is refused", async () => {

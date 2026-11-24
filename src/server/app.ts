@@ -111,13 +111,17 @@ export type App = {
   listProgrammes(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; programmes: ProgrammeSummary[] } | AdminRefusal>;
-  /** One version with its tree. Students cannot see a draft. */
+  /**
+   * One version with its tree, for staff and for active students with a
+   * profile: an account that is waitlisted, locked, or without a profile
+   * reads nothing. Students cannot see a draft.
+   */
   getProgramme(
     sessionToken: string | undefined,
     id: string,
   ): Promise<
     | { ok: true; programme: Programme }
-    | { ok: false; reason: "not-signed-in" | "not-found" }
+    | { ok: false; reason: "not-signed-in" | "not-active" | "not-found" }
   >;
   /**
    * The official programmes an active student follows: one signed-off
@@ -902,13 +906,20 @@ export type App = {
   ): Promise<{ ok: true; accounts: { email: string; since: Date }[] } | AdminRefusal>;
   /**
    * Admin only. Admits one waitlisted account, by its address, or all of
-   * them. Each admitted student is told by email and can then sign up.
+   * them. Each admitted student is told by email and can then sign up. An
+   * email that cannot be sent stops nothing: the student is admitted, and
+   * the address is named in `notEmailed`.
    */
   admitWaitlisted(
     sessionToken: string | undefined,
     who: { email: string } | { all: true },
   ): Promise<
-    | { ok: true; admitted: number }
+    | {
+        ok: true;
+        admitted: number;
+        /** The admitted addresses the email could not be sent to. */
+        notEmailed: string[];
+      }
     | AdminRefusal
     /** No account with that address is waiting. */
     | { ok: false; reason: "not-found" }

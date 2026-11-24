@@ -71,6 +71,8 @@ export type TestApp = {
   emails: EmailMessage[];
   /** Moves the fake clock forward. */
   advance(ms: number): void;
+  /** From now on, sending an email to this address fails. */
+  failEmailTo(address: string): void;
   mathsChecker: FakeMathsChecker;
   tutorModel: FakeTutorModel;
   close(): Promise<void>;
@@ -115,6 +117,7 @@ export async function createTestApp(
   await sql.unsafe(`truncate table ${tables} restart identity cascade`);
 
   const emails: EmailMessage[] = [];
+  const undeliverable = new Set<string>();
   let now = new Date("2027-01-18T08:00:00Z").getTime();
 
   const scripted = new Map<string, MathsOutcome>();
@@ -181,6 +184,7 @@ export async function createTestApp(
     sql,
     email: {
       async send(message) {
+        if (undeliverable.has(message.to)) throw new Error("Mailbox unavailable");
         emails.push(message);
       },
     },
@@ -205,6 +209,9 @@ export async function createTestApp(
     emails,
     advance(ms) {
       now += ms;
+    },
+    failEmailTo(address) {
+      undeliverable.add(address);
     },
     mathsChecker,
     tutorModel,

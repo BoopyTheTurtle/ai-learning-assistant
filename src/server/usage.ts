@@ -310,19 +310,30 @@ export function usageOperations({ sql, clock, email, baseUrl }: AppDeps): UsageO
           ? normaliseEmail(request.email)
           : null;
       if (!all && !address) return { ok: false, reason: "not-found" };
-      // Conditional: of two admissions sent at once, each account is
-      // admitted, and written to, once.
-      const admitted = await sql<{ email: string }[]>`
-        update account
-        set admitted_at = ${clock.now()}, admitted_by_email = ${admin.email}
-        where waitlisted_at is not null and admitted_at is null and role = 'student'
-          ${all ? sql`` : sql`and email = ${address}`}
-        returning email
-      `;
+      // In one transaction, and conditional: of two admissions sent at
+      // once, each account is admitted, and written to, once.
+      const admitted = await sql.begin(
+        (tx) => tx<{ email: string }[]>`
+          update account
+          set admitted_at = ${clock.now()}, admitted_by_email = ${admin.email}
+          where waitlisted_at is not null and admitted_at is null and role = 'student'
+            ${all ? tx`` : tx`and email = ${address}`}
+          returning email
+        `,
+      );
       if (!all && admitted.length === 0) return { ok: false, reason: "not-found" };
-      // After the update has committed.
-      for (const row of admitted) await email.send(admissionMessage(row.email, baseUrl));
-      return { ok: true, admitted: admitted.length };
+      // The emails go once the admissions have committed. One that cannot
+      // be sent stops neither the admission nor the other emails: the admin
+      // is told which students to reach another way.
+      const notEmailed: string[] = [];
+      for (const row of admitted) {
+        try {
+          await email.send(admissionMessage(row.email, baseUrl));
+        } catch {
+          notEmailed.push(row.email);
+        }
+      }
+      return { ok: true, admitted: admitted.length, notEmailed: notEmailed.sort() };
     },
   };
 }

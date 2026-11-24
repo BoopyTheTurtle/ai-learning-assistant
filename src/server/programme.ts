@@ -547,6 +547,14 @@ export function programmeOperations({
     async getProgramme(sessionToken, id) {
       const account = await accountForSession(sql, clock, sessionToken);
       if (!account) return { ok: false, reason: "not-signed-in" };
+      // Staff are active without a profile. A student must be active and
+      // have one: a waitlisted or locked account reads no programme.
+      if (
+        account.role === "student" &&
+        (account.status !== "active" || !account.profile)
+      ) {
+        return { ok: false, reason: "not-active" };
+      }
       if (!isUuid(id)) return { ok: false, reason: "not-found" };
 
       const [version] = await sql<VersionRow[]>`

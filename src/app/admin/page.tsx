@@ -55,6 +55,7 @@ export default async function Admin({
     window?: string;
     usage?: string;
     admitted?: string;
+    unsent?: string;
   }>;
 }) {
   const session = await readSessionToken();
@@ -77,7 +78,15 @@ export default async function Admin({
     redirect("/");
   }
 
-  const { error, done, window: windowSaved, usage: usageSaved, admitted } = await searchParams;
+  const {
+    error,
+    done,
+    window: windowSaved,
+    usage: usageSaved,
+    admitted,
+    unsent,
+  } = await searchParams;
+  const unsentCount = unsent !== undefined && /^[0-9]{1,6}$/.test(unsent) ? Number(unsent) : 0;
   // A count, never text from the address.
   const admittedCount = admitted !== undefined && /^[0-9]{1,6}$/.test(admitted) ? Number(admitted) : null;
   const message = error ? errors[error as Refusal] : undefined;
@@ -95,6 +104,14 @@ export default async function Admin({
             : admittedCount === 1
               ? "1 compte admis : l'élève est prévenu par e-mail."
               : `${admittedCount} comptes admis : les élèves sont prévenus par e-mail.`}
+        </p>
+      )}
+      {unsentCount > 0 && (
+        <p className="error" role="alert">
+          {unsentCount === 1
+            ? "Un e-mail d'admission n'a pas pu partir : l'élève est admis, mais n'est pas prévenu."
+            : `${unsentCount} e-mails d'admission n'ont pas pu partir : ces élèves sont admis, mais ne sont pas prévenus.`}{" "}
+          Vérifiez l&apos;envoi des e-mails et prévenez-les autrement.
         </p>
       )}
       {message && (
