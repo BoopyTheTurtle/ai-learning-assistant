@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getApp } from "../../../server/runtime.ts";
+import { plainText } from "../../maths-parts.ts";
 import { Maths } from "../../maths.tsx";
 import { readSessionToken } from "../../session.ts";
 
@@ -33,13 +34,11 @@ export default async function Chains({ params }: { params: Promise<{ code: strin
               <br />
               {chain.inProgress ? "En cours" : chain.completed ? "Terminée" : "Pas encore commencée"}
               <br />
-              {/* Opening the page starts the chain: never ahead of the click. */}
               <Link
                 href={`/chain/${encodeURIComponent(chain.itemId)}`}
                 aria-label={`${
                   chain.inProgress ? "Reprendre" : chain.completed ? "Refaire" : "Commencer"
-                } : ${chain.title}`}
-                prefetch={false}
+                } : ${plainText(chain.title)}`}
               >
                 {chain.inProgress ? "Reprendre" : chain.completed ? "Refaire" : "Commencer"}
               </Link>

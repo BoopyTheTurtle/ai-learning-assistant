@@ -76,3 +76,57 @@ export function formulaHtml(latex: string): string {
     output: "htmlAndMathml",
   });
 }
+
+/** What a LaTeX command reads as in plain text. */
+const SPOKEN: Record<string, string> = {
+  times: "×",
+  cdot: "·",
+  infty: "∞",
+  to: "→",
+  rightarrow: "→",
+  leq: "≤",
+  le: "≤",
+  geq: "≥",
+  ge: "≥",
+  neq: "≠",
+  ne: "≠",
+  pm: "±",
+  in: "∈",
+  mathbb: "",
+  mathrm: "",
+  text: "",
+  left: "",
+  right: "",
+  limits: "",
+  quad: " ",
+};
+
+/** One formula as plain text: its commands replaced, its braces dropped. */
+function plainFormula(latex: string): string {
+  return (
+    latex
+      .replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, "($1)/($2)")
+      .replace(/\\sqrt\s*\{([^{}]*)\}/g, "racine de ($1)")
+      .replace(/\\([A-Za-z]+)/g, (_match, name: string) =>
+        name in SPOKEN ? SPOKEN[name]! : name,
+      )
+      // An index is read after its letter; a power keeps its sign.
+      .replace(/_\{([^{}]*)\}/g, " $1")
+      .replace(/_/g, " ")
+      .replace(/\^\{([^{}]*)\}/g, "^$1")
+      .replace(/[{}\\]/g, "")
+  );
+}
+
+/**
+ * A wording or an item text as plain text, for an `aria-label` or a title,
+ * where formulas cannot be rendered: the dollars go, the LaTeX commands
+ * become signs or words, and the spaces are tidied.
+ */
+export function plainText(source: string): string {
+  return splitMaths(source)
+    .map((part) => (part.kind === "formula" ? plainFormula(part.value) : part.value))
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+}

@@ -18,6 +18,7 @@ type ChainOperations = Pick<
   App,
   | "chainNodes"
   | "chains"
+  | "chainIntro"
   | "startChain"
   | "chain"
   | "advanceChain"
@@ -28,8 +29,44 @@ type ChainOperations = Pick<
 /** Longer than any step; the maths checker itself stops at 200. */
 const MAX_PROPOSAL = 500;
 
+// Known limit: a step is checked for equivalence with the expected
+// expression, not for its form. In a chain that only expands, simplifies, or
+// factors one expression, every step is equivalent to the one before, so
+// typing the previous expression again passes. Such chains need a checker
+// that also looks at the form; until then their steps should differ in value.
+
 /** Wrong proposals on one step after which its solution may be shown. */
 const WRONG_BEFORE_REVEAL = 2;
+
+/**
+ * Wrong proposals over the half-worked and solo stages from which the chain
+ * counts as an incorrect answer. Under it, any wrong proposal makes the
+ * completed chain an assisted answer.
+ */
+const WRONG_FOR_INCORRECT = 3;
+
+/** How many of the next steps to produce a proposal may reach as a shortcut. */
+const SHORTCUT_REACH = 2;
+
+/**
+ * The steps after the current one that a proposal may reach by another
+ * route: the next two the student must produce, and the last one of the
+ * stage. With the current step, that bounds a proposal to four checks.
+ */
+function shortcutTargets(stage: Stage, step: number): number[] {
+  const targets: number[] = [];
+  for (
+    let later = nextProduced(stage, step + 1);
+    later < stage.steps.length && targets.length < SHORTCUT_REACH;
+    later = nextProduced(stage, later + 1)
+  ) {
+    targets.push(later);
+  }
+  let last = stage.steps.length - 1;
+  while (last > step && !produced(stage, last)) last -= 1;
+  if (last > step && !targets.includes(last)) targets.push(last);
+  return targets;
+}
 
 const STAGE_KINDS: readonly ChainStageKind[] = ["worked", "half", "solo"];
 const HALF = 1;
@@ -122,6 +159,9 @@ function viewOf(row: ChainRow): ChainView {
       // An earlier stage is behind as a whole.
       const cursor = stageIndex === row.stage ? row.step : stage.steps.length;
       const steps = stage.steps.map((step, index): ChainStep => {
+        // Nothing of a step after the cursor leaves the server, given or
+        // not: a later step's text would give the earlier ones away.
+        if (index > cursor) return { status: "pending" };
         if (!produced(stage, index)) return { status: "given", text: step.text };
         if (index < cursor) {
           return {
@@ -130,7 +170,7 @@ function viewOf(row: ChainRow): ChainView {
             expected: step.expected!,
           };
         }
-        return { status: index === cursor ? "current" : "pending" };
+        return { status: "current" };
       });
       return {
         kind: stage.kind,
@@ -291,7 +331,19 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
         where id = ${seen.chain_attempt_id}
       `;
       if (!done) return "moved";
-      const revealed = hasReveal(change.marks);
+      // A chain completed before has shown the student every step: doing it
+      // again is practice, recorded as done with the solution in view.
+      const [before] = await tx`
+        select 1 from chain_attempt
+        where account_id = ${student.id} and item_id = ${seen.item_id}
+          and completed_at is not null and id <> ${seen.chain_attempt_id}
+        limit 1
+      `;
+      const revealed = hasReveal(change.marks) || before !== undefined;
+      // Wrong proposals cost: three or more make the chain an incorrect
+      // answer, one or two an assisted one.
+      const correct = seen.wrong_total < WRONG_FOR_INCORRECT;
+      const assisted = revealed || seen.wrong_total > 0;
       const count = (mark: Mark) =>
         Object.values(change.marks).filter((entry) => entry === mark).length;
       // An int column: a chain left open for weeks is capped, not refused.
@@ -299,29 +351,28 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
         Math.max(now.getTime() - seen.started_at.getTime(), 0),
         2_147_483_647,
       );
-      // No confidence is asked for a chain. A chain brought to its end is a
-      // correct answer; one with a revealed step counts as assisted.
+      // No confidence is asked for a chain.
       await tx`
         insert into learning_event (account_id, item_id, item_version_id,
           chain_attempt_id, kind, correct, confidence, duration_ms,
           self_graded, answer, solution_revealed, assisted, created_at)
         values (${student.id}, ${seen.item_id}, ${seen.id},
-          ${seen.chain_attempt_id}, 'chain', true, null, ${duration}, false,
+          ${seen.chain_attempt_id}, 'chain', ${correct}, null, ${duration}, false,
           ${tx.json({
             wrongProposals: seen.wrong_total,
             revealedSteps: count("revealed"),
             coveredSteps: count("covered"),
           })},
-          ${revealed}, ${revealed}, ${now})
+          ${revealed}, ${assisted}, ${now})
       `;
       await reschedule(tx, {
         accountId: student.id,
         itemId: seen.item_id,
         graded: {
-          correct: true,
+          correct,
           confidence: null,
           hintLevel: 0,
-          assisted: revealed,
+          assisted,
           solutionRevealed: revealed,
         },
         at: now,
@@ -405,6 +456,32 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
             completed: state.get(row.item_id)?.done ?? false,
           }),
         ),
+      };
+    },
+
+    async chainIntro(sessionToken, itemId) {
+      const student = await studentFor(sessionToken);
+      if (typeof student === "string") return { ok: false, reason: student };
+      if (typeof itemId !== "string" || !isUuid(itemId)) {
+        return { ok: false, reason: "not-found" };
+      }
+      const followed = await followedBy(student);
+      const [row] = await servedVersions(sql, { itemId, versions: followed });
+      if (!row) return { ok: false, reason: "not-found" };
+      if (row.type !== "chain") return { ok: false, reason: "not-a-chain" };
+      if (!isPlayable(row)) return { ok: false, reason: "not-found" };
+      if ((await lockedItems(sql, student.id, followed, [itemId])).has(itemId)) {
+        return { ok: false, reason: "locked" };
+      }
+      const mine = await sql<{ id: string; completed_at: Date | null }[]>`
+        select id, completed_at from chain_attempt
+        where account_id = ${student.id} and item_id = ${itemId}
+      `;
+      return {
+        ok: true,
+        title: (row.body as ChainBody).title,
+        openChainAttemptId: mine.find((entry) => entry.completed_at === null)?.id ?? null,
+        completed: mine.some((entry) => entry.completed_at !== null),
       };
     },
 
@@ -499,11 +576,8 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
       // The step the proposal reaches: the current one, or a later one the
       // student must produce, by a route that skips the steps between.
       let reached = outcome === "equivalent" ? step : null;
-      for (
-        let later = nextProduced(stage, step + 1);
-        reached === null && later < stage.steps.length;
-        later = nextProduced(stage, later + 1)
-      ) {
+      for (const later of shortcutTargets(stage, step)) {
+        if (reached !== null) break;
         const verdict = await mathsChecker.check(text, stage.steps[later]!.expected!);
         // Without a verdict on a later step the proposal cannot be called wrong.
         if (verdict === "timeout" || verdict === "unavailable") {

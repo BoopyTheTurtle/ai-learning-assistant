@@ -447,6 +447,20 @@ function backToChain(form: FormData): never {
   redirect(`/chain/${item}?attempt=${chain}`);
 }
 
+/** Starts a chain, or takes up the one that is open: the student's own act. */
+export async function startChain(form: FormData): Promise<void> {
+  const item = String(form.get("item") ?? "");
+  const result = await getApp().startChain(await readSessionToken(), item);
+  if (result.ok) {
+    redirect(
+      `/chain/${encodeURIComponent(item)}?attempt=${encodeURIComponent(result.chainAttemptId)}`,
+    );
+  }
+  if (result.reason === "not-signed-in" || result.reason === "not-active") redirect("/");
+  // The page says why the chain cannot be started.
+  redirect(`/chain/${encodeURIComponent(item)}`);
+}
+
 /** Leaves the worked example, or the half-worked one once it is complete. */
 export async function advanceChain(form: FormData): Promise<void> {
   const result = await getApp().advanceChain(

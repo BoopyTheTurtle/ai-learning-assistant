@@ -83,6 +83,7 @@ export function reviewOperations({ sql, clock }: AppDeps): ReviewOperations {
             type: row.type,
             programmeId: row.nodes[0]!.programmeId,
             nodes: row.nodes.map((node) => node.code),
+            ...(row.title === undefined ? {} : { title: row.title }),
             dueAt: row.dueAt,
             overdueDays: daysBetween(parisDay(row.dueAt), today),
           })),

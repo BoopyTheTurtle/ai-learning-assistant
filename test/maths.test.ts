@@ -1,6 +1,22 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { formulaHtml, splitMaths } from "../src/app/maths-parts.ts";
+import { formulaHtml, plainText, splitMaths } from "../src/app/maths-parts.ts";
+
+describe("a wording as plain text, for a label or a title", () => {
+  test.each([
+    ["Établir la convergence d’une suite.", "Établir la convergence d’une suite."],
+    ["La suite $(u_n)$ tend vers $+\\infty$.", "La suite (u n) tend vers +∞."],
+    ["Limite de $\\frac{n+1}{n}$", "Limite de (n+1)/(n)"],
+    ["$u_{n+1} = 2u_n + 1$", "u n+1 = 2u n + 1"],
+    ["$2 \\times 3 \\leq 7$", "2 × 3 ≤ 7"],
+    ["Dérive $\\sqrt{x}$ et $x^{2}$", "Dérive racine de (x) et x^2"],
+    ["$\\alpha \\to 0$", "alpha → 0"],
+    ["Coûte 5 $ et 10 $", "Coûte 5 $ et 10 $"],
+    ["$\\lim\\limits_{x \\to 0} f(x)$", "lim x → 0 f(x)"],
+  ])("%j reads %j", (wording, plain) => {
+    expect(plainText(wording)).toBe(plain);
+  });
+});
 
 const text = (value: string) => ({ kind: "text", value });
 const formula = (value: string) => ({ kind: "formula", value });

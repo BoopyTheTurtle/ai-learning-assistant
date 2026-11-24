@@ -486,6 +486,23 @@ export type App = {
     | { ok: false; reason: "unknown-node" }
   >;
   /**
+   * What the page of a chain shows before it is started: its title, the
+   * chain attempt the student has open on it, and whether they completed it
+   * before. Reads only; refused as `startChain` would be.
+   */
+  chainIntro(
+    sessionToken: string | undefined,
+    itemId: string,
+  ): Promise<
+    | {
+        ok: true;
+        title: string;
+        openChainAttemptId: string | null;
+        completed: boolean;
+      }
+    | Extract<StartChainResult, { ok: false }>
+  >;
+  /**
    * Opens a chain attempt on a chain item the gate serves this student, on
    * its worked stage, or returns the one they have open as it stands.
    */
@@ -523,11 +540,16 @@ export type App = {
   /**
    * Checks a proposal against the current step through the maths checker.
    * Equivalent to it: the step is confirmed. Equivalent to a later step the
-   * student must produce in the same stage: accepted as a valid shortcut,
-   * and the steps skipped are covered. Otherwise the current step is the
-   * first wrong one: no correction is given and nothing later is judged.
-   * Without a verdict nothing changes. Confirming the last step of the solo
-   * stage completes the chain and records its one learning event.
+   * student must produce in the same stage, among the next two and the
+   * last: accepted as a valid shortcut, and the steps skipped are covered.
+   * Otherwise the current step is the first wrong one: no correction is
+   * given and nothing later is judged. Without a verdict nothing changes.
+   *
+   * Confirming the last step of the solo stage completes the chain and
+   * records its one learning event: correct and unassisted without a wrong
+   * proposal; assisted after one or two; incorrect after three or more. A
+   * shown step, or an earlier completion of the same item, marks it as done
+   * with the solution revealed, which adds nothing to mastery.
    */
   proposeStep(
     sessionToken: string | undefined,
@@ -764,6 +786,8 @@ export type DueItem = {
   programmeId: string;
   /** The codes of the nodes it is tagged to. */
   nodes: string[];
+  /** For a worked-example chain, its title: it is redone on its own page. */
+  title?: string;
   dueAt: Date;
   /** Calendar days in Paris since the due date; 0 on the day. */
   overdueDays: number;

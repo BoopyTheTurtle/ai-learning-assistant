@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { DueItem, Programme, ProgrammeNode } from "../../server/app.ts";
 import { getApp } from "../../server/runtime.ts";
+import { plainText } from "../maths-parts.ts";
 import { Maths } from "../maths.tsx";
 import { readSessionToken } from "../session.ts";
 
@@ -74,6 +75,10 @@ export default async function Reviews() {
             {groups.map((group) => {
               // The first of a group is its oldest.
               const late = group.items[0]!.overdueDays;
+              // A chain is redone on its own page; the questions are
+              // reviewed together.
+              const chains = group.items.filter((item) => item.type === "chain");
+              const questions = group.items.length - chains.length;
               return (
                 <li key={group.code}>
                   <strong>
@@ -82,14 +87,30 @@ export default async function Reviews() {
                   <br />
                   {plural(group.items.length, "révision", "révisions")}
                   {late > 0 && `, en retard de ${plural(late, "jour", "jours")}`}
-                  <br />
-                  <Link
-                    href={`/practice/${encodeURIComponent(group.code)}`}
-                    aria-label={`Réviser : ${group.wording}`}
-                    prefetch={false}
-                  >
-                    Réviser
-                  </Link>
+                  {questions > 0 && (
+                    <>
+                      <br />
+                      <Link
+                        href={`/practice/${encodeURIComponent(group.code)}`}
+                        aria-label={`Réviser : ${plainText(group.wording)}`}
+                        prefetch={false}
+                      >
+                        Réviser
+                      </Link>
+                    </>
+                  )}
+                  {chains.map((chain) => (
+                    <span key={chain.itemId}>
+                      <br />
+                      <Link
+                        href={`/chain/${encodeURIComponent(chain.itemId)}`}
+                        aria-label={`Refaire l'exemple guidé : ${plainText(chain.title ?? "")}`}
+                      >
+                        Refaire l&apos;exemple guidé
+                      </Link>{" "}
+                      : <Maths text={chain.title ?? ""} />
+                    </span>
+                  ))}
                 </li>
               );
             })}

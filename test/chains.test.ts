@@ -454,37 +454,91 @@ describe("a correct step by a different valid route", () => {
     expect(chain.current).toMatchObject({ stage: "solo", step: 2 });
   });
 
-  test("a step that is given is not a shortcut: copying it is a wrong proposal", async () => {
-    // The given step comes after the one to find.
-    const itemId = await approved({
-      ...chainDraft,
-      body: {
-        ...chainBody,
-        stages: [
-          chainBody.stages[0],
-          {
-            kind: "half",
-            statement: "S",
-            steps: [
-              { text: "Un", expected: "5" },
-              { text: "Deux", expected: "11", given: true },
-              { text: "Trois", expected: "23" },
+  test("a chain whose given step comes after a step to find is refused: nothing shown could give a later step away", async () => {
+    const result = await t.app.importItems(admin, {
+      programme: KEY,
+      items: [
+        {
+          ...chainDraft,
+          body: {
+            ...chainBody,
+            stages: [
+              chainBody.stages[0],
+              {
+                kind: "half",
+                statement: "S",
+                steps: [
+                  { text: "Un", expected: "5" },
+                  { text: "Deux", expected: "11", given: true },
+                  { text: "Trois", expected: "23" },
+                ],
+              },
+              chainBody.stages[2],
             ],
           },
-          chainBody.stages[2],
-        ],
-      },
+        },
+      ],
     });
-    const id = await atHalf(itemId);
 
-    expect(await t.app.proposeStep(student, id, "11")).toMatchObject({
+    expect(result).toMatchObject({ ok: false, reason: "invalid-document" });
+    expect((result as { problems: string[] }).problems).toEqual([
+      expect.stringContaining("suites-chaine-1: body.stages[1].steps[1].given"),
+    ]);
+  });
+
+  // Six steps in the solo stage: 7, 15, 31, 63, 127, 255.
+  const longChain = {
+    ...chainDraft,
+    ref: "suites-chaine-longue",
+    body: {
+      ...chainBody,
+      stages: [
+        chainBody.stages[0],
+        chainBody.stages[1],
+        {
+          kind: "solo",
+          statement: "$u_0 = 3$ et $u_{n+1} = 2u_n + 1$. Calcule $u_6$.",
+          steps: ["7", "15", "31", "63", "127", "255"].map((expected, index) => ({
+            text: `$u_${index + 1} = ${expected}$`,
+            expected,
+          })),
+        },
+      ],
+    },
+  };
+
+  test("a proposal is checked against the current step, the next two, and the last one: four checks at most", async () => {
+    const id = await atSolo(await approved(longChain));
+    const before = t.mathsChecker.calls.length;
+
+    // 63 and 127 are the fourth and fifth steps: out of reach from the first.
+    expect(await t.app.proposeStep(student, id, "63")).toMatchObject({
       ok: true,
       accepted: false,
-      firstWrongStep: { stage: "half", step: 0 },
+      firstWrongStep: { stage: "solo", step: 0 },
     });
-    // The given step is passed over once the step before it is confirmed.
-    await propose(id, "5");
-    expect((await view(id)).current).toMatchObject({ stage: "half", step: 2 });
+
+    expect(t.mathsChecker.calls.slice(before)).toEqual([
+      { student: "63", expected: "7" },
+      { student: "63", expected: "15" },
+      { student: "63", expected: "31" },
+      { student: "63", expected: "255" },
+    ]);
+  });
+
+  test("the final answer is a shortcut from any step, and the second next step from the current one", async () => {
+    const id = await atSolo(await approved(longChain));
+
+    expect(await t.app.proposeStep(student, id, "31")).toMatchObject({
+      accepted: true,
+      covered: 2,
+      completed: false,
+    });
+    expect(await t.app.proposeStep(student, id, "255")).toMatchObject({
+      accepted: true,
+      covered: 2,
+      completed: true,
+    });
   });
 
   test("a step of an earlier stage or of a later stage is no shortcut", async () => {
@@ -657,7 +711,7 @@ describe("the learning event of a chain", () => {
         wrongProposals: 2,
         durationMs: minutes(4),
         selfGraded: false,
-        assisted: false,
+        assisted: true,
         at: new Date("2027-01-18T08:04:00Z"),
       },
     ]);
@@ -778,6 +832,101 @@ describe("what a completed chain means for the learner model and the schedule", 
     return progress.subjects[0]!.nodes[code]!;
   };
 
+  /** A wrong proposal on the current step. */
+  const miss = async (id: string, text = "1000") => {
+    const result = await t.app.proposeStep(student, id, text);
+    if (!result.ok || result.accepted) throw new Error("Not refused as wrong");
+  };
+
+  test("one wrong proposal on the way makes the chain an assisted correct answer: half the weight", async () => {
+    const id = await atHalf(await approved(chainDraft));
+    await miss(id);
+    await propose(id, "11", "23");
+    await t.app.advanceChain(student, id);
+    await propose(id, "7", "15", "31");
+
+    expect(await events()).toMatchObject([
+      { correct: true, assisted: true, solutionRevealed: false, wrongProposals: 1 },
+    ]);
+    // Half a success on the uniform prior: (1 + 0.5) / (1 + 0.5 + 1).
+    expect((await masteryOf("AN.1.C1")).mastery).toBeCloseTo(0.6, 10);
+  });
+
+  test("two wrong proposals, one in each stage, still make an assisted correct answer", async () => {
+    const id = await atHalf(await approved(chainDraft));
+    await miss(id);
+    await propose(id, "11", "23");
+    await t.app.advanceChain(student, id);
+    await miss(id);
+    await propose(id, "7", "15", "31");
+
+    expect(await events()).toMatchObject([
+      { correct: true, assisted: true, solutionRevealed: false, wrongProposals: 2 },
+    ]);
+    expect((await masteryOf("AN.1.C1")).mastery).toBeCloseTo(0.6, 10);
+  });
+
+  test("three wrong proposals make the chain an incorrect answer: it lowers mastery and comes back like an error", async () => {
+    const chainItem = await approved(chainDraft);
+    const id = await atHalf(chainItem);
+    await miss(id);
+    await propose(id, "11", "23");
+    await t.app.advanceChain(student, id);
+    await miss(id, "1000");
+    await propose(id, "7");
+    await miss(id, "1001");
+    await propose(id, "15", "31");
+
+    expect(await events()).toMatchObject([
+      { correct: false, solutionRevealed: false, wrongProposals: 3 },
+    ]);
+    // One error on the uniform prior: 1 / (1 + 1 + 1).
+    expect((await masteryOf("AN.1.C1")).mastery).toBeCloseTo(1 / 3, 10);
+    // Rated Again, like a wrong answer to a question.
+    const questionId = await approved(mathsDraft);
+    const attempt = await t.app.startAttempt(student, questionId);
+    if (!attempt.ok) throw new Error(attempt.reason);
+    await t.app.stateConfidence(student, attempt.attemptId, 3);
+    await t.app.submitAnswer(student, attempt.attemptId, { text: "3" });
+    expect(await scheduled(chainItem)).toEqual(await scheduled(questionId));
+  });
+
+  test("three wrong proposals and a shown step: the chain is incorrect all the same", async () => {
+    const id = await atSolo(await approved(chainDraft));
+    await miss(id, "1000");
+    await miss(id, "1001");
+    await t.app.revealStep(student, id);
+    await miss(id, "1002");
+    await propose(id, "15", "31");
+
+    expect(await events()).toMatchObject([{ correct: false, wrongProposals: 3 }]);
+    expect((await masteryOf("AN.1.C1")).mastery).toBeCloseTo(1 / 3, 10);
+  });
+
+  test("a chain done again has shown every step already: only its first completion counts in mastery, and each one reschedules", async () => {
+    const chainItem = await approved(chainDraft);
+    for (let day = 0; day < 4; day += 1) {
+      const id = await atSolo(chainItem);
+      await propose(id, "7", "15", "31");
+      t.advance(days(1));
+    }
+
+    expect((await events()).map((event) => [event.correct, event.solutionRevealed])).toEqual([
+      [true, true],
+      [true, true],
+      [true, true],
+      [true, false],
+    ]);
+    // The first completion added 1 to the successes. Each later one adds
+    // nothing and, as any answer does, keeps 0.9 of what came before:
+    // 1 + 0.9^3 = 1.729 against 1, so 1.729 / 2.729. Never above the 2/3
+    // of the first day.
+    const node = await masteryOf("AN.1.C1");
+    expect(node.mastery).toBeCloseTo(1.729 / 2.729, 10);
+    expect(node.state).not.toBe("solid");
+    expect((await scheduled(chainItem)).reps).toBe(4);
+  });
+
   test("a chain completed without a shown step counts as one correct unassisted answer", async () => {
     const id = await atSolo(await approved(chainDraft));
     await propose(id, "31");
@@ -848,7 +997,7 @@ describe("what a completed chain means for the learner model and the schedule", 
     expect(await scheduled(chainItem)).not.toEqual(await scheduled(good));
   });
 
-  test("a completed chain is never listed as a review due, and leaves the Today session to the questions", async () => {
+  test("a completed chain falls due like any item and is listed as a chain; the Today session keeps to the questions", async () => {
     const chainItem = await approved(chainDraft);
     const id = await atSolo(chainItem);
     await propose(id, "31");
@@ -864,9 +1013,18 @@ describe("what a completed chain means for the learner model and the schedule", 
     ).toEqual([[chainItem, true]]);
 
     const due = await t.app.dueItems(student);
-    expect(due.ok && due.items).toEqual([]);
+    expect(due.ok && due.items).toMatchObject([
+      {
+        itemId: chainItem,
+        type: "chain",
+        title: "Calculer les termes d’une suite récurrente",
+        nodes: ["AN.1.C1"],
+      },
+    ]);
     const progress = await t.app.progress(student);
-    expect(progress.ok && progress.reviewsDue).toBe(0);
+    expect(progress.ok && progress.reviewsDue).toBe(1);
+    expect(progress.ok && progress.subjects[0]!.nodes["AN.1.C1"]!.state).toBe("due");
+    expect(progress.ok && progress.subjects[0]!.nodes["AN.1"]!.state).toBe("due");
     // Chains are not part of the Today plan: with nothing else, no session.
     expect(await t.app.startToday(student)).toEqual({ ok: false, reason: "nothing-to-do" });
 
@@ -874,6 +1032,63 @@ describe("what a completed chain means for the learner model and the schedule", 
     expect(await t.app.startToday(student)).toMatchObject({ ok: true });
     const today = await t.app.today(student);
     expect(today.ok && today.session.steps.map((step) => step.itemId)).toEqual([question]);
+  });
+});
+
+describe("before a chain is started", () => {
+  test("the chain is introduced by its title, and nothing is opened by reading it", async () => {
+    const itemId = await approved(chainDraft);
+
+    const intro = await t.app.chainIntro(student, itemId);
+
+    expect(intro).toEqual({
+      ok: true,
+      title: "Calculer les termes d’une suite récurrente",
+      openChainAttemptId: null,
+      completed: false,
+    });
+    expect(await t.app.chains(student, "AN.1")).toMatchObject({
+      chains: [{ itemId, inProgress: false }],
+    });
+  });
+
+  test("the introduction names the chain attempt that is open, and says when the chain was completed before", async () => {
+    const itemId = await approved(chainDraft);
+    const id = await atSolo(itemId);
+
+    expect(await t.app.chainIntro(student, itemId)).toMatchObject({
+      openChainAttemptId: id,
+      completed: false,
+    });
+    await propose(id, "31");
+    expect(await t.app.chainIntro(student, itemId)).toMatchObject({
+      openChainAttemptId: null,
+      completed: true,
+    });
+  });
+
+  test("the introduction goes through the gate, like a start", async () => {
+    const pending = await imported({ ...chainDraft, ref: "en-attente" });
+    const question = await approved(mathsDraft);
+    await approved({ ...mathsDraft, ref: "prerequis", nodes: ["AN.1.C2"] });
+    const locked = await approved({ ...chainDraft, ref: "verrou", nodes: ["AN.2.C1"] });
+    const newcomer = await signIn(t, "nouveau@example.test");
+
+    expect(await t.app.chainIntro(student, pending)).toEqual({ ok: false, reason: "not-found" });
+    expect(await t.app.chainIntro(student, "nope")).toEqual({ ok: false, reason: "not-found" });
+    expect(await t.app.chainIntro(student, question)).toEqual({
+      ok: false,
+      reason: "not-a-chain",
+    });
+    expect(await t.app.chainIntro(student, locked)).toEqual({ ok: false, reason: "locked" });
+    expect(await t.app.chainIntro(undefined, locked)).toEqual({
+      ok: false,
+      reason: "not-signed-in",
+    });
+    expect(await t.app.chainIntro(newcomer, locked)).toEqual({
+      ok: false,
+      reason: "not-active",
+    });
   });
 });
 

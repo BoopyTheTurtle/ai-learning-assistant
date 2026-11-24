@@ -338,6 +338,7 @@ describe("import", () => {
     ["chain", "body.stages[1].steps", { title: "T", stages: [bodies.chain.stages[0], { kind: "half", statement: "S", steps: [{ text: "Une", given: true }, { text: "Deux", given: true }] }, bodies.chain.stages[2]] }],
     ["chain", "body.stages[1].steps[1].expected", { title: "T", stages: [bodies.chain.stages[0], { kind: "half", statement: "S", steps: [{ text: "Une", given: true }, { text: "Deux" }] }, bodies.chain.stages[2]] }],
     ["chain", "body.stages[2].steps[0].expected", { title: "T", stages: [bodies.chain.stages[0], bodies.chain.stages[1], { kind: "solo", statement: "S", steps: [{ text: "Une" }, { text: "Deux", expected: "2" }] }] }],
+    ["chain", "body.stages[1].steps[1].given", { title: "T", stages: [bodies.chain.stages[0], { kind: "half", statement: "S", steps: [{ text: "Une", expected: "1" }, { text: "Deux", expected: "2", given: true }] }, bodies.chain.stages[2]] }],
     ["exam-task", "body.durationMinutes", { ...bodies["exam-task"], durationMinutes: 0 }],
     ["exam-task", "body.durationMinutes", { ...bodies["exam-task"], durationMinutes: "40" }],
     ["exam-task", "body.grid", { ...bodies["exam-task"], grid: [] }],

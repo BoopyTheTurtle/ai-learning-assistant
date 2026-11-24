@@ -259,6 +259,18 @@ function checkBody(type: ItemType, value: unknown, problems: string[]): ItemBody
             ...(given === true ? { given } : {}),
           };
         });
+        // The steps shown come first: a given step after one to find would
+        // give that one away.
+        if (STAGES[index] === "half") {
+          const firstToFind = steps.findIndex((step) => !step.given);
+          steps.forEach((step, stepIndex) => {
+            if (step.given && firstToFind >= 0 && stepIndex > firstToFind) {
+              problems.push(
+                `${where}.steps[${stepIndex}].given: a given step must come before every step left to complete.`,
+              );
+            }
+          });
+        }
         // The half-worked stage shows some steps and asks for the others.
         const shown = steps.filter((step) => step.given).length;
         if (

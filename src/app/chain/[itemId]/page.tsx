@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import type { ChainStep, ChainView } from "../../../server/app.ts";
 import { getApp } from "../../../server/runtime.ts";
-import { advanceChain } from "../../actions.ts";
+import { advanceChain, startChain } from "../../actions.ts";
 import { FlagForm } from "../../flag/flag-form.tsx";
 import { FocusOnArrival } from "../../focus.tsx";
 import { Maths } from "../../maths.tsx";
@@ -90,20 +90,47 @@ export default async function Chain({
   const here = `/chain/${encodeURIComponent(itemId)}`;
 
   if (!query.attempt) {
-    const started = await getApp().startChain(session, itemId);
-    if (started.ok) {
-      redirect(`${here}?attempt=${encodeURIComponent(started.chainAttemptId)}`);
+    // Reading the page opens nothing: starting a chain is the student's act.
+    const intro = await getApp().chainIntro(session, itemId);
+    if (!intro.ok) {
+      if (intro.reason === "not-signed-in") redirect("/sign-in");
+      if (intro.reason === "not-active") redirect("/");
+      if (intro.reason !== "locked") notFound();
+      return (
+        <>
+          <h1>Exemple guidé</h1>
+          <p>
+            Cette partie est verrouillée : elle s&apos;ouvre quand ce qu&apos;il faut
+            maîtriser d&apos;abord est solide. Le programme indique quoi.
+          </p>
+          <p>
+            <Link href="/programme">Retour au programme</Link>
+          </p>
+        </>
+      );
     }
-    if (started.reason === "not-signed-in") redirect("/sign-in");
-    if (started.reason === "not-active") redirect("/");
-    if (started.reason !== "locked") notFound();
+    if (intro.openChainAttemptId) {
+      redirect(`${here}?attempt=${encodeURIComponent(intro.openChainAttemptId)}`);
+    }
     return (
       <>
-        <h1>Exemple guidé</h1>
+        <h1>
+          <Maths text={intro.title} />
+        </h1>
         <p>
-          Cette partie est verrouillée : elle s&apos;ouvre quand ce qu&apos;il faut
-          maîtriser d&apos;abord est solide. Le programme indique quoi.
+          Un exemple guidé en trois parties : un exemple résolu, un exemple à compléter,
+          puis un exercice en autonomie.
         </p>
+        {intro.completed && (
+          <p>
+            Tu as déjà terminé cette chaîne. La refaire entretient ta mémoire, mais ne
+            compte plus dans ta maîtrise : tu en as déjà vu toutes les étapes.
+          </p>
+        )}
+        <form action={startChain}>
+          <input type="hidden" name="item" value={itemId} />
+          <button type="submit">{intro.completed ? "Recommencer" : "Commencer"}</button>
+        </form>
         <p>
           <Link href="/programme">Retour au programme</Link>
         </p>
@@ -153,9 +180,13 @@ export default async function Chain({
         <section role="status" aria-labelledby="chain-done-title" id="chain-done" tabIndex={-1} className="feedback">
           <h2 id="chain-done-title">Chaîne terminée</h2>
           <p>
-            {chain.solutionRevealed
-              ? "Tu es allé au bout, avec une étape affichée : cette chaîne ne compte pas dans ta maîtrise. Refais-la dans quelques jours sans aide."
-              : "Tu as mené l'exercice en autonomie jusqu'au bout : c'est enregistré dans ta progression."}
+            {chain.wrongProposals >= 3
+              ? "Tu es allé au bout, mais avec trois propositions fausses ou plus : la chaîne compte comme une erreur et reviendra bientôt."
+              : chain.solutionRevealed
+                ? "Tu es allé au bout en ayant vu la solution d'une étape : cette chaîne ne compte pas dans ta maîtrise."
+                : chain.wrongProposals > 0
+                  ? "Tu es allé au bout avec une ou deux propositions fausses : la chaîne compte comme une réussite avec aide."
+                  : "Tu as mené l'exercice en autonomie jusqu'au bout, sans erreur : c'est enregistré dans ta progression."}
           </p>
           <p>
             <Link href={here} prefetch={false}>

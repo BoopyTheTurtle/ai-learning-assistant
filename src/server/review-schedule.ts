@@ -1,5 +1,5 @@
 import type { Sql, TransactionSql } from "postgres";
-import type { ItemType } from "./app.ts";
+import type { ItemBody, ItemType } from "./app.ts";
 import { ANSWERED_TYPES, servedVersions } from "./content.ts";
 import { examsOfSession } from "./exam-spec.ts";
 import {
@@ -192,6 +192,8 @@ export async function dueAmong(
 export type DueRow = {
   itemId: string;
   type: ItemType;
+  /** The title of a worked-example chain. */
+  title?: string;
   dueAt: Date;
   /** The nodes it is tagged to in the programme versions looked at. */
   nodes: { id: string; code: string; programmeId: string }[];
@@ -200,7 +202,8 @@ export type DueRow = {
 /**
  * The student's items due at `now` among those the serving gate would give
  * them from the programme versions: approved, in circulation, pool open, and
- * of a type answered here. Oldest due first. Locks are not looked at.
+ * a question answered here or a worked-example chain. Oldest due first.
+ * Locks are not looked at.
  */
 export async function dueServed(
   sql: Sql,
@@ -219,8 +222,8 @@ export async function dueServed(
   const itemIds = due.map((entry) => entry.itemId);
   const served = new Map(
     (await servedVersions(sql, { itemIds, versions: versionIds }))
-      .filter((row) => ANSWERED_TYPES.includes(row.type))
-      .map((row) => [row.item_id, row.type]),
+      .filter((row) => ANSWERED_TYPES.includes(row.type) || row.type === "chain")
+      .map((row) => [row.item_id, row]),
   );
   const kept = due.filter((entry) => served.has(entry.itemId));
   if (kept.length === 0) return [];
@@ -236,7 +239,14 @@ export async function dueServed(
   `;
   return kept.map((entry) => ({
     itemId: entry.itemId,
-    type: served.get(entry.itemId)!,
+    type: served.get(entry.itemId)!.type,
+    ...(served.get(entry.itemId)!.type === "chain"
+      ? {
+          title: (
+            served.get(entry.itemId)!.body as Extract<ItemBody, { stages: unknown }>
+          ).title,
+        }
+      : {}),
     dueAt: entry.dueAt,
     nodes: tags
       .filter((tag) => tag.item_id === entry.itemId)

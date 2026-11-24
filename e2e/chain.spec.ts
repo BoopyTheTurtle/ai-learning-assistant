@@ -150,6 +150,13 @@ test("a student works through a chain: the worked example, the half-worked one w
   await expect(studentPage.getByText("Pas encore commencée")).toBeVisible();
   await noOverflow(studentPage);
   await studentPage.getByRole("link", { name: `Commencer : ${title}` }).click();
+  // Opening the page starts nothing: the student starts the chain.
+  await expect(studentPage.getByRole("heading", { level: 1 })).toHaveText(title);
+  await expect(studentPage.locator(".chain-stage")).toHaveCount(0);
+  await studentPage.goto("/chains/SR.1");
+  await expect(studentPage.getByText("Pas encore commencée")).toBeVisible();
+  await studentPage.getByRole("link", { name: `Commencer : ${title}` }).click();
+  await studentPage.getByRole("button", { name: "Commencer" }).click();
 
   // Part 1: the worked example, whole, with its formulas rendered.
   const heading = studentPage.getByRole("heading", { level: 1 });
@@ -242,7 +249,13 @@ test("a student works through a chain: the worked example, the half-worked one w
   await check.click();
   const done = studentPage.getByRole("status");
   await expect(done.getByRole("heading")).toHaveText("Chaîne terminée");
-  await expect(done).toContainText("ne compte pas dans ta maîtrise");
+  // One wrong proposal in the half-worked example and two here: three.
+  await expect(done).toContainText("la chaîne compte comme une erreur");
+  // Done again, it is announced as practice only.
+  await done.getByRole("link", { name: "Refaire cette chaîne" }).click();
+  await expect(studentPage.getByText("Tu as déjà terminé cette chaîne.")).toBeVisible();
+  await expect(studentPage.getByRole("button", { name: "Recommencer" })).toBeVisible();
+  await studentPage.goBack();
   await expect(solo.locator("li")).toHaveText([
     /Étape affichée après deux essais/,
     /Étape couverte par ton raccourci/,

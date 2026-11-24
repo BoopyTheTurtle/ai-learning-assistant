@@ -9,6 +9,7 @@ import type {
   SubjectProgress,
 } from "../../server/app.ts";
 import { getApp } from "../../server/runtime.ts";
+import { plainText } from "../maths-parts.ts";
 import { Maths } from "../maths.tsx";
 import { typeLabels } from "../review/programmes/labels.ts";
 import { readSessionToken } from "../session.ts";
@@ -204,7 +205,7 @@ function Branch({ node, context }: { node: ProgrammeNode; context: Context }) {
           <p>
             <Link
               href={`/practice/${encodeURIComponent(node.code)}`}
-              aria-label={`S'entraîner : ${node.wording}`}
+              aria-label={`S'entraîner : ${plainText(node.wording)}`}
               prefetch={false}
             >
               S&apos;entraîner
@@ -215,7 +216,7 @@ function Branch({ node, context }: { node: ProgrammeNode; context: Context }) {
         <p>
           <Link
             href={`/chains/${encodeURIComponent(node.code)}`}
-            aria-label={`Exemples guidés : ${node.wording}`}
+            aria-label={`Exemples guidés : ${plainText(node.wording)}`}
           >
             Exemples guidés
           </Link>
