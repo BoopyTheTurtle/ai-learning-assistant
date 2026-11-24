@@ -592,6 +592,10 @@ export function practiceOperations({
     async attempt(sessionToken, attemptId) {
       const student = await studentFor(sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
+      // An attempt shows a revealed answer or a correction: none during a checkpoint.
+      if (await openCheckpointOf(sql, clock, student.id)) {
+        return { ok: false, reason: "checkpoint-open" };
+      }
       const attempt = await liveAttempt(student, attemptId);
       if (!attempt) return { ok: false, reason: "not-found" };
       return { ok: true, attempt: attemptViewOf(attempt, student.id) };
@@ -622,12 +626,6 @@ export function practiceOperations({
         from learning_event event
         join content_item_version version on version.id = event.item_version_id
         where event.account_id = ${student.id}
-          and not exists (
-            select 1 from checkpoint_item question
-            join checkpoint on checkpoint.id = question.checkpoint_id
-            where question.id = event.checkpoint_item_id
-              and checkpoint.closed_at is null
-          )
         order by event.created_at desc, event.seq desc
       `;
       return {

@@ -4,6 +4,8 @@ import type { ProposeStepResult } from "../../server/app.ts";
 export type ProposalRefusal = Extract<ProposeStepResult, { ok: false }>["reason"];
 
 export const proposalErrors: Partial<Record<ProposalRefusal, string>> = {
+  "checkpoint-open":
+    "Ton test de la semaine est en cours : les exemples guidés rouvrent dès qu'il sera terminé.",
   "invalid-answer": "Cette proposition n'est pas valide. Vérifie ta saisie, puis réessaie.",
   "unparseable-answer":
     "Je n'arrive pas à lire cette expression. Vérifie les parenthèses et les signes, puis réessaie. Ta saisie est conservée.",

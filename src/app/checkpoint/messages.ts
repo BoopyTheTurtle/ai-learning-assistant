@@ -42,3 +42,10 @@ export function pointsOf(gain: number): string {
   const points = `${frenchNumber(Math.abs(gain))} ${Math.abs(gain) < 2 ? "point" : "points"}`;
   return gain > 0 ? `en hausse de ${points}` : `en baisse de ${points}`;
 }
+
+/**
+ * The position a form field names: a whole number written in digits. NaN
+ * for anything else, a missing field included, so that it names no question.
+ */
+export const positionFrom = (value: unknown): number =>
+  typeof value === "string" && /^\d{1,3}$/.test(value) ? Number(value) : Number.NaN;

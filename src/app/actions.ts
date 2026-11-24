@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { getApp } from "../server/runtime.ts";
 import type { ProposalState } from "./chain/messages.ts";
-import type { CheckpointMathsState } from "./checkpoint/messages.ts";
+import { positionFrom, type CheckpointMathsState } from "./checkpoint/messages.ts";
 import type { FlagState } from "./flag/messages.ts";
 import { writeProblems } from "./flash.ts";
 import type { MathsAnswerState } from "./practice/messages.ts";
@@ -599,7 +599,7 @@ export async function answerCheckpoint(form: FormData): Promise<void> {
   const key = form.get("key");
   const result = await getApp().answerCheckpointItem(
     await readSessionToken(),
-    Number(form.get("position")),
+    positionFrom(form.get("position")),
     key !== null ? { key: String(key) } : { text: String(form.get("text") ?? "") },
   );
   if (result.ok) {
@@ -627,7 +627,7 @@ export async function answerCheckpointMaths(
 ): Promise<CheckpointMathsState> {
   const result = await getApp().answerCheckpointItem(
     await readSessionToken(),
-    Number(form.get("position")),
+    positionFrom(form.get("position")),
     { text: String(form.get("text") ?? "") },
   );
   if (result.ok) {

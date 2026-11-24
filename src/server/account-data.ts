@@ -104,8 +104,8 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
       // Deleted between the two reads.
       if (!row) return { ok: false, reason: "not-signed-in" };
 
-      // The answers of a checkpoint still open are left out: they would
-      // say which were right before it is over.
+      // A checkpoint still open has no event yet: they are written when
+      // it closes.
       const events = await sql<
         {
           created_at: Date;
@@ -130,12 +130,6 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
         from learning_event event
         join content_item_version version on version.id = event.item_version_id
         where event.account_id = ${id}
-          and not exists (
-            select 1 from checkpoint_item question
-            join checkpoint on checkpoint.id = question.checkpoint_id
-            where question.id = event.checkpoint_item_id
-              and checkpoint.closed_at is null
-          )
         order by event.created_at, event.seq
       `;
       const errors = await sql<
@@ -147,12 +141,6 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
         join learning_event event on event.id = entry.event_id
         join content_item_version version on version.id = event.item_version_id
         where entry.account_id = ${id}
-          and not exists (
-            select 1 from checkpoint_item question
-            join checkpoint on checkpoint.id = question.checkpoint_id
-            where question.id = event.checkpoint_item_id
-              and checkpoint.closed_at is null
-          )
         order by event.created_at, event.seq
       `;
       const sessions = await sql<

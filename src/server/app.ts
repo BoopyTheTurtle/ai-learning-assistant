@@ -66,8 +66,8 @@ export type App = {
    * stored, the checkpoints, the flags sent, and the rest. Any signed-in
    * account may ask, whatever its status. It holds nothing of another
    * account and no answer key: of each item, only the question the student
-   * was shown and what they answered. The answers of a checkpoint still
-   * open are left out.
+   * was shown and what they answered. A checkpoint still open has no
+   * learning event yet.
    */
   exportMyData(
     sessionToken: string | undefined,
@@ -365,18 +365,21 @@ export type App = {
     attemptId: string,
     answer: unknown,
   ): Promise<SubmitAnswerResult>;
-  /** One of the caller's own attempts, as far as it has gone. */
+  /**
+   * One of the caller's own attempts, as far as it has gone. Refused while
+   * a checkpoint is open: it may show an answer or a correction.
+   */
   attempt(
     sessionToken: string | undefined,
     attemptId: string,
   ): Promise<
     | { ok: true; attempt: AttemptView }
     | StudentRefusal
-    | { ok: false; reason: "not-found" }
+    | { ok: false; reason: "not-found" | "checkpoint-open" }
   >;
   /**
-   * The caller's own learning events, newest first. Those of a checkpoint
-   * still open are left out: they would say which answers were right.
+   * The caller's own learning events, newest first. A checkpoint's are
+   * written when it closes.
    */
   myLearningEvents(
     sessionToken: string | undefined,
@@ -603,7 +606,7 @@ export type App = {
   ): Promise<
     | { ok: true; chain: ChainView }
     | StudentRefusal
-    | { ok: false; reason: "not-found" }
+    | { ok: false; reason: "not-found" | "checkpoint-open" }
   >;
   /**
    * Leaves the worked stage for the half-worked one, or the half-worked one
@@ -617,7 +620,11 @@ export type App = {
     | StudentRefusal
     | {
         ok: false;
-        reason: "not-found" | "stage-incomplete" | "already-completed";
+        reason:
+          | "not-found"
+          | "stage-incomplete"
+          | "already-completed"
+          | "checkpoint-open";
       }
   >;
   /**
@@ -750,7 +757,8 @@ export type App = {
   ): Promise<
     | { ok: true; session: TodaySession }
     | StudentRefusal
-    | { ok: false; reason: "no-session" }
+    /** `checkpoint-open`: the session is not read while a checkpoint is open. */
+    | { ok: false; reason: "no-session" | "checkpoint-open" }
     | { ok: false; reason: "finished-today"; summary: PastSession }
   >;
   /**
@@ -1052,9 +1060,9 @@ export type App = {
    * those answered longest ago. It stays open 45 minutes at most.
    *
    * While it is open the tutor answers nothing, no conversation is read,
-   * and no solution is shown: `askTutor`, `tutorConversation`,
-   * `revealStep`, `stateConfidence`, and `submitAnswer` refuse with
-   * `checkpoint-open`.
+   * and no solution is shown: `askTutor`, `tutorConversation`, every
+   * chain operation, `stateConfidence`, `submitAnswer`, `attempt`,
+   * `today`, and `checkpointResult` refuse with `checkpoint-open`.
    */
   startCheckpoint(sessionToken: string | undefined): Promise<StartCheckpointResult>;
   /**
@@ -1071,11 +1079,12 @@ export type App = {
   >;
   /**
    * Grades the answer to one question of the open checkpoint, named by its
-   * position, and records one learning event, unassisted. Nothing of the
-   * verdict is returned. The shape of the answer follows the item, as for
-   * `submitAnswer`. When the maths checker gives no verdict, nothing is
-   * recorded and the question can be answered again. The last answer closes
-   * the checkpoint.
+   * position. Nothing of the verdict is returned, and nothing else moves:
+   * the learning events, unassisted and dated at each answer, the error
+   * entries, and the review dates are written when the checkpoint closes.
+   * The shape of the answer follows the item, as for `submitAnswer`. When
+   * the maths checker gives no verdict, nothing is recorded and the
+   * question can be answered again. The last answer closes the checkpoint.
    */
   answerCheckpointItem(
     sessionToken: string | undefined,
@@ -1083,8 +1092,9 @@ export type App = {
     answer: unknown,
   ): Promise<AnswerCheckpointResult>;
   /**
-   * Closes the open checkpoint as it stands. A question left unanswered
-   * counts as wrong in the score and writes no learning event.
+   * Closes the open checkpoint as it stands and records what its answers
+   * count for. A question left unanswered counts as wrong in the score and
+   * writes no learning event.
    */
   finishCheckpoint(
     sessionToken: string | undefined,
@@ -1103,7 +1113,8 @@ export type App = {
   ): Promise<
     | { ok: true; result: CheckpointCorrections }
     | StudentRefusal
-    | { ok: false; reason: "not-found" }
+    /** `checkpoint-open`: no correction is read while another is open. */
+    | { ok: false; reason: "not-found" | "checkpoint-open" }
   >;
   /**
    * Admin only. The checkpoint gain of every student with at least two
@@ -1819,7 +1830,9 @@ export type StartChainResult =
         | "not-found"
         | "not-a-chain"
         /** Every node the item is tagged to waits on a prerequisite. */
-        | "locked";
+        | "locked"
+        /** A checkpoint is open: the chains are closed until it is over. */
+        | "checkpoint-open";
     };
 
 /**
@@ -1917,7 +1930,9 @@ export type ProposeStepResult =
         /** The maths checker gave no verdict: try again later. */
         | "checker-unavailable"
         /** The chain moved on meanwhile: read it again. */
-        | "out-of-date";
+        | "out-of-date"
+        /** A checkpoint is open: the chains are closed until it is over. */
+        | "checkpoint-open";
     };
 
 export type RevealStepResult =

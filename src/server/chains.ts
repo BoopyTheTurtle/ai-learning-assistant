@@ -513,6 +513,10 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
     async chainIntro(sessionToken, itemId) {
       const student = await studentFor(sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
+      // A chain shows worked solutions: it is closed during a checkpoint.
+      if (await openCheckpointOf(sql, clock, student.id)) {
+        return { ok: false, reason: "checkpoint-open" };
+      }
       if (typeof itemId !== "string" || !isUuid(itemId)) {
         return { ok: false, reason: "not-found" };
       }
@@ -539,6 +543,10 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
     async startChain(sessionToken, itemId) {
       const student = await studentFor(sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
+      // A chain shows worked solutions: it is closed during a checkpoint.
+      if (await openCheckpointOf(sql, clock, student.id)) {
+        return { ok: false, reason: "checkpoint-open" };
+      }
       if (typeof itemId !== "string" || !isUuid(itemId)) {
         return { ok: false, reason: "not-found" };
       }
@@ -574,6 +582,10 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
     async chain(sessionToken, chainAttemptId) {
       const student = await studentFor(sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
+      // A chain shows worked solutions: it is closed during a checkpoint.
+      if (await openCheckpointOf(sql, clock, student.id)) {
+        return { ok: false, reason: "checkpoint-open" };
+      }
       const row = await liveChain(student, chainAttemptId);
       if (!row) return { ok: false, reason: "not-found" };
       return { ok: true, chain: viewOf(row) };
@@ -582,6 +594,10 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
     async advanceChain(sessionToken, chainAttemptId) {
       const student = await studentFor(sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
+      // A chain shows worked solutions: it is closed during a checkpoint.
+      if (await openCheckpointOf(sql, clock, student.id)) {
+        return { ok: false, reason: "checkpoint-open" };
+      }
       const row = await liveChain(student, chainAttemptId);
       if (!row) return { ok: false, reason: "not-found" };
       if (row.completed_at !== null) return { ok: false, reason: "already-completed" };
@@ -605,6 +621,10 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
     async proposeStep(sessionToken, chainAttemptId, text) {
       const student = await studentFor(sessionToken);
       if (typeof student === "string") return { ok: false, reason: student };
+      // A chain shows worked solutions: it is closed during a checkpoint.
+      if (await openCheckpointOf(sql, clock, student.id)) {
+        return { ok: false, reason: "checkpoint-open" };
+      }
       const row = await liveChain(student, chainAttemptId);
       if (!row) return { ok: false, reason: "not-found" };
       const cursor = cursorOf(row);

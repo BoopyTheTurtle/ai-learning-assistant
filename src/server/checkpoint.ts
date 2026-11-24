@@ -15,11 +15,9 @@ import {
   type OpenCheckpoint,
 } from "./checkpoint-gate.ts";
 import { practiceItemOf, servedVersions, type ServedRow } from "./content.ts";
-import { recordError } from "./errors.ts";
 import { lockedItems } from "./learner.ts";
 import { answerInputOf, gradeAnswer, solutionOf } from "./practice.ts";
 import { isUuid, versionsFollowed } from "./programme.ts";
-import { reschedule } from "./review-schedule.ts";
 import { staffFor } from "./roles.ts";
 import { parisWeek } from "./usage.ts";
 
@@ -214,18 +212,39 @@ export function checkpointOperations({
   };
 
   /**
-   * Leaves a question out for good, then closes the checkpoint when it was
-   * the last one waiting.
+   * Through the gate again, at each read of an open checkpoint: a question
+   * still waiting whose item is withdrawn, in a closed pool, or of a
+   * programme the student no longer follows is left out for good. It is no
+   * longer asked and does not count. When none is left waiting the
+   * checkpoint closes: true then.
    */
-  const drop = async (open: OpenCheckpoint, questionId: string) => {
+  const dropUnserved = async (student: Student, open: OpenCheckpoint): Promise<boolean> => {
+    const waiting = await sql<{ id: string; item_id: string }[]>`
+      select id, item_id from checkpoint_item
+      where checkpoint_id = ${open.id} and answered_at is null and not dropped
+    `;
+    const served = new Set(
+      (
+        await servedVersions(sql, {
+          itemIds: waiting.map((question) => question.item_id),
+          versions: await followedBy(student),
+        })
+      ).map((row) => row.item_id),
+    );
+    const gone = waiting.filter((question) => !served.has(question.item_id));
+    if (gone.length === 0 && waiting.length > 0) return false;
     const now = clock.now();
-    await sql.begin(async (tx) => {
-      if (!(await locked(tx, open, now))) return;
-      await tx`
-        update checkpoint_item set dropped = true
-        where id = ${questionId} and answered_at is null
-      `;
-      if ((await remainingIn(tx, open.id)) === 0) await closeCheckpoint(tx, open.id, now);
+    return sql.begin(async (tx) => {
+      if (!(await locked(tx, open, now))) return false;
+      if (gone.length > 0) {
+        await tx`
+          update checkpoint_item set dropped = true
+          where id in ${tx(gone.map((question) => question.id))}
+            and answered_at is null
+        `;
+      }
+      if ((await remainingIn(tx, open.id)) > 0) return false;
+      return closeCheckpoint(tx, open.id, now);
     });
   };
 
@@ -313,7 +332,7 @@ export function checkpointOperations({
       if (typeof student === "string") return { ok: false, reason: student };
       const open = await openCheckpointOf(sql, clock, student.id);
       if (!open) return { ok: false, reason: "no-checkpoint" };
-      await dropWithdrawn(sql, open.id);
+      if (await dropUnserved(student, open)) return { ok: false, reason: "no-checkpoint" };
       const questions = (await questionsOf(open.id)).filter((row) => !row.dropped);
       return {
         ok: true,
@@ -341,101 +360,44 @@ export function checkpointOperations({
       if (typeof position !== "number" || !Number.isInteger(position) || position < 0) {
         return { ok: false, reason: "not-found" };
       }
+      // The version drawn stays the one graded, whatever was approved since.
+      if (await dropUnserved(student, open)) return { ok: false, reason: "no-checkpoint" };
       const question = (await questionsOf(open.id)).find((row) => row.position === position);
       if (!question || question.dropped) return { ok: false, reason: "not-found" };
       if (question.answered_at !== null) return { ok: false, reason: "already-answered" };
-      // Through the gate again, like every step of an attempt: an item that
-      // is withdrawn, in a closed pool, or of a programme the student no
-      // longer follows is not answered. The version drawn stays the one
-      // graded.
-      const [served] = await servedVersions(sql, {
-        itemId: question.item_id,
-        versions: await followedBy(student),
-      });
-      if (!served) {
-        await drop(open, question.question_id);
-        return { ok: false, reason: "not-found" };
-      }
       const graded = await gradeAnswer(mathsChecker, question, student.id, answer);
       if (typeof graded === "string") return { ok: false, reason: graded };
       const now = clock.now();
-      // The question closes and its event is written together or not at all.
-      const result = await sql.begin(
-        async (tx): Promise<AnswerCheckpointResult | "withdrawn"> => {
-          const checkpoint = await locked(tx, open, now);
-          if (!checkpoint) return { ok: false, reason: "no-checkpoint" };
-          // Held against a withdrawal slipping in before the event.
-          const [inCirculation] = await tx`
-            select 1 from content_item
-            where id = ${question.item_id} and withdrawn_at is null
-            for share
-          `;
-          if (!inCirculation) return "withdrawn";
-          // Conditional: of two answers sent at once, one is recorded.
-          const [claimed] = await tx<{ id: string }[]>`
-            update checkpoint_item
-            set answer = ${tx.json(graded.answer)}, correct = ${graded.correct},
-              answered_at = ${now}
-            where id = ${question.question_id} and answered_at is null
-              and not dropped
-            returning id
-          `;
-          if (!claimed) return { ok: false, reason: "already-answered" };
-          // The time on a question runs from the answer before it.
-          const [previous] = await tx<{ at: Date | null }[]>`
-            select max(answered_at) as at from checkpoint_item
-            where checkpoint_id = ${open.id} and id <> ${question.question_id}
-          `;
-          const since = previous?.at ?? open.started_at;
-          const duration = Math.min(
-            Math.max(now.getTime() - since.getTime(), 0),
-            2_147_483_647,
-          );
-          // No help can have been given: the event is unassisted.
-          const [event] = await tx<{ id: string }[]>`
-            insert into learning_event (account_id, item_id, item_version_id,
-              checkpoint_item_id, kind, correct, confidence, duration_ms,
-              self_graded, answer, hint_level, solution_revealed, assisted,
-              created_at)
-            values (${student.id}, ${question.item_id}, ${question.id},
-              ${question.question_id}, 'checkpoint', ${graded.correct}, null,
-              ${duration}, false, ${tx.json(graded.answer)}, 0, false, false,
-              ${now})
-            returning id
-          `;
-          if (!graded.correct) {
-            await recordError(tx, {
-              eventId: event!.id,
-              accountId: student.id,
-              itemType: question.type,
-              answerInput: answerInputOf(question)!,
-              durationMs: duration,
-              at: now,
-            });
-          }
-          await reschedule(tx, {
-            accountId: student.id,
-            itemId: question.item_id,
-            graded: {
-              correct: graded.correct,
-              confidence: null,
-              hintLevel: 0,
-              assisted: false,
-              solutionRevealed: false,
-            },
-            at: now,
-          });
-          await dropWithdrawn(tx, open.id);
-          const remaining = await remainingIn(tx, open.id);
-          if (remaining === 0) await closeCheckpoint(tx, open.id, now);
-          return { ok: true, checkpointId: open.id, remaining, finished: remaining === 0 };
-        },
-      );
-      if (result === "withdrawn") {
-        await drop(open, question.question_id);
-        return { ok: false, reason: "not-found" };
-      }
-      return result;
+      // Only the answer and its verdict are kept on the question. What it
+      // counts for is written when the checkpoint closes: see
+      // `closeCheckpoint`.
+      return sql.begin(async (tx): Promise<AnswerCheckpointResult> => {
+        const checkpoint = await locked(tx, open, now);
+        if (!checkpoint) return { ok: false, reason: "no-checkpoint" };
+        // Held against a withdrawal slipping in before the answer is kept.
+        const [inCirculation] = await tx`
+          select 1 from content_item
+          where id = ${question.item_id} and withdrawn_at is null
+          for share
+        `;
+        const [claimed] = inCirculation
+          ? // Conditional: of two answers sent at once, one is recorded.
+            await tx<{ id: string }[]>`
+              update checkpoint_item
+              set answer = ${tx.json(graded.answer)}, correct = ${graded.correct},
+                answered_at = ${now}
+              where id = ${question.question_id} and answered_at is null
+                and not dropped
+              returning id
+            `
+          : [];
+        await dropWithdrawn(tx, open.id);
+        const remaining = await remainingIn(tx, open.id);
+        if (remaining === 0) await closeCheckpoint(tx, open.id, now);
+        if (!inCirculation) return { ok: false, reason: "not-found" };
+        if (!claimed) return { ok: false, reason: "already-answered" };
+        return { ok: true, checkpointId: open.id, remaining, finished: remaining === 0 };
+      });
     },
 
     async finishCheckpoint(sessionToken) {
@@ -460,8 +422,11 @@ export function checkpointOperations({
       if (typeof checkpointId !== "string" || !isUuid(checkpointId)) {
         return { ok: false, reason: "not-found" };
       }
-      // One past its limit is closed before it is looked for.
-      await openCheckpointOf(sql, clock, student.id);
+      // The corrections of an earlier checkpoint may bear on the questions
+      // of the one that is open.
+      if (await openCheckpointOf(sql, clock, student.id)) {
+        return { ok: false, reason: "checkpoint-open" };
+      }
       const [row] = await sql<ScoreRow[]>`
         select id, week::text as week, started_at, closed_at, correct_count,
           item_count

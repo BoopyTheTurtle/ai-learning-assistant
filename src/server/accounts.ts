@@ -7,6 +7,7 @@ import type {
   StudentRefusal,
 } from "./app.ts";
 import type { Option, Speciality } from "./catalogue.ts";
+import { settleCheckpoint } from "./checkpoint-gate.ts";
 import type { Clock } from "./ports.ts";
 import { hashOf } from "./tokens.ts";
 
@@ -104,6 +105,8 @@ export async function accountForSession(
       where id = ${row.id} and last_active_at < ${now}
     `;
   }
+  // A checkpoint past its time limit is closed before anything is read.
+  if (row.role === "student") await settleCheckpoint(sql, row.id, now);
   return {
     id: row.id,
     email: row.email,

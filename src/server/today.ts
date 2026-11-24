@@ -1,5 +1,6 @@
 import type { Sql, TransactionSql } from "postgres";
 import { accountForSession } from "./accounts.ts";
+import { openCheckpointOf } from "./checkpoint-gate.ts";
 import type {
   App,
   AppDeps,
@@ -974,6 +975,11 @@ export function todayOperations({ sql, clock }: AppDeps): TodayOperations {
     async today(sessionToken, options) {
       const context = await contextFor(sessionToken);
       if (typeof context === "string") return { ok: false, reason: context };
+      // The session shows revealed answers and corrections: none of it is
+      // read while a checkpoint is open.
+      if (await openCheckpointOf(sql, clock, context.student.id)) {
+        return { ok: false, reason: "checkpoint-open" };
+      }
       const live = await liveSession(context);
       if (!live) {
         const summary = endedToday(context);

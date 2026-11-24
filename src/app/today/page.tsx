@@ -110,6 +110,22 @@ export default async function Today({ searchParams }: { searchParams: Promise<Qu
     if (found.reason === "not-signed-in") redirect("/sign-in");
     if (found.reason === "not-active") redirect("/");
     if (found.reason === "finished-today") return <Summary summary={found.summary} />;
+    if (found.reason === "checkpoint-open") {
+      return (
+        <>
+          <h1>{heading}</h1>
+          <p role="status">
+            Ton test de la semaine est en cours : ta séance reprendra là où tu l&apos;as
+            laissée dès qu&apos;il sera terminé.
+          </p>
+          <p>
+            <Link href="/checkpoint" prefetch={false}>
+              Reprendre mon test de la semaine
+            </Link>
+          </p>
+        </>
+      );
+    }
     // No session yet: starting one is the student's own act, never a visit's.
     const message = query.error ? startErrors[query.error as StartRefusal] : undefined;
     return (

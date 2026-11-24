@@ -77,6 +77,24 @@ function Stage({
   );
 }
 
+/** What the chain pages show while a checkpoint is open. */
+function ClosedForCheckpoint() {
+  return (
+    <>
+      <h1>Exemple guidé</h1>
+      <p role="status">
+        Ton test de la semaine est en cours : les exemples guidés montrent des solutions,
+        ils rouvrent dès qu&apos;il sera terminé. Rien n&apos;est perdu de ta progression.
+      </p>
+      <p>
+        <Link href="/checkpoint" prefetch={false}>
+          Reprendre mon test de la semaine
+        </Link>
+      </p>
+    </>
+  );
+}
+
 export default async function Chain({
   params,
   searchParams,
@@ -95,6 +113,7 @@ export default async function Chain({
     if (!intro.ok) {
       if (intro.reason === "not-signed-in") redirect("/sign-in");
       if (intro.reason === "not-active") redirect("/");
+      if (intro.reason === "checkpoint-open") return <ClosedForCheckpoint />;
       if (intro.reason !== "locked") notFound();
       return (
         <>
@@ -141,6 +160,7 @@ export default async function Chain({
   const found = await getApp().chain(session, query.attempt);
   if (!found.ok) {
     if (found.reason === "not-signed-in") redirect("/sign-in");
+    if (found.reason === "checkpoint-open") return <ClosedForCheckpoint />;
     redirect(found.reason === "not-found" ? "/programme" : "/");
   }
   const { chain } = found;

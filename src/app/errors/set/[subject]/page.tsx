@@ -28,6 +28,8 @@ export default async function TargetedSet({
 
   if (query.attempt) {
     const found = await getApp().attempt(session, query.attempt);
+    // During a checkpoint no attempt is shown: the test comes first.
+    if (!found.ok && found.reason === "checkpoint-open") redirect("/checkpoint");
     if (!found.ok) redirect(found.reason === "not-found" ? here : "/");
     return (
       <>

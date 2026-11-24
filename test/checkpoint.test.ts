@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { CheckpointView, PracticeItem } from "../src/server/app.ts";
+import { positionFrom } from "../src/app/checkpoint/messages.ts";
 import { checkpointGain } from "../src/server/checkpoint.ts";
-import { days, minutes } from "./harness.ts";
+import { days, minutes, signIn } from "./harness.ts";
 import { drafts, tutorKit, type TutorKit } from "./tutor-kit.ts";
 
 // The fake clock starts on Monday 18 January 2027 at 09:00 in Paris: the
@@ -283,7 +284,7 @@ describe("while the checkpoint is open", () => {
     // Its result is not readable yet either.
     expect(await k.t.app.checkpointResult(k.student, checkpoint.id)).toEqual({
       ok: false,
-      reason: "not-found",
+      reason: "checkpoint-open",
     });
   });
 
@@ -846,5 +847,309 @@ describe("results across weeks", () => {
       students: [],
       cohortMean: null,
     });
+  });
+});
+
+describe("review fixes: nothing leaks and nothing moves before the end", () => {
+  /** Answers a QCM in practice and returns the graded attempt's id. */
+  async function graded(session: string, itemId: string): Promise<string> {
+    const started = await k.t.app.startAttempt(session, itemId);
+    if (!started.ok) throw new Error(started.reason);
+    await k.t.app.stateConfidence(session, started.attemptId, 3);
+    await k.t.app.submitAnswer(session, started.attemptId, {
+      key: keyOf(started.item, RIGHT),
+    });
+    return started.attemptId;
+  }
+
+  test("a graded attempt, with its correction, is not readable while a checkpoint is open", async () => {
+    const attemptId = await graded(k.student, await k.approved(qcm("c1-01")));
+    await opened(k.student);
+
+    expect(await k.t.app.attempt(k.student, attemptId)).toEqual({
+      ok: false,
+      reason: "checkpoint-open",
+    });
+
+    await k.t.app.finishCheckpoint(k.student);
+    expect(await k.t.app.attempt(k.student, attemptId)).toMatchObject({
+      ok: true,
+      attempt: { result: { correct: true } },
+    });
+  });
+
+  test("the Today session, which shows answers and feedback, is not readable while a checkpoint is open", async () => {
+    const attemptId = await graded(k.student, await k.approved(qcm("c1-01")));
+    await k.approved(drafts.recall);
+    const started = await k.t.app.startToday(k.student);
+    expect(started.ok).toBe(true);
+    await opened(k.student);
+
+    expect(await k.t.app.today(k.student)).toEqual({ ok: false, reason: "checkpoint-open" });
+    expect(await k.t.app.today(k.student, { feedbackFor: attemptId })).toEqual({
+      ok: false,
+      reason: "checkpoint-open",
+    });
+
+    await k.t.app.finishCheckpoint(k.student);
+    expect(await k.t.app.today(k.student)).toMatchObject({ ok: true });
+  });
+
+  test("the corrections of an earlier checkpoint are not readable while a new one is open", async () => {
+    await study(k.student, await k.approved(qcm("c1-01")));
+    const earlier = await take(k.student, 1);
+    k.t.advance(days(7));
+    await opened(k.student);
+
+    expect(await k.t.app.checkpointResult(k.student, earlier)).toEqual({
+      ok: false,
+      reason: "checkpoint-open",
+    });
+
+    await k.t.app.finishCheckpoint(k.student);
+    expect(await k.t.app.checkpointResult(k.student, earlier)).toMatchObject({ ok: true });
+  });
+
+  test("the chains, which show worked solutions, are closed as a whole while a checkpoint is open", async () => {
+    await study(k.student, await k.approved(qcm("c1-01")));
+    const chainItem = await k.approved(drafts.chain);
+    const other = await k.approved({ ...drafts.chain, ref: "suites-chaine-2" });
+    const chain = await k.t.app.startChain(k.student, chainItem);
+    if (!chain.ok) throw new Error(chain.reason);
+    await opened(k.student);
+    const refused = { ok: false, reason: "checkpoint-open" };
+
+    expect(await k.t.app.chainIntro(k.student, chainItem)).toEqual(refused);
+    expect(await k.t.app.startChain(k.student, other)).toEqual(refused);
+    expect(await k.t.app.startChain(k.student, chainItem)).toEqual(refused);
+    expect(await k.t.app.chain(k.student, chain.chainAttemptId)).toEqual(refused);
+    expect(await k.t.app.advanceChain(k.student, chain.chainAttemptId)).toEqual(refused);
+    expect(await k.t.app.proposeStep(k.student, chain.chainAttemptId, "11")).toEqual(refused);
+
+    await k.t.app.finishCheckpoint(k.student);
+    expect(await k.t.app.chain(k.student, chain.chainAttemptId)).toMatchObject({ ok: true });
+    expect(await k.t.app.advanceChain(k.student, chain.chainAttemptId)).toEqual({
+      ok: true,
+      stage: "half",
+    });
+  });
+
+  test("an answer moves nothing before the end: the error log, the schedule, and the map wait for the close", async () => {
+    const first = await k.approved(qcm("c1-01"));
+    const second = await k.approved(qcm("c1-02"));
+    await k.approved(qcm("c1-03"));
+    await study(k.student, first);
+    const read = async () => {
+      const [log, schedule, progress, calibration] = await Promise.all([
+        k.t.app.errorLog(k.student),
+        k.t.app.mySchedule(k.student),
+        k.t.app.progress(k.student),
+        k.t.app.calibration(k.student),
+      ]);
+      if (!log.ok || !schedule.ok || !progress.ok) throw new Error("refused");
+      return {
+        log,
+        schedule,
+        calibration,
+        mastery: progress.subjects[0]!.nodes["AN.1.C1"]!.mastery,
+      };
+    };
+    const before = await read();
+    const checkpoint = await opened(k.student);
+    k.t.advance(minutes(4));
+    // The first question, c1-02, is answered wrong.
+    await answerQcm(k.student, checkpoint.questions[0]!, false);
+
+    expect(await read()).toEqual(before);
+    const exported = await k.t.app.exportMyData(k.student);
+    if (!exported.ok) throw new Error(exported.reason);
+    expect(exported.data.learningEvents).toHaveLength(1);
+
+    k.t.advance(minutes(6));
+    await k.t.app.finishCheckpoint(k.student);
+
+    const after = await read();
+    expect(after.log.recent).toEqual([
+      expect.objectContaining({
+        itemId: second,
+        type: "concept",
+        // Dated at the answer, not at the close.
+        at: new Date(checkpoint.startedAt.getTime() + minutes(4)),
+      }),
+    ]);
+    expect(after.schedule.items.map((item) => item.itemId).sort()).toEqual(
+      [first, second].sort(),
+    );
+    // One right answer then one wrong: alpha 1.9, beta 2.
+    expect(after.mastery).toBeCloseTo(1.9 / 3.9, 5);
+    expect(before.mastery).toBeCloseTo(2 / 3, 5);
+    const events = await k.t.app.myLearningEvents(k.student);
+    if (!events.ok) throw new Error(events.reason);
+    expect(events.events[0]).toMatchObject({
+      kind: "checkpoint",
+      itemId: second,
+      correct: false,
+      durationMs: minutes(4),
+      at: new Date(checkpoint.startedAt.getTime() + minutes(4)),
+    });
+  });
+
+  test("a checkpoint closed by its time limit records its answers too, dated when they were given", async () => {
+    const first = await k.approved(qcm("c1-01"));
+    const second = await k.approved(qcm("c1-02"));
+    await study(k.student, first);
+    const checkpoint = await opened(k.student);
+    k.t.advance(minutes(10));
+    await answerQcm(k.student, checkpoint.questions[0]!, true);
+
+    k.t.advance(minutes(50));
+    const events = await k.t.app.myLearningEvents(k.student);
+
+    if (!events.ok) throw new Error(events.reason);
+    expect(events.events.map((event) => [event.kind, event.itemId, event.at])).toEqual([
+      ["checkpoint", second, new Date(checkpoint.startedAt.getTime() + minutes(10))],
+      ["answer", first, checkpoint.startedAt],
+    ]);
+  });
+});
+
+describe("review fixes: the gate on each read of an open checkpoint", () => {
+  test("a question whose pool is closed meanwhile is no longer asked or counted", async () => {
+    await k.t.app.setNonCommercialPool(k.admin, { enabled: true, clearedByLawyer: true });
+    const first = await k.approved(qcm("c1-01"));
+    const held = await k.approved({ ...qcm("c1-02"), pool: "non-commercial" });
+    await study(k.student, first);
+    const checkpoint = await opened(k.student);
+    expect(checkpoint.questions.map((question) => question.item.id)).toEqual([held, first]);
+
+    await k.t.app.setNonCommercialPool(k.admin, { enabled: false });
+
+    const read = await k.t.app.checkpoint(k.student);
+    if (!read.ok) throw new Error(read.reason);
+    expect(read.checkpoint.questions.map((question) => question.item.id)).toEqual([first]);
+    expect(await answerQcm(k.student, checkpoint.questions[0]!, true)).toEqual({
+      ok: false,
+      reason: "not-found",
+    });
+    expect(await answerQcm(k.student, checkpoint.questions[1]!, true)).toMatchObject({
+      finished: true,
+    });
+    const result = await k.t.app.checkpointResult(k.student, checkpoint.id);
+    expect(result).toMatchObject({ result: { correct: 1, total: 1, percent: 100 } });
+  });
+
+  test("when the student no longer follows the programme, no question remains and the checkpoint closes", async () => {
+    await study(k.student, await k.approved(qcm("c1-01")));
+    const checkpoint = await opened(k.student);
+
+    const changed = await k.t.app.changeStudyChoices(k.student, {
+      specialities: ["svt", "ses"],
+      options: [],
+    });
+    expect(changed).toEqual({ ok: true });
+
+    expect(await k.t.app.checkpoint(k.student)).toEqual({ ok: false, reason: "no-checkpoint" });
+    expect(await k.t.app.checkpointResult(k.student, checkpoint.id)).toMatchObject({
+      result: { correct: 0, total: 0, percent: null, questions: [] },
+    });
+    expect(await k.ask(k.student, { message: "Que veut dire converger ?" })).toMatchObject({
+      ok: true,
+    });
+  });
+
+  test("a version approved meanwhile changes nothing: the answer is graded on the version drawn", async () => {
+    const first = await k.approved(qcm("c1-01"));
+    await study(k.student, first);
+    const checkpoint = await opened(k.student);
+    // The reviewer's edit makes the other choice the right one.
+    const edited = await k.t.app.reviewItem(k.reviewer, first, {
+      version: 1,
+      action: "edit",
+      body: { ...qcm("c1-01").body, correct: 0 },
+    });
+    expect(edited).toMatchObject({ ok: true, version: 2 });
+
+    const read = await k.t.app.checkpoint(k.student);
+    if (!read.ok) throw new Error(read.reason);
+    expect(read.checkpoint.questions[0]!.item.version).toBe(1);
+    await answerQcm(k.student, checkpoint.questions[0]!, true);
+
+    const result = await k.t.app.checkpointResult(k.student, checkpoint.id);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.result).toMatchObject({ correct: 1, total: 1 });
+    expect(result.result.questions[0]).toMatchObject({
+      item: { version: 1 },
+      given: RIGHT,
+      correct: true,
+      solution: { choice: { text: RIGHT } },
+    });
+    const events = await k.t.app.myLearningEvents(k.student);
+    if (!events.ok) throw new Error(events.reason);
+    expect(events.events[0]).toMatchObject({ kind: "checkpoint", version: 1, correct: true });
+  });
+});
+
+describe("review fixes: weeks", () => {
+  test("a checkpoint opened on Sunday night and closed on Monday belongs to the week it started in", async () => {
+    await study(k.student, await k.approved(qcm("c1-01")));
+    // Sunday 24 January, 23:50 in Paris.
+    k.t.advance(days(6) + minutes(14 * 60 + 50));
+    const sunday = await opened(k.student);
+    expect(sunday.week).toBe("2027-01-18");
+
+    // Monday, 00:10: still open, and it is the one resumed.
+    k.t.advance(minutes(20));
+    expect(await overviewOf(k.student)).toMatchObject({ week: "2027-01-25", status: "open" });
+    expect(await k.t.app.startCheckpoint(k.student)).toEqual({
+      ok: true,
+      checkpointId: sunday.id,
+      resumed: true,
+    });
+    await k.t.app.finishCheckpoint(k.student);
+
+    const overview = await overviewOf(k.student);
+    expect(overview.status).toBe("available");
+    expect(overview.results.map((result) => result.week)).toEqual(["2027-01-18"]);
+    const monday = await k.t.app.startCheckpoint(k.student);
+    if (!monday.ok) throw new Error(monday.reason);
+    expect(monday).toMatchObject({ resumed: false });
+    expect(monday.checkpointId).not.toBe(sunday.id);
+    const read = await k.t.app.checkpoint(k.student);
+    expect(read).toMatchObject({ checkpoint: { week: "2027-01-25" } });
+  });
+
+  test("the week that ends with the change to summer time still ends at midnight in Paris", async () => {
+    await study(k.student, await k.approved(qcm("c1-01")));
+    // Monday 22 March 2027, 09:00 in Paris: 63 days on.
+    k.t.advance(days(63));
+    // The session of January has expired.
+    const student = await signIn(k.t, "lea@example.test");
+    await take(student, 1);
+    expect(await overviewOf(student)).toMatchObject({ week: "2027-03-22", status: "done" });
+
+    // The clocks go forward on Sunday 28 March. That Sunday at 23:59 in
+    // Paris is 21:59 UTC: 6 days, 13 hours and 59 minutes on.
+    k.t.advance(days(6) + minutes(13 * 60 + 59));
+    expect(await overviewOf(student)).toMatchObject({ week: "2027-03-22", status: "done" });
+    expect(await k.t.app.startCheckpoint(student)).toEqual({
+      ok: false,
+      reason: "already-taken",
+    });
+
+    k.t.advance(minutes(1));
+    expect(await overviewOf(student)).toMatchObject({
+      week: "2027-03-29",
+      status: "available",
+    });
+  });
+});
+
+describe("review fixes: the position a form names", () => {
+  test("only a whole number written in digits names a question; a missing field names none", () => {
+    expect(positionFrom("0")).toBe(0);
+    expect(positionFrom("7")).toBe(7);
+    for (const value of [null, "", " ", "1.5", "-1", "1e1", "abc", "0x1"]) {
+      expect(positionFrom(value)).toBeNaN();
+    }
   });
 });
