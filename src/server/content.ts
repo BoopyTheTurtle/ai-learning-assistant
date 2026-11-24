@@ -999,6 +999,7 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
             type: ItemType;
             approved_version: number | null;
             flag_count: number;
+            served_version_id: string | null;
           })[]
       >`
         select latest.*, item.id as item_id, item.ref, item.type,
@@ -1007,12 +1008,13 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
             select max(version) from content_item_version
             where item_id = item.id and status = 'approved'
           ) as approved_version,
-          flags.count as flag_count
+          flags.count as flag_count, flags.served_version_id
         from content_item item
         -- The student flags on the version students receive: the newest
         -- approved one.
         join lateral (
-          select count(flag.id)::int as count
+          select count(flag.id)::int as count,
+            (array_agg(served.id))[1] as served_version_id
           from (
             select id from content_item_version
             where item_id = item.id and status = 'approved'
@@ -1061,6 +1063,18 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
         where tag.item_id in ${sql(rows.map((row) => row.item_id))}
         order by node.code
       `;
+      // The texts of the flags of every listed item, in one read.
+      const flaggedVersions = rows
+        .filter((row) => row.flag_count > 0 && row.served_version_id !== null)
+        .map((row) => row.served_version_id!);
+      const flags =
+        flaggedVersions.length === 0
+          ? []
+          : await sql<{ item_version_id: string; reason: string; created_at: Date }[]>`
+              select item_version_id, reason, created_at from item_flag
+              where item_version_id in ${sql(flaggedVersions)}
+              order by created_at, id
+            `;
       const items = rows.map(
         (row): ReviewItem => ({
           id: row.item_id,
@@ -1078,6 +1092,9 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
           },
           approvedVersion: row.approved_version,
           flagCount: row.flag_count,
+          flags: flags
+            .filter((flag) => flag.item_version_id === row.served_version_id)
+            .map((flag) => ({ reason: flag.reason, at: flag.created_at })),
           withdrawn: withdrawalOf(row),
           nodes: tags
             .filter((tag) => tag.item_id === row.item_id)
@@ -1238,10 +1255,13 @@ export function contentOperations({ sql, clock }: AppDeps): ContentOperations {
       if (typeof itemId !== "string" || !isUuid(itemId)) {
         return { ok: false, reason: "not-found" };
       }
+      // The date is kept: the flags sent before it no longer count towards
+      // pulling the item again.
       const [done] = await sql<{ id: string }[]>`
         update content_item
         set withdrawn_at = null, withdrawn_by = null,
-          withdrawn_by_email = null, withdrawn_reason = null
+          withdrawn_by_email = null, withdrawn_reason = null,
+          reinstated_at = ${clock.now()}
         where id = ${itemId} and withdrawn_at is not null
         returning id
       `;

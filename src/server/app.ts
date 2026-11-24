@@ -332,8 +332,11 @@ export type App = {
    * Reports an item as wrong or unclear, with a reason of 3 to 500
    * characters. The student must have been served the item, by an attempt or
    * a chain attempt, and the gate must still serve it to them. The flag is on
-   * the version they were last served: one per student and version. The
-   * third flag on the version being served pulls the item from circulation.
+   * the version they were last served: one per student and version, and
+   * ten items a day at most (Paris time). Control characters and characters
+   * that reorder text are dropped from the reason. The item is pulled from
+   * circulation once three students have flagged the version being served
+   * since it was approved or, if a reviewer reinstated it, since then.
    */
   flagItem(
     sessionToken: string | undefined,
@@ -342,7 +345,10 @@ export type App = {
   ): Promise<
     | { ok: true }
     | StudentRefusal
-    | { ok: false; reason: "not-found" | "invalid-reason" | "already-flagged" }
+    | {
+        ok: false;
+        reason: "not-found" | "invalid-reason" | "already-flagged" | "too-many-flags";
+      }
   >;
   /**
    * Reviewer or admin. The flags of an item, by version, the newest version
@@ -365,11 +371,25 @@ export type App = {
     | { ok: false; reason: "not-found" }
   >;
   /**
-   * Reviewer or admin. How many distinct items were served to students, by
-   * an attempt or a chain attempt, how many of them were flagged at least
-   * once, and the share.
+   * Reviewer or admin. The items pulled by their flags and not yet dealt
+   * with, across programmes, the oldest pull first, each with the flags on
+   * the version that was served. An item leaves the queue when it is
+   * reinstated or a new version is approved.
    */
-  flagStats(sessionToken: string | undefined): Promise<
+  flagQueue(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; items: PulledItem[] } | AdminRefusal>;
+  /**
+   * Reviewer or admin. The flag rate. An item is served when it has at
+   * least one graded event, an answer or a completed chain: an item that was
+   * only opened does not count. An item is flagged when it is served and has
+   * at least one flag. With `since`, only the events and the flags from
+   * that instant on are read, so that the rate can be followed per period.
+   */
+  flagStats(
+    sessionToken: string | undefined,
+    options?: { since?: Date },
+  ): Promise<
     | {
         ok: true;
         itemsServed: number;
@@ -378,6 +398,7 @@ export type App = {
         share: number | null;
       }
     | AdminRefusal
+    | { ok: false; reason: "invalid-since" }
   >;
 
   /**
@@ -1219,6 +1240,20 @@ export type ItemFilter = {
   flagged?: boolean;
 };
 
+/** An item pulled by its flags, as the reviewer's queue lists it. */
+export type PulledItem = {
+  itemId: string;
+  ref: string;
+  type: ItemType;
+  programmeId: string;
+  programmeTitle: string;
+  /** The version that was served and flagged. */
+  version: number;
+  pulledAt: Date;
+  /** Oldest first: the reason and the date, never who sent it. */
+  flags: { reason: string; at: Date }[];
+};
+
 /** Who pulled an item, when, and why. `by` is null for an automatic pull. */
 export type Withdrawal = { by: string | null; at: Date; reason: string };
 
@@ -1239,8 +1274,10 @@ export type ReviewItem = {
   };
   /** The version students receive, unless the item is withdrawn. */
   approvedVersion: number | null;
-  /** Student flags on that version; `itemFlags` gives their texts. */
+  /** Student flags on that version. */
   flagCount: number;
+  /** Their texts, oldest first: never who sent them. */
+  flags: { reason: string; at: Date }[];
   withdrawn: Withdrawal | null;
   nodes: { code: string; type: NodeType; wording: string }[];
 };

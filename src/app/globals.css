@@ -436,7 +436,8 @@ td {
 }
 
 /* The student flags of an item, in the reviewer's console. */
-.flags {
+.flags,
+.queue {
   padding: 0 0.75rem;
   border-left: 4px solid var(--error);
   overflow-wrap: anywhere;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { ProfileInput } from "../src/server/app.ts";
-import { createTestApp, minutes, signIn, type TestApp } from "./harness.ts";
+import { createTestApp, days, minutes, signIn, type TestApp } from "./harness.ts";
 
 const ADMIN = "admin@example.test";
 const REVIEWER = "prof@example.test";
@@ -307,7 +307,56 @@ describe("flagging an item", () => {
     expect((await flagsOf(itemId))[0]!.flags[0]!.reason).toBe(kept);
   });
 
-  test.each([[""], ["  "], ["ab"], [" ab "], ["x".repeat(501)], ["a\u0000bc"], [12], [null], [undefined]])(
+  test.each([
+    // Control characters and the characters that reorder text are dropped.
+    ["a\u0000bc", "abc"],
+    ["Faux\u202e : voir la correction\u202c.", "Faux : voir la correction."],
+    ["\u2066La réponse\u2069 est\u200f fausse\u0007\u001b.", "La réponse est fausse."],
+    // A line break or a tab becomes a space.
+    ["Ligne une\nligne deux\tfin", "Ligne une ligne deux fin"],
+  ])("the reason %j is stored as %j", async (reason, kept) => {
+    const itemId = await approved(recall("r1"));
+    await served(itemId);
+
+    expect(await t.app.flagItem(student, itemId, reason)).toEqual({ ok: true });
+    expect((await flagsOf(itemId))[0]!.flags[0]!.reason).toBe(kept);
+  });
+
+  test("a student flags ten items a day at most", async () => {
+    const drafts = Array.from({ length: 11 }, (_, index) =>
+      recall(`lot-${String(index + 1).padStart(2, "0")}`),
+    );
+    const batch = await t.app.importItems(admin, { programme: KEY, items: drafts });
+    expect(batch).toMatchObject({ ok: true });
+    const ids = (await listed()).map((item) => item.id);
+    for (const id of ids) {
+      await t.app.reviewItem(reviewer, id, { action: "approve", version: 1 });
+      await served(id);
+    }
+    for (const id of ids.slice(0, 10)) {
+      expect(await t.app.flagItem(student, id, "Une remarque.")).toEqual({ ok: true });
+    }
+
+    expect(await t.app.flagItem(student, ids[10]!, "Une de trop.")).toEqual({
+      ok: false,
+      reason: "too-many-flags",
+    });
+    expect(await flagsOf(ids[10]!)).toEqual([]);
+    // Another student has a count of their own.
+    const [other] = await students(1);
+    await served(ids[10]!, other!);
+    expect(await t.app.flagItem(other!, ids[10]!, "Une remarque.")).toEqual({ ok: true });
+
+    // 18 January at 23:30 in Paris: still the same day. Half an hour later, a new one.
+    t.advance(minutes(14 * 60 + 30));
+    expect(await t.app.flagItem(student, ids[10]!, "Une de trop.")).toMatchObject({
+      reason: "too-many-flags",
+    });
+    t.advance(minutes(31));
+    expect(await t.app.flagItem(student, ids[10]!, "Le lendemain.")).toEqual({ ok: true });
+  });
+
+  test.each([[""], ["  "], ["ab"], [" ab "], ["x".repeat(501)], ["\u0000\u202e\u0007ab"], [12], [null], [undefined]])(
     "the reason %j is refused",
     async (reason) => {
       const itemId = await approved(recall("r1"));
@@ -634,6 +683,28 @@ describe("back in circulation", () => {
     expect(await listed()).toMatchObject([{ id: itemId, flagCount: 0, withdrawn: null }]);
   });
 
+  test("an item withdrawn by a reviewer with one flag, then reinstated, needs three fresh flags to be pulled", async () => {
+    const itemId = await approved(recall("r1"));
+    const [a, b, c, d] = await students(4);
+    await flaggedBy(itemId, [a!]);
+    t.advance(minutes(1));
+    await t.app.withdrawItem(reviewer, itemId, "À vérifier");
+    t.advance(minutes(1));
+    expect(await t.app.reinstateItem(reviewer, itemId)).toEqual({ ok: true });
+    t.advance(minutes(1));
+
+    // Three flags in all, two since the reviewer put it back: it stays.
+    await flaggedBy(itemId, [b!, c!]);
+    expect(await listed()).toMatchObject([{ id: itemId, flagCount: 3, withdrawn: null }]);
+    expect(await isServed(itemId, student)).toBe(true);
+
+    // The third fresh flag pulls it.
+    await flaggedBy(itemId, [d!]);
+    expect(await listed({ withdrawn: true })).toMatchObject([
+      { id: itemId, flagCount: 4, withdrawn: { by: null } },
+    ]);
+  });
+
   test("a pulled item comes back on the same version only when a reviewer reinstates it; its flags stay visible and one more flag does not pull it again", async () => {
     const itemId = await pulled();
     t.advance(minutes(30));
@@ -681,7 +752,7 @@ describe("what staff may read", () => {
     expect(await t.app.itemFlags(reviewer, itemId)).toEqual({ ok: true, versions: [] });
   });
 
-  test("the share of served items that are flagged is counted over distinct items", async () => {
+  test("the share of served items that are flagged counts distinct items with a graded answer, over a period when one is named", async () => {
     expect(await t.app.flagStats(reviewer)).toEqual({
       ok: true,
       itemsServed: 0,
@@ -691,35 +762,154 @@ describe("what staff may read", () => {
     const first = await approved(recall("r1"));
     const second = await approved(recall("r2"));
     const third = await approved(recall("r3"));
-    const fourth = await approved(chain("c1"));
     // Approved and never served: not counted.
-    await approved(recall("r5"));
+    await approved(recall("r4"));
     const [other] = await students(1);
-    // Four items served: three by an attempt, to two students for one of
-    // them, and one by a chain.
-    await served(first);
-    await served(first, other!);
-    await served(second);
-    await served(second, other!);
+    // Two items answered, one of them by two students. A third is only
+    // opened: no graded answer, so it does not count as served.
+    await answered(first);
+    await answered(first, other!);
+    await answered(second);
     await served(third);
-    expect(await t.app.startChain(student, fourth)).toMatchObject({ ok: true });
 
     expect(await t.app.flagStats(reviewer)).toEqual({
       ok: true,
-      itemsServed: 4,
+      itemsServed: 2,
       itemsFlagged: 0,
       share: 0,
     });
 
-    // Two flags on the same item make one flagged item.
+    // Two flags on the same item make one flagged item; a flag on the item
+    // that was only opened is outside the count.
     await t.app.flagItem(student, first, "Une remarque.");
     await t.app.flagItem(other!, first, "Une autre remarque.");
+    expect(await t.app.flagItem(student, third, "Sans y répondre.")).toEqual({ ok: true });
 
     expect(await t.app.flagStats(admin)).toEqual({
       ok: true,
-      itemsServed: 4,
+      itemsServed: 2,
       itemsFlagged: 1,
-      share: 0.25,
+      share: 0.5,
     });
+
+    // The next day: one item answered, none flagged, then one flagged.
+    t.advance(days(1));
+    const since = new Date("2027-01-19T00:00:00Z");
+    await answered(second, other!);
+    expect(await t.app.flagStats(reviewer, { since })).toEqual({
+      ok: true,
+      itemsServed: 1,
+      itemsFlagged: 0,
+      share: 0,
+    });
+    await t.app.flagItem(other!, second, "Une remarque.");
+    expect(await t.app.flagStats(reviewer, { since })).toEqual({
+      ok: true,
+      itemsServed: 1,
+      itemsFlagged: 1,
+      share: 1,
+    });
+    // Over all time: two items answered, both flagged.
+    expect(await t.app.flagStats(reviewer)).toMatchObject({ itemsServed: 2, itemsFlagged: 2 });
+
+    for (const bad of [new Date("nope"), "2027-01-19", 12]) {
+      expect(await t.app.flagStats(reviewer, { since: bad as Date })).toEqual({
+        ok: false,
+        reason: "invalid-since",
+      });
+    }
+  });
+});
+
+describe("the reviewer's queue of pulled items", () => {
+  test("the items pulled by their flags are listed across programmes with the texts of the flags; a reinstated item leaves the queue", async () => {
+    const otherProgramme = await publish(
+      programme({
+        key: "physique-2019",
+        subject: "physique-chimie-specialite",
+        title: "Physique-chimie de 2019",
+        nodes: [{ code: "ME", type: "theme", wording: "Mouvement" }],
+        prerequisites: [],
+      }),
+    );
+    const imported = await t.app.importItems(admin, {
+      programme: "physique-2019",
+      items: [recall("p1", ["ME"])],
+    });
+    expect(imported).toMatchObject({ ok: true });
+    const physics = await t.app.listItems(reviewer, { programmeId: otherProgramme });
+    const physicsItem = (physics as { items: { id: string }[] }).items[0]!.id;
+    await t.app.reviewItem(reviewer, physicsItem, { action: "approve", version: 1 });
+    const mathsItem = await approved(recall("r1"));
+    const byHand = await approved(recall("r2"));
+    const [a, b, c] = await students(3);
+    expect(await t.app.flagQueue(reviewer)).toEqual({ ok: true, items: [] });
+
+    await flaggedBy(mathsItem, [a!, b!, c!], "La réponse est fausse.");
+    t.advance(minutes(1));
+    await flaggedBy(physicsItem, [a!, b!, c!], "Unité oubliée.");
+    // Flagged once and withdrawn by a reviewer: not a pull to process.
+    await flaggedBy(byHand, [a!]);
+    await t.app.withdrawItem(reviewer, byHand, "Doublon");
+
+    expect(await t.app.flagQueue(reviewer)).toEqual({
+      ok: true,
+      items: [
+        {
+          itemId: mathsItem,
+          ref: "r1",
+          type: "recall",
+          programmeId,
+          programmeTitle: "Programme de 2019",
+          version: 1,
+          pulledAt: new Date("2027-01-18T08:00:00Z"),
+          flags: [1, 2, 3].map(() => ({
+            reason: "La réponse est fausse.",
+            at: new Date("2027-01-18T08:00:00Z"),
+          })),
+        },
+        {
+          itemId: physicsItem,
+          ref: "p1",
+          type: "recall",
+          programmeId: otherProgramme,
+          programmeTitle: "Physique-chimie de 2019",
+          version: 1,
+          pulledAt: new Date("2027-01-18T08:01:00Z"),
+          flags: [1, 2, 3].map(() => ({
+            reason: "Unité oubliée.",
+            at: new Date("2027-01-18T08:01:00Z"),
+          })),
+        },
+      ],
+    });
+    expect(JSON.stringify(await t.app.flagQueue(admin))).not.toMatch(/eleve-|Pseudo/);
+
+    await t.app.reinstateItem(reviewer, mathsItem);
+    const queue = await t.app.flagQueue(reviewer);
+    expect(queue.ok && queue.items.map((item) => item.itemId)).toEqual([physicsItem]);
+
+    expect(await t.app.flagQueue(undefined)).toEqual({ ok: false, reason: "not-signed-in" });
+    expect(await t.app.flagQueue(student)).toEqual({ ok: false, reason: "forbidden" });
+  });
+
+  test("the list of items carries the texts of the flags on the version served", async () => {
+    const itemId = await approved(recall("r1"));
+    await approved(recall("r2"));
+    const [a, b] = await students(2);
+    await flaggedBy(itemId, [a!], "La réponse est fausse.");
+    t.advance(minutes(1));
+    await flaggedBy(itemId, [b!], "L’énoncé est ambigu.");
+
+    expect((await listed()).map((item) => [item.ref, item.flags])).toEqual([
+      [
+        "r1",
+        [
+          { reason: "La réponse est fausse.", at: new Date("2027-01-18T08:00:00Z") },
+          { reason: "L’énoncé est ambigu.", at: new Date("2027-01-18T08:01:00Z") },
+        ],
+      ],
+      ["r2", []],
+    ]);
   });
 });

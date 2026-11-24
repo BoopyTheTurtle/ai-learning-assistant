@@ -227,6 +227,7 @@ describe("import", () => {
         latest: { version: 1, status: "pending", body: bodies.recall, rejectReason: null },
         approvedVersion: null,
         flagCount: 0,
+        flags: [],
         withdrawn: null,
         nodes: [
           {

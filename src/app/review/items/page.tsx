@@ -71,8 +71,6 @@ const percent = new Intl.NumberFormat("fr-FR", {
 
 type Filter = { programme: string; status: string; node: string };
 
-/** The texts of the student flags on the version students receive. */
-type Flags = { reason: string; at: Date }[];
 
 /** Carries the current filter through a decision, back to the same list. */
 function FilterFields({ filter }: { filter: Filter }) {
@@ -176,13 +174,11 @@ function EditFields({ item }: { item: ReviewItem }) {
 function Item({
   item,
   filter,
-  flags,
   message,
   flash,
 }: {
   item: ReviewItem;
   filter: Filter;
-  flags: Flags;
   message?: string;
   flash: Flash | null;
 }) {
@@ -235,7 +231,7 @@ function Item({
             {item.flagCount}
           </h3>
           <ul>
-            {flags.map((flag, index) => (
+            {item.flags.map((flag, index) => (
               <li key={index}>
                 {flag.reason} <span className="muted">({dateTime.format(flag.at)})</span>
               </li>
@@ -384,13 +380,14 @@ export default async function Items({
   }>;
 }) {
   const session = await readSessionToken();
-  const [listed, pool, stats, account] = await Promise.all([
+  const [listed, pool, stats, queue, account] = await Promise.all([
     getApp().listProgrammes(session),
     getApp().nonCommercialPool(session),
     getApp().flagStats(session),
+    getApp().flagQueue(session),
     currentAccount(),
   ]);
-  if (!listed.ok || !pool.ok || !stats.ok || !account) redirect("/");
+  if (!listed.ok || !pool.ok || !stats.ok || !queue.ok || !account) redirect("/");
 
   const query = await searchParams;
   // A draft programme carries no content.
@@ -426,15 +423,6 @@ export default async function Items({
     : null;
   if (found && !found.ok) redirect("/");
   const items = found?.items ?? [];
-  // The texts of the flags, for the items that have some.
-  const flags = new Map<string, Flags>();
-  for (const item of items.filter((entry) => entry.flagCount > 0)) {
-    const read = await getApp().itemFlags(session, item.id);
-    const served = read.ok
-      ? read.versions.find((entry) => entry.version === item.approvedVersion)
-      : undefined;
-    flags.set(item.id, served?.flags ?? []);
-  }
 
   const message = query.error ? errors[query.error as Refusal] : undefined;
   // Problems come from a short-lived cookie, never from the address.
@@ -466,8 +454,44 @@ export default async function Items({
         </div>
       )}
 
+      {queue.items.length > 0 && (
+        <section aria-labelledby="queue" className="queue">
+          <h2 id="queue">
+            À traiter : {queue.items.length} élément{queue.items.length > 1 ? "s" : ""}{" "}
+            retiré{queue.items.length > 1 ? "s" : ""} après signalements
+          </h2>
+          <ul>
+            {queue.items.map((pulled) => (
+              <li key={pulled.itemId}>
+                <strong>
+                  {itemTypeLabels[pulled.type]} · {pulled.ref}
+                </strong>{" "}
+                <span className="muted">
+                  ({pulled.programmeTitle}, version {pulled.version}, retiré le{" "}
+                  {dateTime.format(pulled.pulledAt)})
+                </span>
+                <ul>
+                  {pulled.flags.map((flag, index) => (
+                    <li key={index}>
+                      {flag.reason}{" "}
+                      <span className="muted">({dateTime.format(flag.at)})</span>
+                    </li>
+                  ))}
+                </ul>
+                <Link
+                  href={`/review/items?programme=${pulled.programmeId}&status=withdrawn`}
+                  aria-label={`Relire ${pulled.ref}`}
+                >
+                  Relire ce contenu
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <p className="muted">
-        Contenus servis à des élèves : {stats.itemsServed}. Signalés au moins une fois :{" "}
+        Contenus auxquels des élèves ont répondu : {stats.itemsServed}. Signalés au moins une fois :{" "}
         {stats.itemsFlagged}
         {stats.share !== null && <> ({percent.format(stats.share)} des contenus servis)</>}.
       </p>
@@ -517,7 +541,6 @@ export default async function Items({
               key={item.id}
               item={item}
               filter={filter}
-              flags={flags.get(item.id) ?? []}
               message={onItem && item.id === query.item ? message : undefined}
               flash={flash}
             />
