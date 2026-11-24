@@ -89,8 +89,6 @@ type ChainRow = ServedRow & {
   wrong_total: number;
   marks: Marks;
   completed_at: Date | null;
-  /** Set once the tutor gave the full solution of a stage. */
-  solution_revealed_at: Date | null;
   /** True once the student has flagged the version of the chain attempt. */
   flagged: boolean;
 };
@@ -206,15 +204,17 @@ function viewOf(row: ChainRow): ChainView {
     },
     completed: row.completed_at !== null,
     flagged: row.flagged,
-    solutionRevealed: hasReveal(row.marks) || row.solution_revealed_at !== null,
+    solutionRevealed: hasReveal(row.marks),
     wrongProposals: row.wrong_total,
   };
 }
 
-export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOperations {
-  const studentFor = (sessionToken: string | undefined) =>
-    activeStudent(sql, clock, sessionToken);
-
+/**
+ * Server-internal. Reads and moves chain attempts for a student the caller
+ * has already identified. The chain operations go through it, and so does
+ * the tutor when its ladder reaches the solution of a step.
+ */
+export function chainStore({ sql, clock }: Pick<AppDeps, "sql" | "clock">) {
   /** The ids of the programme versions the student follows. */
   const followedBy = async (student: Student) =>
     (await versionsFollowed(sql, student.profile, clock.now())).map(
@@ -224,7 +224,7 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
   const chainQuery = (db: Sql | TransactionSql) => db`
     select chain.id as chain_attempt_id, chain.started_at, chain.stage,
       chain.step, chain.step_wrong, chain.wrong_total, chain.marks,
-      chain.completed_at, chain.solution_revealed_at,
+      chain.completed_at,
       exists (
         select 1 from item_flag flag
         where flag.account_id = chain.account_id
@@ -263,18 +263,6 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
     return locked.has(row.item_id) ? null : row;
   };
 
-  /** The servable chain items among the rows that are not locked for the student. */
-  const openChains = async (student: Student, followed: string[], rows: ServedRow[]) => {
-    const chains = rows.filter((row) => row.type === "chain" && isPlayable(row));
-    const locked = await lockedItems(
-      sql,
-      student.id,
-      followed,
-      chains.map((row) => row.item_id),
-    );
-    return chains.filter((row) => !locked.has(row.item_id));
-  };
-
   /**
    * Moves the chain as the caller worked out from `seen`, provided it has
    * not moved since: the row is locked and compared first. Completing the
@@ -296,11 +284,11 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
           step: number;
           step_wrong: number;
           completed_at: Date | null;
-          hint_level: number;
+          max_hint_level: number;
           solution_revealed_at: Date | null;
         }[]
       >`
-        select stage, step, step_wrong, completed_at, hint_level,
+        select stage, step, step_wrong, completed_at, max_hint_level,
           solution_revealed_at
         from chain_attempt
         where id = ${seen.chain_attempt_id} for update
@@ -353,17 +341,15 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
           and completed_at is not null and id <> ${seen.chain_attempt_id}
         limit 1
       `;
-      // The tutor's help counts too: its full solution as a reveal, any
-      // level of it as assistance. Read under the row lock, so that help
-      // given a moment ago is not missed.
-      const revealed =
-        hasReveal(change.marks) ||
-        before !== undefined ||
-        held.solution_revealed_at !== null;
+      // The tutor's help counts too. Its level 4 reveals a step as the
+      // chain's own reveal does, so it is among the marks; any lower level
+      // is assistance. The highest level reached on any step is read under
+      // the row lock, so that help given a moment ago is not missed.
+      const revealed = hasReveal(change.marks) || before !== undefined;
       // Wrong proposals cost: three or more make the chain an incorrect
       // answer, one or two an assisted one.
       const correct = seen.wrong_total < WRONG_FOR_INCORRECT;
-      const assisted = revealed || seen.wrong_total > 0 || held.hint_level > 0;
+      const assisted = revealed || seen.wrong_total > 0 || held.max_hint_level > 0;
       const count = (mark: Mark) =>
         Object.values(change.marks).filter((entry) => entry === mark).length;
       // An int column: a chain left open for weeks is capped, not refused.
@@ -383,7 +369,7 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
             revealedSteps: count("revealed"),
             coveredSteps: count("covered"),
           })},
-          ${held.hint_level}, ${revealed}, ${assisted}, ${now})
+          ${held.max_hint_level}, ${revealed}, ${assisted}, ${now})
       `;
       await reschedule(tx, {
         accountId: student.id,
@@ -391,7 +377,7 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
         graded: {
           correct,
           confidence: null,
-          hintLevel: held.hint_level,
+          hintLevel: held.max_hint_level,
           assisted,
           solutionRevealed: revealed,
         },
@@ -399,6 +385,50 @@ export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOpe
       });
       return "completed";
     });
+  };
+
+  /**
+   * The tutor's level 4 on a chain: shows the solution of the step in hand
+   * and moves on, with the effect and the bookkeeping of the chain's own
+   * reveal (`revealStep`), without its two-wrong-proposals rule: the ladder
+   * has its own. One step, never the ones after it. Null when there is no
+   * step to produce or the chain has moved meanwhile.
+   */
+  const revealByTutor = async (
+    student: Student,
+    chainAttemptId: string,
+  ): Promise<{ text: string; expected: string } | null> => {
+    const row = await liveChain(student, chainAttemptId);
+    const cursor = row && cursorOf(row);
+    if (!row || !cursor) return null;
+    const { stage, step } = cursor;
+    const moved = await move(student, row, {
+      wrong: false,
+      step: nextProduced(stage, step + 1),
+      marks: { ...row.marks, [markKey(row.stage, step)]: "revealed" },
+    });
+    if (moved !== "moved" && moved !== "completed") return null;
+    return { text: stage.steps[step]!.text, expected: stage.steps[step]!.expected! };
+  };
+
+  return { followedBy, liveChain, move, revealByTutor };
+}
+
+export function chainOperations({ sql, clock, mathsChecker }: AppDeps): ChainOperations {
+  const studentFor = (sessionToken: string | undefined) =>
+    activeStudent(sql, clock, sessionToken);
+  const { followedBy, liveChain, move } = chainStore({ sql, clock });
+
+  /** The servable chain items among the rows that are not locked for the student. */
+  const openChains = async (student: Student, followed: string[], rows: ServedRow[]) => {
+    const chains = rows.filter((row) => row.type === "chain" && isPlayable(row));
+    const locked = await lockedItems(
+      sql,
+      student.id,
+      followed,
+      chains.map((row) => row.item_id),
+    );
+    return chains.filter((row) => !locked.has(row.item_id));
   };
 
   return {

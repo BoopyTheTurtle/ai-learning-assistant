@@ -214,7 +214,7 @@ describe("the daily cap on tutor messages", () => {
 
   test("a message that only gets the request for an attempt is not counted, and the server’s checks never count for a message", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
-    k.t.tutorModel.script("attempt-check", "AUCUNE");
+    k.t.tutorModel.script("attempt-check", "AIDE");
     const asked = await k.reply(k.student, { message: "Aide-moi.", attemptId });
     expect(asked.remaining).toBe(30);
     expect(await k.t.app.tutorAllowance(k.student)).toMatchObject({ remaining: 30 });
@@ -261,7 +261,7 @@ describe("the monthly spend ceiling", () => {
     await spend(1500);
     // A check of an attempt: 1000 input tokens at 0.10 on the fast tier, 100.
     const { attemptId } = await k.attemptOn(drafts.maths);
-    k.t.tutorModel.script("attempt-check", { text: "AUCUNE", usage: { inputTokens: 1000 } });
+    k.t.tutorModel.script("attempt-check", { text: "AIDE", usage: { inputTokens: 1000 } });
     await k.reply(k.student, { message: "Aide-moi.", attemptId });
     // A call that failed after costing something: 40 output tokens, 20.
     k.t.tutorModel.script("explanation", { fail: "unavailable", usage: { outputTokens: 40 } });

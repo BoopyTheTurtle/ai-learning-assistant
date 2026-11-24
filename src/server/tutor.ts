@@ -23,8 +23,10 @@ import { modelGateway, whole, type GatewayOutcome } from "./model-gateway.ts";
 import type { ModelPurpose } from "./ports.ts";
 import { isRecord, isUuid, versionsFollowed } from "./programme.ts";
 import { staffFor } from "./roles.ts";
-import { exerciseOf, type Exercise } from "./tutor-exercise.ts";
+import { chainStore } from "./chains.ts";
+import { exerciseOf, exercisePasted, type Exercise } from "./tutor-exercise.ts";
 import {
+  ASK_BEFORE_SOLUTION,
   ASK_FOR_ATTEMPT,
   ATTEMPT_CHECK_MAX_TOKENS,
   ATTEMPT_CHECK_SYSTEM,
@@ -177,6 +179,7 @@ const messageOf = (row: MessageRow): TutorMessage =>
 export function tutorOperations(deps: AppDeps): TutorOperations {
   const { sql, clock } = deps;
   const gateway = modelGateway(deps);
+  const chains = chainStore(deps);
 
   const messagesOf = async (conversationId: string) =>
     sql<MessageRow[]>`
@@ -305,7 +308,12 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
    * read is on record first. `undo` puts the level back when no help came
    * of it after all.
    *
-   * Null when the exercise was closed meanwhile: there is no ladder left.
+   * On a chain the ladder belongs to the step in hand: a level recorded for
+   * another step counts for nothing, and the highest level reached on any
+   * step is kept for the learning event.
+   *
+   * Null when the exercise was closed, or the chain moved on, meanwhile:
+   * there is no ladder to apply.
    */
   const climb = async (
     student: Student,
@@ -313,46 +321,124 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
     verdict: AttemptVerdict,
   ): Promise<{ help: Help; undo: () => Promise<void> } | null> => {
     const now = clock.now();
-    const table = exercise.kind === "attempt" ? sql`attempt` : sql`chain_attempt`;
-    const closed = exercise.kind === "attempt" ? sql`answered_at` : sql`completed_at`;
+    const nothing = async () => {};
+    if (exercise.kind === "attempt") {
+      return sql.begin(async (tx) => {
+        const [held] = await tx<
+          {
+            hint_level: number;
+            real_attempt_at: Date | null;
+            solution_asked_at: Date | null;
+            solution_revealed_at: Date | null;
+          }[]
+        >`
+          select hint_level, real_attempt_at, solution_asked_at, solution_revealed_at
+          from attempt
+          where id = ${exercise.id} and account_id = ${student.id}
+            and answered_at is null
+          for update
+        `;
+        if (!held) return null;
+        const help = nextHelp(
+          {
+            hintLevel: held.hint_level,
+            realAttempt: held.real_attempt_at !== null,
+            solutionAsked: held.solution_asked_at !== null,
+          },
+          verdict,
+        );
+        if (help.kind === "ask-for-attempt") return { help, undo: nothing };
+        if (help.kind === "ask-before-solution") {
+          await tx`
+            update attempt set solution_asked_at = ${now} where id = ${exercise.id}
+          `;
+          return { help, undo: nothing };
+        }
+        const reveals = help.level === TOP_LEVEL && held.solution_revealed_at === null;
+        await tx`
+          update attempt
+          set hint_level = ${help.level},
+            real_attempt_at = coalesce(real_attempt_at, ${help.attempted ? now : null}),
+            solution_revealed_at = coalesce(solution_revealed_at, ${reveals ? now : null}),
+            revealed_after_attempt =
+              coalesce(revealed_after_attempt, ${reveals ? help.afterAttempt : null})
+          where id = ${exercise.id}
+        `;
+        if (!help.climbed) return { help, undo: nothing };
+        const undo = async () => {
+          // Only if nothing has moved the ladder since. The attempt the
+          // student showed stays on record: it was real.
+          await sql`
+            update attempt
+            set hint_level = ${held.hint_level}
+              ${reveals ? sql`, solution_revealed_at = null, revealed_after_attempt = null` : sql``}
+            where id = ${exercise.id} and hint_level = ${help.level}
+              and answered_at is null
+          `;
+        };
+        return { help, undo };
+      });
+    }
     return sql.begin(async (tx) => {
       const [held] = await tx<
         {
+          stage: number;
+          step: number;
           hint_level: number;
+          hint_step: string | null;
+          max_hint_level: number;
           real_attempt_at: Date | null;
+          solution_asked_step: string | null;
           solution_revealed_at: Date | null;
         }[]
       >`
-        select hint_level, real_attempt_at, solution_revealed_at from ${table}
+        select stage, step, hint_level, hint_step, max_hint_level, real_attempt_at,
+          solution_asked_step, solution_revealed_at
+        from chain_attempt
         where id = ${exercise.id} and account_id = ${student.id}
-          and ${closed} is null
+          and completed_at is null
         for update
       `;
       if (!held) return null;
+      const step = `${held.stage}:${held.step}`;
+      if (step !== exercise.stepKey) return null;
       const help = nextHelp(
-        { hintLevel: held.hint_level, realAttempt: held.real_attempt_at !== null },
+        {
+          // A level given on another step counts for nothing on this one.
+          hintLevel: held.hint_step === step ? held.hint_level : 0,
+          realAttempt: held.real_attempt_at !== null,
+          solutionAsked: held.solution_asked_step === step,
+        },
         verdict,
       );
-      if (help.kind === "ask-for-attempt") return { help, undo: async () => {} };
+      if (help.kind === "ask-for-attempt") return { help, undo: nothing };
+      if (help.kind === "ask-before-solution") {
+        await tx`
+          update chain_attempt set solution_asked_step = ${step} where id = ${exercise.id}
+        `;
+        return { help, undo: nothing };
+      }
       const reveals = help.level === TOP_LEVEL && held.solution_revealed_at === null;
       await tx`
-        update ${table}
-        set hint_level = ${help.level},
+        update chain_attempt
+        set hint_level = ${help.level}, hint_step = ${step},
+          max_hint_level = greatest(max_hint_level, ${help.level}),
           real_attempt_at = coalesce(real_attempt_at, ${help.attempted ? now : null}),
           solution_revealed_at = coalesce(solution_revealed_at, ${reveals ? now : null}),
           revealed_after_attempt =
             coalesce(revealed_after_attempt, ${reveals ? help.afterAttempt : null})
         where id = ${exercise.id}
       `;
+      // Level 4 reveals the step on the chain itself, where the student
+      // reads it whatever becomes of the reply: it is not taken back.
+      if (!help.climbed || help.level === TOP_LEVEL) return { help, undo: nothing };
       const undo = async () => {
-        // Only if nothing has moved the ladder since. The attempt the
-        // student showed stays on record: it was real.
         await sql`
-          update ${table}
-          set hint_level = ${held.hint_level}
-            ${reveals ? sql`, solution_revealed_at = null, revealed_after_attempt = null` : sql``}
-          where id = ${exercise.id} and hint_level = ${help.level}
-            and ${closed} is null
+          update chain_attempt
+          set hint_level = ${held.hint_level}, hint_step = ${held.hint_step},
+            max_hint_level = ${held.max_hint_level}
+          where id = ${exercise.id} and hint_step = ${step}
+            and hint_level = ${help.level} and completed_at is null
         `;
       };
       return { help, undo };
@@ -464,6 +550,12 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             : { chainAttemptId: exercise.id },
         );
       }
+      // Whether the conversation itself is about the exercise. A message in
+      // a free conversation that repeats the question of an open exercise
+      // is held to that exercise's ladder all the same: pasting it here is
+      // no way round.
+      const bound = exercise !== null;
+      exercise ??= await exercisePasted({ sql, clock }, student, followed, message);
 
       // The exchange so far, for the model, and the notions it has cited.
       const earlier = conversation
@@ -543,7 +635,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             const stored = await store({
               student,
               conversation,
-              exercise,
+              exercise: bound ? exercise : null,
               message,
               content: wording.content,
               cited: null,
@@ -560,6 +652,8 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
           // is, from the server's own check of the message. Nothing else in
           // the request is read for it.
           let level: HintLevel | null = null;
+          let repeated = false;
+          let solution: string | undefined;
           let undo = async () => {};
           if (exercise?.inProgress) {
             const check = await whole(
@@ -574,7 +668,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             );
             if (!check.ok) return { ok: false, reason: "tutor-unavailable" };
             const moved = await climb(student, exercise, readAttemptCheck(check.text));
-            if (moved?.help.kind === "ask-for-attempt") {
+            if (moved && moved.help.kind !== "level") {
               // No attempt, no help: the server's own words, and no call
               // to the tutoring model at all. They arrive with the outcome:
               // the stream carries only what the model writes.
@@ -582,9 +676,12 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
               const stored = await store({
                 student,
                 conversation,
-                exercise,
+                exercise: bound ? exercise : null,
                 message,
-                content: ASK_FOR_ATTEMPT,
+                content:
+                  moved.help.kind === "ask-for-attempt"
+                    ? ASK_FOR_ATTEMPT
+                    : ASK_BEFORE_SOLUTION,
                 cited: candidates[0] ?? null,
                 callId: null,
                 hintLevel: 0,
@@ -593,9 +690,22 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
               await counted.release();
               return { ok: true, ...stored, remaining: counted.remaining + 1 };
             }
-            if (moved) {
+            if (moved && moved.help.kind === "level") {
               level = moved.help.level;
+              repeated = !moved.help.climbed;
               undo = moved.undo;
+              if (level === TOP_LEVEL) {
+                if (exercise.kind === "attempt") {
+                  solution = exercise.solution;
+                } else {
+                  // On a chain the solution is that of the step in hand:
+                  // revealed on the chain itself, as its own reveal does,
+                  // before the model is shown it.
+                  const step = await chains.revealByTutor(student, exercise.id);
+                  if (!step) return { ok: false, reason: "tutor-unavailable" };
+                  solution = `${step.text} (résultat attendu : ${step.expected})`;
+                }
+              }
             }
           }
 
@@ -607,16 +717,14 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
               candidates,
               excerpts: retrieved.excerpts,
               ...(exercise ? { exercise: exercise.statement } : {}),
-              // The stored next step leaves the server at level 3 and the
-              // stored solution at level 4: never earlier.
-              ...(exercise && level !== null
+              // The stored solution leaves the server at level 4: never
+              // earlier, and on a chain for the step in hand alone.
+              ...(level !== null
                 ? {
                     help: {
                       level,
-                      ...(level === 3 && exercise.nextStep !== null
-                        ? { nextStep: exercise.nextStep }
-                        : {}),
-                      ...(level === TOP_LEVEL ? { solution: exercise.solution } : {}),
+                      repeated,
+                      ...(solution === undefined ? {} : { solution }),
                     },
                   }
                 : {}),
@@ -702,7 +810,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
           const stored = await store({
             student,
             conversation,
-            exercise,
+            exercise: bound ? exercise : null,
             message,
             content,
             cited,
@@ -855,18 +963,34 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
         return { ok: false, reason: "invalid-since" };
       }
       const from = since ?? null;
-      // A graded exercise is a learning event; whether a real attempt came
-      // before the tutor's solution was recorded on its attempt at the reveal.
+      // Every exercise where grading or a reveal happened: the attempts
+      // and the chain attempts with a learning event or with a solution the
+      // tutor revealed. One that was revealed and then abandoned counts too:
+      // leaving it out would hide exactly what the figure is for. Whether a
+      // real attempt came first was recorded at the reveal. With `since`,
+      // an exercise counts by its grading or by its reveal, whichever falls
+      // in the period.
       const [row] = await sql<{ graded: number; revealed: number }[]>`
+        with exercise as (
+          select attempt.revealed_after_attempt, attempt.solution_revealed_at,
+            event.created_at as graded_at
+          from attempt
+          left join learning_event event on event.attempt_id = attempt.id
+          union all
+          select chain.revealed_after_attempt, chain.solution_revealed_at,
+            event.created_at as graded_at
+          from chain_attempt chain
+          left join learning_event event on event.chain_attempt_id = chain.id
+        )
         select count(*)::int as graded,
-          count(*) filter (
-            where coalesce(attempt.revealed_after_attempt, chain.revealed_after_attempt)
-              = false
-          )::int as revealed
-        from learning_event event
-        left join attempt on attempt.id = event.attempt_id
-        left join chain_attempt chain on chain.id = event.chain_attempt_id
-        where ${from}::timestamptz is null or event.created_at >= ${from}
+          count(*) filter (where revealed_after_attempt = false)::int as revealed
+        from exercise
+        where (graded_at is not null or solution_revealed_at is not null)
+          and (
+            ${from}::timestamptz is null
+            or graded_at >= ${from}
+            or solution_revealed_at >= ${from}
+          )
       `;
       const graded = row?.graded ?? 0;
       const revealed = row?.revealed ?? 0;

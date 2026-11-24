@@ -63,8 +63,11 @@ export type ContextInput = {
    */
   help?: {
     level: HintLevel;
-    /** The stored next step: only ever passed at level 3. */
-    nextStep?: string;
+    /**
+     * True when this level was already given: the reply reacts to what the
+     * student wrote and adds nothing beyond it.
+     */
+    repeated: boolean;
     /** The stored solution: only ever passed at level 4. */
     solution?: string;
   };
@@ -91,12 +94,13 @@ export function tutorContext(input: ContextInput): string {
     lines.push("", "EXERCICE EN COURS (énoncé vu par l'élève) :", input.exercise);
   }
   if (input.help) {
-    const { level, nextStep, solution } = input.help;
+    const { level, repeated, solution } = input.help;
     lines.push(
       "",
-      `NIVEAU D'AIDE : ${level} sur 4. Donne ${LEVEL_INSTRUCTIONS[level]}. Rien de plus que ce niveau.`,
+      repeated && level > 0
+        ? `NIVEAU D'AIDE : ${level} sur 4, déjà donné. Réagis à ce que l'élève vient d'écrire, dis-lui si sa tentative va dans le bon sens, et n'ajoute rien au-delà de ce niveau. Pour mémoire, ce niveau : ${LEVEL_INSTRUCTIONS[level]}.`
+        : `NIVEAU D'AIDE : ${level} sur 4. ${LEVEL_INSTRUCTIONS[level]}. Rien de plus que ce niveau.`,
     );
-    if (nextStep !== undefined) lines.push("ÉTAPE SUIVANTE ENREGISTRÉE :", nextStep);
     if (solution !== undefined) lines.push("SOLUTION ENREGISTRÉE :", solution);
   }
   if (input.shownSolution !== undefined) {

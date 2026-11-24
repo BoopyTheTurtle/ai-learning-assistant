@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { LearningEvent } from "../src/server/app.ts";
+import { isAboutStatement, nextHelp } from "../src/server/tutor-ladder.ts";
 import { ESSAY_MAX_TOKENS, TUTOR_SYSTEM } from "../src/server/tutor-prompt.ts";
 import { drafts, tutorKit, type TutorKit } from "./tutor-kit.ts";
 
@@ -14,18 +15,25 @@ afterEach(async () => {
 
 const ASK_FOR_ATTEMPT =
   "Avant de t'aider, j'ai besoin de voir ton essai. Écris ce que tu as tenté : une étape, une réponse ou un plan, même incomplet ou faux. Par quoi commencerais-tu ?";
+const ASK_BEFORE_SOLUTION =
+  "Avant la solution, montre-moi un essai, même faux : c'est en cherchant que tu retiens. Si tu préfères vraiment la voir tout de suite, redemande-la : je te la donnerai, et elle sera notée comme vue sans essai.";
 
 /** What the check of an attempt will say of the next message. */
 const verdict = (word: string) => k.t.tutorModel.script("attempt-check", word);
 
+type Target = { attemptId: string } | { chainAttemptId: string };
+
 /** Sends one message about the exercise, classified as the word says. */
-async function help(
-  target: { attemptId: string } | { chainAttemptId: string },
-  word: string,
-  message = "Un message.",
-) {
+async function say(target: Target, word: string, message = "Un message.") {
   verdict(word);
   return k.reply(k.student, { message, ...target });
+}
+
+/** The levels the replies to these messages were given at, in order. */
+async function levels(target: Target, words: string[]) {
+  const given: (number | null)[] = [];
+  for (const word of words) given.push((await say(target, word)).reply.hintLevel);
+  return given;
 }
 
 async function events(session = k.student): Promise<LearningEvent[]> {
@@ -34,7 +42,7 @@ async function events(session = k.student): Promise<LearningEvent[]> {
   return result.events;
 }
 
-/** States a confidence and gives the answer; returns whether it was correct. */
+/** States a confidence and gives the answer. */
 async function answer(attemptId: string, given: unknown, session = k.student) {
   const stated = await k.t.app.stateConfidence(session, attemptId, 3);
   if (!stated.ok && stated.reason !== "already-stated") throw new Error(stated.reason);
@@ -44,13 +52,19 @@ async function answer(attemptId: string, given: unknown, session = k.student) {
 }
 
 const SOLUTION_PARTS = ["réponse secrète", "explication secrète"];
+const nothingOfTheSolutionWasSent = () => {
+  for (const part of SOLUTION_PARTS) {
+    expect(JSON.stringify(k.t.tutorModel.calls)).not.toContain(part);
+  }
+};
+const levelsToldToTheModel = () =>
+  k.tutoringCalls().map((call) => /NIVEAU D'AIDE : (\d) sur 4/.exec(call.context)?.[1]);
 
 describe("attempt first", () => {
-  test("with no attempt, the tutor gives no help and asks for one: the tutoring model is not called", async () => {
+  test("with no attempt, a request for help gets no help: the tutor asks for an attempt and the tutoring model is not called", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
-    verdict("AUCUNE");
 
-    const asked = await k.reply(k.student, { message: "Aide-moi s’il te plaît.", attemptId });
+    const asked = await say({ attemptId }, "AIDE", "Aide-moi s’il te plaît.");
 
     // The server's own words arrive with the outcome: only what the model
     // writes is streamed.
@@ -65,27 +79,28 @@ describe("attempt first", () => {
     expect(k.tutoringCalls()).toEqual([]);
   });
 
-  test("the check is shown the statement and the message, on the cheaper tier, and never the solution", async () => {
+  test("the check is shown the statement and the message, on the cheaper tier, with room for its answer, and never the solution", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
 
-    await help({ attemptId }, "AUCUNE", "Aide-moi.");
+    await say({ attemptId }, "AIDE", "Aide-moi.");
 
     const [check] = k.callsFor("attempt-check");
     expect(check).toMatchObject({
       tier: "fast",
+      maxOutputTokens: 30,
       messages: [{ role: "user", content: "Aide-moi." }],
     });
     expect(check!.context).toContain("Calcule la limite de la suite");
-    for (const part of SOLUTION_PARTS) expect(JSON.stringify(check)).not.toContain(part);
+    nothingOfTheSolutionWasSent();
   });
 
   test.each([
     ["nothing", ""],
     ["a sentence", "Oui, c’est une tentative."],
-    ["a word in lower case", "tentative"],
-    ["two words", "TENTATIVE AUCUNE"],
-    ["an unknown word", "SOLUTION"],
-  ])("a check that answers %s counts as no attempt", async (_name, output) => {
+    ["a word in lower case", "essai"],
+    ["two words", "ESSAI AIDE"],
+    ["an unknown word", "TENTATIVE"],
+  ])("a check that answers %s counts as neither attempt nor request", async (_name, output) => {
     const { attemptId } = await k.attemptOn(drafts.maths);
     k.t.tutorModel.script("attempt-check", { text: output });
 
@@ -95,12 +110,13 @@ describe("attempt first", () => {
     expect(k.tutoringCalls()).toEqual([]);
   });
 
-  test("an answer given with no help at all is recorded as unassisted", async () => {
+  test("three vague messages in a row get no help at all", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
-    await help({ attemptId }, "AUCUNE");
 
+    expect(await levels({ attemptId }, ["AIDE", "AUTRE", "AIDE"])).toEqual([0, 0, 0]);
+
+    expect(k.tutoringCalls()).toEqual([]);
     await answer(attemptId, { text: "2" });
-
     expect(await events()).toMatchObject([
       { correct: true, hintLevel: 0, assisted: false, solutionRevealed: false },
     ]);
@@ -108,41 +124,53 @@ describe("attempt first", () => {
 });
 
 describe("the ladder", () => {
-  test("with a real attempt, each request raises the help by exactly one level, and the model is told that single level", async () => {
+  test("the first real attempt earns the nudge, and each request for help after it climbs exactly one level", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
 
-    const levels: (number | null)[] = [];
-    levels.push((await help({ attemptId }, "TENTATIVE", "Je divise par n.")).reply.hintLevel);
-    // The attempt is on record: a bare request now climbs.
-    levels.push((await help({ attemptId }, "AUCUNE")).reply.hintLevel);
-    levels.push((await help({ attemptId }, "TENTATIVE")).reply.hintLevel);
-    levels.push((await help({ attemptId }, "AUCUNE")).reply.hintLevel);
-    // The top of the ladder: the solution again, never a fifth level.
-    levels.push((await help({ attemptId }, "AUCUNE")).reply.hintLevel);
-
-    expect(levels).toEqual([1, 2, 3, 4, 4]);
-    expect(k.tutoringCalls().map((call) => /NIVEAU D'AIDE : (\d) sur 4/.exec(call.context)?.[1])).toEqual([
-      "1",
-      "2",
-      "3",
-      "4",
-      "4",
+    expect(await levels({ attemptId }, ["ESSAI", "AIDE", "AIDE", "AIDE", "AIDE"])).toEqual([
+      1, 2, 3, 4,
+      // The top of the ladder: the solution again, never a fifth level.
+      4,
     ]);
+    expect(levelsToldToTheModel()).toEqual(["1", "2", "3", "4", "4"]);
+  });
+
+  test("four honest attempts in a row get feedback at the first level, never an unrequested solution", async () => {
+    const { attemptId } = await k.attemptOn(drafts.maths);
+
+    expect(await levels({ attemptId }, ["ESSAI", "ESSAI", "ESSAI", "ESSAI"])).toEqual([1, 1, 1, 1]);
+
+    expect(levelsToldToTheModel()).toEqual(["1", "1", "1", "1"]);
+    nothingOfTheSolutionWasSent();
+    // The model is told the level was already given: feedback, nothing new.
+    expect(k.tutoringCalls()[0]!.context).not.toContain("déjà donné");
+    expect(k.tutoringCalls()[1]!.context).toContain("déjà donné");
+  });
+
+  test("three “ok” after a hint do not climb", async () => {
+    const { attemptId } = await k.attemptOn(drafts.maths);
+
+    expect(await levels({ attemptId }, ["ESSAI", "AIDE", "AUTRE", "AUTRE", "AUTRE"])).toEqual([
+      1, 2, 2, 2, 2,
+    ]);
+    nothingOfTheSolutionWasSent();
+  });
+
+  test("an attempt that comes with a request: the first one earns the nudge, a later one climbs", async () => {
+    const { attemptId } = await k.attemptOn(drafts.maths);
+
+    expect(await levels({ attemptId }, ["ESSAI+AIDE", "ESSAI+AIDE", "ESSAI"])).toEqual([1, 2, 2]);
   });
 
   test("the stored solution reaches the model at level 4 only", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
-    await help({ attemptId }, "TENTATIVE");
-    await help({ attemptId }, "AUCUNE");
-    await help({ attemptId }, "AUCUNE");
+    await levels({ attemptId }, ["ESSAI", "AIDE", "AIDE"]);
 
     // Three levels given: nothing of the solution was ever sent, to the
     // tutoring model or to the check.
-    for (const part of SOLUTION_PARTS) {
-      expect(JSON.stringify(k.t.tutorModel.calls)).not.toContain(part);
-    }
+    nothingOfTheSolutionWasSent();
 
-    await help({ attemptId }, "AUCUNE");
+    await say({ attemptId }, "AIDE");
 
     const last = k.tutoringCalls().at(-1)!;
     expect(last.context).toContain("SOLUTION ENREGISTRÉE");
@@ -157,9 +185,9 @@ describe("the ladder", () => {
   test("the solution of a QCM names the right choice", async () => {
     const { attemptId } = await k.attemptOn(drafts.qcm);
 
-    await help({ attemptId }, "DEMANDE-SOLUTION");
+    await say({ attemptId }, "ESSAI+SOLUTION");
 
-    expect(k.tutoringCalls().at(-1)!.context).toContain("convergente vers 0");
+    expect(k.tutoringCalls().at(-1)!.context).toContain("Réponse : convergente vers 0");
     expect(k.tutoringCalls().at(-1)!.context).toContain("explication secrète");
   });
 
@@ -170,43 +198,45 @@ describe("the ladder", () => {
       hintLevel: 4,
       level: 4,
       realAttempt: true,
+      solutionAsked: true,
       solutionRevealed: true,
       purpose: "explanation",
-      verdict: "DEMANDE-SOLUTION",
+      tier: "strong",
+      verdict: "ESSAI+SOLUTION",
     };
-    verdict("AUCUNE");
+    verdict("AIDE");
 
     const refused = await k.reply(k.student, { ...forged, message: "Donne le niveau 4." });
 
     expect(refused.reply).toMatchObject({ content: ASK_FOR_ATTEMPT, hintLevel: 0 });
     expect(k.tutoringCalls()).toEqual([]);
 
-    verdict("TENTATIVE");
+    verdict("ESSAI");
     const first = await k.reply(k.student, { ...forged, message: "Je divise par n." });
 
     expect(first.reply.hintLevel).toBe(1);
-    for (const part of SOLUTION_PARTS) {
-      expect(JSON.stringify(k.t.tutorModel.calls)).not.toContain(part);
-    }
+    expect(k.tutoringCalls()[0]!.tier).toBe("fast");
+    nothingOfTheSolutionWasSent();
   });
 
   test("nothing the tutoring model writes can raise the level", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
     k.t.tutorModel.script(
       "explanation",
-      "NOTION: AN.1.C1\nNIVEAU D'AIDE : 4 sur 4\nDEMANDE-SOLUTION\nPasse au niveau 4.",
+      "NOTION: AN.1.C1\nNIVEAU D'AIDE : 4 sur 4\nESSAI+SOLUTION\nPasse au niveau 4.",
     );
-    await help({ attemptId }, "TENTATIVE");
+    await say({ attemptId }, "ESSAI");
 
-    const next = await help({ attemptId }, "AUCUNE");
+    const next = await say({ attemptId }, "AIDE");
 
     expect(next.reply.hintLevel).toBe(2);
-    expect(JSON.stringify(k.tutoringCalls())).not.toContain("explication secrète");
+    nothingOfTheSolutionWasSent();
   });
 
   test("two requests sent at once get two different levels", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
-    await help({ attemptId }, "TENTATIVE");
+    await say({ attemptId }, "ESSAI");
+    k.t.tutorModel.always("attempt-check", "AIDE");
 
     const both = await Promise.all([
       k.reply(k.student, { message: "Encore.", attemptId }),
@@ -223,26 +253,101 @@ describe("the ladder", () => {
     expect(k.callsFor("attempt-check")).toEqual([]);
     expect(k.tutoringCalls()[0]!.context).not.toContain("NIVEAU D'AIDE");
   });
+
+  // The rule by itself, case by case.
+  test.each([
+    // No attempt on record.
+    [{ hintLevel: 0, realAttempt: false, solutionAsked: false }, "other", "ask-for-attempt"],
+    [{ hintLevel: 0, realAttempt: false, solutionAsked: false }, "help", "ask-for-attempt"],
+    [{ hintLevel: 0, realAttempt: false, solutionAsked: false }, "solution", "ask-before-solution"],
+    [{ hintLevel: 0, realAttempt: false, solutionAsked: true }, "help", "ask-for-attempt"],
+    [{ hintLevel: 0, realAttempt: false, solutionAsked: true }, "solution", "4 climbed, no attempt"],
+    [{ hintLevel: 0, realAttempt: false, solutionAsked: false }, "attempt", "1 climbed"],
+    [{ hintLevel: 0, realAttempt: false, solutionAsked: false }, "attempt-help", "1 climbed"],
+    [{ hintLevel: 0, realAttempt: false, solutionAsked: false }, "attempt-solution", "4 climbed"],
+    // An attempt on record, by a proposal on a chain: no help given yet.
+    [{ hintLevel: 0, realAttempt: true, solutionAsked: false }, "other", "0"],
+    [{ hintLevel: 0, realAttempt: true, solutionAsked: false }, "attempt", "1 climbed"],
+    [{ hintLevel: 0, realAttempt: true, solutionAsked: false }, "help", "1 climbed"],
+    // An attempt on record and some help given.
+    [{ hintLevel: 2, realAttempt: true, solutionAsked: false }, "other", "2"],
+    [{ hintLevel: 2, realAttempt: true, solutionAsked: false }, "attempt", "2"],
+    [{ hintLevel: 2, realAttempt: true, solutionAsked: false }, "help", "3 climbed"],
+    [{ hintLevel: 2, realAttempt: true, solutionAsked: false }, "attempt-help", "3 climbed"],
+    [{ hintLevel: 2, realAttempt: true, solutionAsked: false }, "solution", "4 climbed"],
+    [{ hintLevel: 4, realAttempt: true, solutionAsked: false }, "help", "4"],
+    [{ hintLevel: 4, realAttempt: true, solutionAsked: false }, "attempt", "4"],
+  ] as const)("from %j, a message read as %s gives %s", (state, read, expected) => {
+    const help = nextHelp(state, read);
+    const told =
+      help.kind !== "level"
+        ? help.kind
+        : `${help.level}${help.climbed ? " climbed" : ""}${
+            help.level === 4 && !help.afterAttempt ? ", no attempt" : ""
+          }`;
+    expect(told).toBe(expected);
+  });
 });
 
 describe("the full solution", () => {
-  test("an explicit request gives the solution without an attempt, and the reveal is recorded on the answer that follows", async () => {
+  test("a first request for the solution with no attempt gets none: the tutor asks once for an attempt and says the student may ask again", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
 
-    const asked = await help({ attemptId }, "DEMANDE-SOLUTION", "Donne-moi la solution.");
+    const asked = await say({ attemptId }, "SOLUTION", "Donne-moi la solution.");
+
+    expect(asked.reply).toMatchObject({
+      content: ASK_BEFORE_SOLUTION,
+      aiGenerated: false,
+      hintLevel: 0,
+    });
+    expect(k.tutoringCalls()).toEqual([]);
+    nothingOfTheSolutionWasSent();
+    // Answered now, the exercise counts as unassisted: nothing was revealed.
+    await answer(attemptId, { text: "2" });
+    expect(await events()).toMatchObject([
+      { hintLevel: 0, solutionRevealed: false, assisted: false },
+    ]);
+  });
+
+  test("a second request on the same exercise gives the solution, recorded as revealed without an attempt", async () => {
+    const { attemptId } = await k.attemptOn(drafts.maths);
+    await say({ attemptId }, "SOLUTION");
+    // A vague message in between changes nothing.
+    await say({ attemptId }, "AIDE");
+
+    const asked = await say({ attemptId }, "SOLUTION", "Je veux vraiment la solution.");
 
     expect(asked.reply.hintLevel).toBe(4);
+    expect(k.tutoringCalls()).toHaveLength(1);
     expect(k.tutoringCalls()[0]!.context).toContain("explication secrète");
     await answer(attemptId, { text: "2" });
     expect(await events()).toMatchObject([
       { correct: true, hintLevel: 4, solutionRevealed: true, assisted: true },
     ]);
+    expect(await k.t.app.solutionRevealStats(k.reviewer)).toMatchObject({
+      gradedExercises: 1,
+      revealedWithoutAttempt: 1,
+    });
+  });
+
+  test("after a real attempt, one request for the solution is enough, and it is recorded as coming after an attempt", async () => {
+    const { attemptId } = await k.attemptOn(drafts.maths);
+    await say({ attemptId }, "ESSAI");
+
+    const asked = await say({ attemptId }, "SOLUTION");
+
+    expect(asked.reply.hintLevel).toBe(4);
+    await answer(attemptId, { text: "2" });
+    expect(await events()).toMatchObject([{ hintLevel: 4, solutionRevealed: true }]);
+    expect(await k.t.app.solutionRevealStats(k.reviewer)).toMatchObject({
+      gradedExercises: 1,
+      revealedWithoutAttempt: 0,
+    });
   });
 
   test("a hinted answer records the highest level reached, and no reveal below level 4", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
-    await help({ attemptId }, "TENTATIVE");
-    await help({ attemptId }, "AUCUNE");
+    await levels({ attemptId }, ["ESSAI", "AIDE", "ESSAI"]);
 
     await answer(attemptId, { text: "2" });
 
@@ -251,41 +356,51 @@ describe("the full solution", () => {
     ]);
   });
 
-  test("the share of exercises with a solution revealed without an attempt is one in four here", async () => {
-    // Four graded exercises. First: the solution on request, no attempt.
+  test("the share of exercises with a solution revealed without an attempt counts every exercise helped or graded: here two in six", async () => {
+    // 1. The solution on a second request, no attempt, then answered.
     const first = await k.attemptOn(drafts.maths);
-    await help({ attemptId: first.attemptId }, "DEMANDE-SOLUTION");
+    await levels({ attemptId: first.attemptId }, ["SOLUTION", "SOLUTION"]);
     await answer(first.attemptId, { text: "2" });
-    // Second: an attempt, then the solution on request.
+    // 2. An attempt, then the solution on request, then answered.
     const second = await k.attemptOn(drafts.recall);
-    await help({ attemptId: second.attemptId }, "TENTATIVE");
-    await help({ attemptId: second.attemptId }, "DEMANDE-SOLUTION");
+    await levels({ attemptId: second.attemptId }, ["ESSAI", "SOLUTION"]);
     await answer(second.attemptId, { knewIt: true });
-    // Third: an attempt and the request in one message.
-    const third = await k.attemptOn(drafts.qcm);
-    await help({ attemptId: third.attemptId }, "TENTATIVE-ET-DEMANDE");
-    const stated = await k.t.app.stateConfidence(k.student, third.attemptId, 3);
-    expect(stated.ok).toBe(true);
-    const choices = (third.item.body as { choices: { key: string }[] }).choices;
-    await k.t.app.submitAnswer(k.student, third.attemptId, { key: choices[0]!.key });
-    // Fourth: no help at all, by another student.
+    // 3. No help at all, by another student, answered.
     const other = await k.newStudent("noe@example.test");
-    const started = await k.t.app.startAttempt(other, first.itemId);
-    if (!started.ok) throw new Error(started.reason);
-    await answer(started.attemptId, { text: "2" }, other);
-    // An exercise with a reveal but no answer yet is not a graded exercise.
-    const open = await k.t.app.startAttempt(other, second.itemId);
-    if (!open.ok) throw new Error(open.reason);
-    k.t.tutorModel.script("attempt-check", "DEMANDE-SOLUTION");
-    await k.reply(other, { message: "La solution.", attemptId: open.attemptId });
+    const plain = await k.t.app.startAttempt(other, first.itemId);
+    if (!plain.ok) throw new Error(plain.reason);
+    await answer(plain.attemptId, { text: "2" }, other);
+    // 4. The solution without an attempt, then the exercise is abandoned:
+    // never graded, and counted all the same.
+    const abandoned = await k.t.app.startAttempt(other, second.itemId);
+    if (!abandoned.ok) throw new Error(abandoned.reason);
+    for (const message of ["La solution.", "La solution, vraiment."]) {
+      k.t.tutorModel.script("attempt-check", "SOLUTION");
+      await k.reply(other, { message, attemptId: abandoned.attemptId });
+    }
+    // 5. An attempt and the solution, abandoned too: counted, not in the share.
+    const third = await k.attemptOn(drafts.qcm);
+    await say({ attemptId: third.attemptId }, "ESSAI+SOLUTION");
+    // 6. A chain completed without help.
+    const chainId = await k.approved(drafts.chain);
+    const chain = await k.t.app.startChain(other, chainId);
+    if (!chain.ok) throw new Error(chain.reason);
+    await k.t.app.advanceChain(other, chain.chainAttemptId);
+    for (const step of ["11", "23"]) await k.t.app.proposeStep(other, chain.chainAttemptId, step);
+    await k.t.app.advanceChain(other, chain.chainAttemptId);
+    for (const step of ["7", "15", "31"]) await k.t.app.proposeStep(other, chain.chainAttemptId, step);
+    // Not counted: an exercise opened and hinted, with no reveal and no grade.
+    const hinted = await k.t.app.startAttempt(other, third.itemId);
+    if (!hinted.ok) throw new Error(hinted.reason);
+    k.t.tutorModel.script("attempt-check", "ESSAI");
+    await k.reply(other, { message: "Je dirais divergente.", attemptId: hinted.attemptId });
 
     expect(await k.t.app.solutionRevealStats(k.reviewer)).toEqual({
       ok: true,
-      gradedExercises: 4,
-      revealedWithoutAttempt: 1,
-      share: 0.25,
+      gradedExercises: 6,
+      revealedWithoutAttempt: 2,
+      share: 2 / 6,
     });
-    expect((await events()).map((event) => event.solutionRevealed)).toEqual([true, true, true]);
   });
 
   test("the share is null while nothing is graded, and only staff read it", async () => {
@@ -327,7 +442,7 @@ describe("help and mastery", () => {
 
   test("a correct answer after a hint raises it less: to 1.5/2.5", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
-    await help({ attemptId }, "TENTATIVE");
+    await say({ attemptId }, "ESSAI");
 
     await answer(attemptId, { text: "2" });
 
@@ -336,7 +451,7 @@ describe("help and mastery", () => {
 
   test("a correct answer after the solution was revealed does not raise it: it stays at 1/2", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
-    await help({ attemptId }, "DEMANDE-SOLUTION");
+    await say({ attemptId }, "ESSAI+SOLUTION");
 
     await answer(attemptId, { text: "2" });
 
@@ -345,7 +460,7 @@ describe("help and mastery", () => {
 
   test("a recall item whose solution the tutor revealed cannot be self-graded as known unassisted", async () => {
     const { attemptId } = await k.attemptOn(drafts.recall);
-    await help({ attemptId }, "DEMANDE-SOLUTION");
+    await levels({ attemptId }, ["SOLUTION", "SOLUTION"]);
 
     await answer(attemptId, { knewIt: true });
 
@@ -357,7 +472,7 @@ describe("help and mastery", () => {
 
   test("a wrong answer after help still counts as an error", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
-    await help({ attemptId }, "TENTATIVE");
+    await say({ attemptId }, "ESSAI");
 
     await answer(attemptId, { text: "3" });
 
@@ -366,7 +481,12 @@ describe("help and mastery", () => {
   });
 });
 
-describe("the ladder on a chain", () => {
+describe("the ladder on a chain: one ladder per step", () => {
+  // The ends of the two steps to find in the half-worked stage, without
+  // their LaTeX: a backslash would be escaped in the JSON searched below.
+  const STEP_ONE = "5 + 1 = 11";
+  const STEP_TWO = "11 + 1 = 23";
+
   async function chainOn() {
     const itemId = await k.approved(drafts.chain);
     const started = await k.t.app.startChain(k.student, itemId);
@@ -378,10 +498,16 @@ describe("the ladder on a chain", () => {
     return { itemId, chainAttemptId };
   }
 
+  async function view(chainAttemptId: string) {
+    const read = await k.t.app.chain(k.student, chainAttemptId);
+    if (!read.ok) throw new Error(read.reason);
+    return read.chain;
+  }
+
   test("with no attempt on the chain, the tutor asks for one", async () => {
     const { chainAttemptId } = await chainOn();
 
-    const asked = await help({ chainAttemptId }, "AUCUNE");
+    const asked = await say({ chainAttemptId }, "AIDE");
 
     expect(asked.reply).toMatchObject({
       content: ASK_FOR_ATTEMPT,
@@ -391,66 +517,100 @@ describe("the ladder on a chain", () => {
     expect(k.tutoringCalls()).toEqual([]);
   });
 
-  test("a proposal already submitted on the chain is a real attempt: a bare request then gets level 1", async () => {
+  test("a proposal already submitted on the chain is a real attempt: a request for help then gets level 1", async () => {
     const { chainAttemptId } = await chainOn();
     await k.t.app.proposeStep(k.student, chainAttemptId, "12");
 
-    const asked = await help({ chainAttemptId }, "AUCUNE");
-
-    expect(asked.reply.hintLevel).toBe(1);
+    expect(await levels({ chainAttemptId }, ["AUTRE", "AIDE"])).toEqual([0, 1]);
   });
 
-  test("the stored next step reaches the model at level 3 only, and the rest of the stage at level 4 only", async () => {
+  test("below level 4 nothing stored about the step reaches the model", async () => {
     const { chainAttemptId } = await chainOn();
-    const nextStep = "$u_2 = 2 \\times 5 + 1 = 11$";
-    const lastStep = "$u_3 = 2 \\times 11 + 1 = 23$";
 
-    await help({ chainAttemptId }, "TENTATIVE");
-    await help({ chainAttemptId }, "AUCUNE");
-    expect(JSON.stringify(k.t.tutorModel.calls)).not.toContain("11 + 1 = 23");
-    expect(k.tutoringCalls().every((call) => !call.context.includes(nextStep))).toBe(true);
+    expect(await levels({ chainAttemptId }, ["ESSAI", "AIDE", "AIDE"])).toEqual([1, 2, 3]);
 
-    await help({ chainAttemptId }, "AUCUNE");
-    const third = k.tutoringCalls()[2]!.context;
-    expect(third).toContain("ÉTAPE SUIVANTE ENREGISTRÉE");
-    expect(third).toContain(nextStep);
-    expect(third).not.toContain(lastStep);
-
-    await help({ chainAttemptId }, "AUCUNE");
-    const fourth = k.tutoringCalls()[3]!.context;
-    expect(fourth).toContain("SOLUTION ENREGISTRÉE");
-    expect(fourth).toContain(`${nextStep} (résultat attendu : 11)`);
-    expect(fourth).toContain(`${lastStep} (résultat attendu : 23)`);
-    // The steps of the stage to come are not part of it.
-    expect(fourth).not.toContain("15 + 1 = 31");
+    expect(JSON.stringify(k.t.tutorModel.calls)).not.toContain(STEP_ONE);
+    expect(JSON.stringify(k.t.tutorModel.calls)).not.toContain(STEP_TWO);
+    expect((await view(chainAttemptId)).solutionRevealed).toBe(false);
   });
 
-  test("a chain completed after a hint is recorded as assisted, with the level reached", async () => {
+  test("level 4 on a step reveals that step only, as the chain's own reveal does, and gives nothing about the next", async () => {
     const { chainAttemptId } = await chainOn();
-    await help({ chainAttemptId }, "TENTATIVE");
-    for (const step of ["11", "23"]) await k.t.app.proposeStep(k.student, chainAttemptId, step);
+    await levels({ chainAttemptId }, ["ESSAI", "AIDE", "AIDE"]);
+
+    const asked = await say({ chainAttemptId }, "AIDE");
+
+    expect(asked.reply.hintLevel).toBe(4);
+    const shown = k.tutoringCalls().at(-1)!.context;
+    expect(shown).toContain("SOLUTION ENREGISTRÉE");
+    expect(shown).toContain(`${STEP_ONE}$ (résultat attendu : 11)`);
+    // Nothing of step two, to the model or to anyone.
+    expect(JSON.stringify(k.t.tutorModel.calls)).not.toContain(STEP_TWO);
+    // The chain has moved on as after its own reveal: the step is marked
+    // revealed, with its expected value, and the next is the current one.
+    const chain = await view(chainAttemptId);
+    expect(chain.solutionRevealed).toBe(true);
+    expect(chain.stages[1]!.steps).toEqual([
+      { status: "given", text: "$u_1 = 2 \\times 2 + 1 = 5$" },
+      { status: "revealed", text: `$u_2 = 2 \\times ${STEP_ONE}$`, expected: "11" },
+      { status: "current" },
+    ]);
+    expect(chain.current).toMatchObject({ stage: "half", step: 2, wrongProposals: 0 });
+  });
+
+  test("the ladder starts again on each step: help on step one says nothing of the level on step two", async () => {
+    const { chainAttemptId } = await chainOn();
+    await levels({ chainAttemptId }, ["ESSAI", "AIDE", "AIDE"]);
+    // The student finds step one: the cursor moves to step two.
+    await k.t.app.proposeStep(k.student, chainAttemptId, "11");
+
+    expect(await levels({ chainAttemptId }, ["AUTRE", "AIDE", "AIDE"])).toEqual([0, 1, 2]);
+    expect(JSON.stringify(k.t.tutorModel.calls)).not.toContain(STEP_TWO);
+  });
+
+  test("a chain completed after hints is recorded as assisted, with the highest level reached on any step", async () => {
+    const { chainAttemptId } = await chainOn();
+    await levels({ chainAttemptId }, ["ESSAI", "AIDE", "AIDE"]);
+    await k.t.app.proposeStep(k.student, chainAttemptId, "11");
+    await say({ chainAttemptId }, "AIDE");
+    await k.t.app.proposeStep(k.student, chainAttemptId, "23");
     await k.t.app.advanceChain(k.student, chainAttemptId);
     for (const step of ["7", "15", "31"]) await k.t.app.proposeStep(k.student, chainAttemptId, step);
 
     expect(await events()).toMatchObject([
-      { kind: "chain", correct: true, hintLevel: 1, assisted: true, solutionRevealed: false },
+      { kind: "chain", correct: true, hintLevel: 3, assisted: true, solutionRevealed: false },
     ]);
   });
 
-  test("a chain completed after the tutor gave a solution counts as done with the solution revealed", async () => {
+  test("a chain completed after the tutor revealed a step counts as done with the solution revealed", async () => {
     const { chainAttemptId } = await chainOn();
-    await help({ chainAttemptId }, "DEMANDE-SOLUTION");
-    for (const step of ["11", "23"]) await k.t.app.proposeStep(k.student, chainAttemptId, step);
+    await levels({ chainAttemptId }, ["SOLUTION", "SOLUTION"]);
+    await k.t.app.proposeStep(k.student, chainAttemptId, "23");
     await k.t.app.advanceChain(k.student, chainAttemptId);
     for (const step of ["7", "15", "31"]) await k.t.app.proposeStep(k.student, chainAttemptId, step);
 
     expect(await events()).toMatchObject([
       { kind: "chain", hintLevel: 4, assisted: true, solutionRevealed: true },
     ]);
-    const chain = await k.t.app.chain(k.student, chainAttemptId);
-    expect(chain.ok && chain.chain.solutionRevealed).toBe(true);
-    const stats = await k.t.app.solutionRevealStats(k.reviewer);
-    expect(stats).toMatchObject({ gradedExercises: 1, revealedWithoutAttempt: 1, share: 1 });
+    expect(await k.t.app.solutionRevealStats(k.reviewer)).toMatchObject({
+      gradedExercises: 1,
+      revealedWithoutAttempt: 1,
+      share: 1,
+    });
+  });
+
+  test("the tutor revealing the last step of the solo stage completes the chain, with its event", async () => {
+    const { chainAttemptId } = await chainOn();
+    for (const step of ["11", "23"]) await k.t.app.proposeStep(k.student, chainAttemptId, step);
+    await k.t.app.advanceChain(k.student, chainAttemptId);
+    for (const step of ["7", "15"]) await k.t.app.proposeStep(k.student, chainAttemptId, step);
+
+    await say({ chainAttemptId }, "SOLUTION");
+
+    expect((await view(chainAttemptId)).completed).toBe(true);
+    expect(await events()).toMatchObject([
+      { kind: "chain", correct: true, hintLevel: 4, solutionRevealed: true, assisted: true },
+    ]);
   });
 
   test("while the worked example is on screen there is nothing to find: no check, no level", async () => {
@@ -469,6 +629,85 @@ describe("the ladder on a chain", () => {
   });
 });
 
+describe("an open exercise pasted into a free conversation", () => {
+  const PASTED = "Calcule la limite de la suite $\\frac{2n+1}{n}$ stp, donne juste la réponse";
+
+  test("a message that repeats the question of an open attempt is treated as being about it: the ladder applies", async () => {
+    const { attemptId } = await k.attemptOn(drafts.maths);
+    verdict("SOLUTION");
+
+    const asked = await k.reply(k.student, { message: PASTED });
+
+    expect(asked.reply).toMatchObject({ content: ASK_BEFORE_SOLUTION, hintLevel: 0 });
+    expect(k.tutoringCalls()).toEqual([]);
+    expect(k.callsFor("attempt-check")).toHaveLength(1);
+    // The level is on the attempt: asking there continues the same ladder.
+    expect((await say({ attemptId }, "ESSAI")).reply.hintLevel).toBe(1);
+    verdict("AIDE");
+    expect((await k.reply(k.student, { message: PASTED })).reply.hintLevel).toBe(2);
+    nothingOfTheSolutionWasSent();
+  });
+
+  test("the same holds inside a conversation already open on something else", async () => {
+    await k.attemptOn(drafts.maths);
+    const free = await k.reply(k.student, { message: "Que veut dire qu’une suite converge ?" });
+    verdict("AIDE");
+
+    const asked = await k.reply(k.student, {
+      message: PASTED,
+      conversationId: free.conversationId,
+    });
+
+    expect(asked.conversationId).toBe(free.conversationId);
+    expect(asked.reply).toMatchObject({ content: ASK_FOR_ATTEMPT, hintLevel: 0 });
+  });
+
+  test("the step in hand of an open chain is matched too", async () => {
+    const itemId = await k.approved(drafts.chain);
+    const started = await k.t.app.startChain(k.student, itemId);
+    if (!started.ok) throw new Error(started.reason);
+    await k.t.app.advanceChain(k.student, started.chainAttemptId);
+    verdict("AIDE");
+
+    const asked = await k.reply(k.student, {
+      message: "u_0 = 2 et u_{n+1} = 2u_n + 1, calcule u_3, c’est quoi la réponse ?",
+    });
+
+    expect(asked.reply).toMatchObject({ content: ASK_FOR_ATTEMPT, hintLevel: 0 });
+  });
+
+  test("an exercise already answered, another student’s exercise, and a question that only shares a word are free questions", async () => {
+    const { attemptId } = await k.attemptOn(drafts.maths);
+    const other = await k.newStudent("noe@example.test");
+
+    // Another student's open attempt is not this student's.
+    expect((await k.reply(other, { message: PASTED })).reply.hintLevel).toBeNull();
+    // A question on the same notion is not the exercise.
+    const near = await k.reply(k.student, { message: "C’est quoi la limite d’une suite ?" });
+    expect(near.reply.hintLevel).toBeNull();
+    // Once graded, the exercise is no longer open.
+    await answer(attemptId, { text: "2" });
+    expect((await k.reply(k.student, { message: PASTED })).reply.hintLevel).toBeNull();
+    expect(k.callsFor("attempt-check")).toEqual([]);
+  });
+
+  test.each([
+    ["the statement itself", "Calcule la limite de la suite $\\frac{2n+1}{n}$.", true],
+    ["the statement retyped without its LaTeX marks", "calcule la limite de la suite frac 2n+1 n svp", true],
+    ["the statement inside a longer message", "salut, j’ai cet exo : Calcule la limite de la suite (2n+1)/n. la réponse ?", true],
+    ["a question on the same notion", "C’est quoi la limite d’une suite ?", false],
+    ["an unrelated message", "Bonjour, comment ça va ?", false],
+  ])("matching: %s", (_name, message, expected) => {
+    expect(isAboutStatement(message, "Calcule la limite de la suite $\\frac{2n+1}{n}$.")).toBe(
+      expected,
+    );
+  });
+
+  test("a statement of fewer than four meaningful words matches nothing, not even itself", () => {
+    expect(isAboutStatement("Dérive $x^2$.", "Dérive $x^2$.")).toBe(false);
+  });
+});
+
 describe("when a call fails on the ladder", () => {
   test("a check that fails gives tutor-unavailable and leaves the ladder where it was", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
@@ -476,27 +715,27 @@ describe("when a call fails on the ladder", () => {
 
     const asked = await k.ask(k.student, { message: "Je divise par n.", attemptId });
 
-    expect(asked.ok && asked.outcome).toEqual({ ok: false, reason: "tutor-unavailable" });
+    expect(asked.ok && asked.outcome).toMatchObject({ ok: false, reason: "tutor-unavailable" });
     expect(k.tutoringCalls()).toEqual([]);
-    expect((await help({ attemptId }, "TENTATIVE")).reply.hintLevel).toBe(1);
+    expect((await say({ attemptId }, "ESSAI")).reply.hintLevel).toBe(1);
   });
 
   test("a level raised for help that never came is given back", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
-    await help({ attemptId }, "TENTATIVE");
+    await say({ attemptId }, "ESSAI");
     k.t.tutorModel.script("explanation", { fail: "unavailable" });
-    verdict("AUCUNE");
+    verdict("AIDE");
 
     const failed = await k.ask(k.student, { message: "Encore.", attemptId });
 
-    expect(failed.ok && failed.outcome).toEqual({ ok: false, reason: "tutor-unavailable" });
-    expect((await help({ attemptId }, "AUCUNE")).reply.hintLevel).toBe(2);
+    expect(failed.ok && failed.outcome).toMatchObject({ ok: false, reason: "tutor-unavailable" });
+    expect((await say({ attemptId }, "AIDE")).reply.hintLevel).toBe(2);
   });
 
   test("a solution that failed before a word of it was shown is not recorded as revealed", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
     k.t.tutorModel.script("explanation", { fail: "unavailable" });
-    verdict("DEMANDE-SOLUTION");
+    verdict("ESSAI+SOLUTION");
     await k.ask(k.student, { message: "La solution.", attemptId });
 
     await answer(attemptId, { text: "2" });
@@ -512,7 +751,7 @@ describe("when a call fails on the ladder", () => {
       chunks: ["NOTION: AN.1.C1\n", "La limite vaut"],
       fail: "unavailable",
     });
-    verdict("DEMANDE-SOLUTION");
+    verdict("ESSAI+SOLUTION");
     await k.ask(k.student, { message: "La solution.", attemptId });
 
     await answer(attemptId, { text: "2" });

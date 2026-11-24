@@ -27,7 +27,7 @@ const isCode = (value: string | undefined): value is string =>
 
 /** What each level of help is, in words. Level 0: the tutor only asked for an attempt. */
 const levelLabels: Record<number, string> = {
-  0: "Le tuteur attend d'abord ton essai",
+  0: "Aucune aide donnée pour l'instant : le tuteur attend ton essai",
   1: "Aide de niveau 1 sur 4 : un coup de pouce",
   2: "Aide de niveau 2 sur 4 : un rappel de la notion",
   3: "Aide de niveau 3 sur 4 : l'étape suivante",
@@ -163,10 +163,11 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
             <Maths text={statement} />
           </p>
           <p className="hint">
-            Le tuteur te demande d&apos;abord ton essai. Ensuite, chaque demande monte
-            d&apos;un niveau : un coup de pouce, un rappel de la notion, l&apos;étape
-            suivante, puis la solution complète. Une réponse trouvée avec de l&apos;aide
-            compte moins dans ta maîtrise ; après la solution, elle ne compte plus.
+            Le tuteur te demande d&apos;abord ton essai. Ensuite, chaque demande
+            d&apos;aide monte d&apos;un niveau, jamais plus : un coup de pouce, un
+            rappel de la notion, l&apos;étape suivante, puis la solution. Une réponse
+            trouvée avec de l&apos;aide compte moins dans ta maîtrise ; après la
+            solution, elle ne compte plus.
           </p>
           {backHref && (
             <p>

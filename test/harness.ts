@@ -43,7 +43,8 @@ export type ScriptedReply = {
 
 /**
  * Stands in for the AI model. Unscripted, a tutoring call answers a short
- * reply marked hors programme, the check of an attempt says there is one,
+ * reply marked hors programme, the check of an attempt says there is one
+ * and no request,
  * and the distress check says there is nothing to report.
  */
 export type FakeTutorModel = {
@@ -59,7 +60,7 @@ const MODEL_DEFAULTS: Record<ModelPurpose, string> = {
   explanation: "HORS-PROGRAMME\nRéponse d’essai.",
   "essay-feedback": "HORS-PROGRAMME\nRéponse d’essai.",
   "proof-feedback": "HORS-PROGRAMME\nRéponse d’essai.",
-  "attempt-check": "TENTATIVE",
+  "attempt-check": "ESSAI",
   "distress-check": "RAS",
 };
 

@@ -10,11 +10,16 @@ function scriptFor(request: ModelRequest): string {
   switch (request.purpose) {
     case "distress-check":
       return "RAS";
-    case "attempt-check":
-      if (/\b(solution|corrig[ée]|r[ée]ponse)\b/i.test(said) && /\b(donne|montre|veux)/i.test(said)) {
-        return "DEMANDE-SOLUTION";
-      }
-      return /[0-9=]|je pense|j['’]ai|il faut/i.test(said) ? "TENTATIVE" : "AUCUNE";
+    case "attempt-check": {
+      // A rough reading, enough to walk the ladder by hand in development.
+      const attempt = /[0-9=]|je pense|j['’]ai|il faut/i.test(said);
+      const solution =
+        /\b(solution|corrig[ée]|r[ée]ponse)\b/i.test(said) && /\b(donne|montre|veux)/i.test(said);
+      const help = /\b(aide|indice|bloque|encore|explique)/i.test(said);
+      const asks = solution ? "SOLUTION" : help ? "AIDE" : null;
+      if (attempt) return asks ? `ESSAI+${asks}` : "ESSAI";
+      return asks ?? "AUTRE";
+    }
     default: {
       // The first candidate the server listed, as a real model should cite.
       const code = /^- \[([^\]\s]+)\]/m.exec(request.context)?.[1];

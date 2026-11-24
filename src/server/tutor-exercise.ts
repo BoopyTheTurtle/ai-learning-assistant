@@ -6,6 +6,7 @@ import { lockedItems } from "./learner.ts";
 import type { Clock } from "./ports.ts";
 import { attemptStore, type AttemptRow } from "./practice.ts";
 import { isUuid } from "./programme.ts";
+import { isAboutStatement } from "./tutor-ladder.ts";
 
 // The exercise a tutor conversation is about, read for the tutor: one of the
 // student's own attempts or chain attempts, through the serving gate.
@@ -30,12 +31,16 @@ export type Exercise = {
    */
   inProgress: boolean;
   /**
-   * The stored solution of what is left to find. It leaves this object for
-   * the model at level 4 of the ladder, and nowhere else.
+   * The stored solution of what the student is looking for: that of the
+   * item, or on a chain that of the step in hand and of no other. It leaves
+   * this object for the model at level 4 of the ladder, and nowhere else.
    */
   solution: string;
-  /** For a chain, the stored next step: given at level 3 only. */
-  nextStep: string | null;
+  /**
+   * On a chain, the step in hand, "<stage>:<step>": the ladder is per step.
+   * Null for an attempt.
+   */
+  stepKey: string | null;
   /**
    * What the student has already been shown of the solution: that of an
    * attempt once it is graded. The tutor may then explain it freely.
@@ -83,7 +88,7 @@ function attemptExercise(attempt: AttemptRow, accountId: string): Found {
     statement: statementOf(practiceItemOf(attempt, accountId).body),
     inProgress: !graded,
     solution,
-    nextStep: null,
+    stepKey: null,
     shown: graded ? solution : null,
   };
 }
@@ -91,27 +96,27 @@ function attemptExercise(attempt: AttemptRow, accountId: string): Found {
 function chainExercise(chain: ChainRow): Found {
   const body = chain.body as ChainBody;
   const stage = body.stages[chain.stage];
-  // The steps from the cursor on: what the student has not yet been shown.
-  // The worked stage is shown whole and leaves nothing to find.
-  const left =
+  // The step in hand: the one the student must produce now. The worked
+  // stage is shown whole and leaves nothing to find, and so does a stage
+  // whose every step is behind.
+  const step =
     stage && chain.stage > 0 && chain.completed_at === null
-      ? stage.steps.slice(chain.step)
-      : [];
+      ? stage.steps[chain.step]
+      : undefined;
   return {
     kind: "chain",
     id: chain.chain_attempt_id,
     itemId: chain.item_id,
     // The stage in hand: its statement is on the student's screen.
     statement: `${body.title}\n${stage?.statement ?? ""}`,
-    inProgress: left.length > 0,
-    solution: left
-      .map((step) =>
-        step.expected === undefined
+    inProgress: step !== undefined,
+    solution:
+      step === undefined
+        ? ""
+        : step.expected === undefined
           ? step.text
           : `${step.text} (résultat attendu : ${step.expected})`,
-      )
-      .join("\n"),
-    nextStep: left[0]?.text ?? null,
+    stepKey: step === undefined ? null : `${chain.stage}:${chain.step}`,
     shown: null,
   };
 }
@@ -162,4 +167,62 @@ export async function exerciseOf(
     nodeIds: tags.map((tag) => tag.id),
     proof: tags.some((tag) => tag.type === "demonstration"),
   };
+}
+
+/** How many of the student's open exercises a free message is compared with. */
+const OPEN_EXERCISES = 30;
+
+/**
+ * The open exercise a message sent outside any exercise is in fact about,
+ * if there is one: the first of the student's open attempts and open chain
+ * attempts, the most recent first, whose question the message repeats (see
+ * `isAboutStatement`). A student who pastes an open exercise into a free
+ * conversation is then held to the ladder like anyone else.
+ */
+export async function exercisePasted(
+  deps: { sql: Sql; clock: Clock },
+  student: Student,
+  followed: string[],
+  message: string,
+): Promise<Exercise | null> {
+  const { sql } = deps;
+  const open = await sql<
+    {
+      kind: "attempt" | "chain";
+      id: string;
+      body: Record<string, unknown>;
+      stage: number | null;
+    }[]
+  >`
+    select 'attempt' as kind, attempt.id, version.body, null::int as stage,
+      attempt.started_at
+    from attempt
+    join content_item_version version on version.id = attempt.item_version_id
+    where attempt.account_id = ${student.id} and attempt.answered_at is null
+    union all
+    select 'chain' as kind, chain.id, version.body, chain.stage, chain.started_at
+    from chain_attempt chain
+    join content_item_version version on version.id = chain.item_version_id
+    where chain.account_id = ${student.id} and chain.completed_at is null
+      and chain.stage > 0
+    order by started_at desc
+    limit ${OPEN_EXERCISES}
+  `;
+  for (const row of open) {
+    // What is compared is the question alone: the prompt of an item, the
+    // statement of the stage in hand of a chain.
+    const question =
+      row.kind === "attempt"
+        ? row.body.prompt
+        : (row.body as ChainBody).stages[row.stage ?? 0]?.statement;
+    if (typeof question !== "string" || !isAboutStatement(message, question)) continue;
+    const exercise = await exerciseOf(
+      deps,
+      student,
+      followed,
+      row.kind === "attempt" ? { attemptId: row.id } : { chainAttemptId: row.id },
+    );
+    if (exercise?.inProgress) return exercise;
+  }
+  return null;
 }

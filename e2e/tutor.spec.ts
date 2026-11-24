@@ -267,7 +267,7 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
   await expect(replies.first()).toContainText("Notion du programme : Les océans");
   await expect(replies.first()).toContainText("j'ai besoin de voir ton essai");
   await expect(replies.first()).toContainText("Message automatique");
-  await expect(replies.first()).toContainText("Le tuteur attend d'abord ton essai");
+  await expect(replies.first()).toContainText("le tuteur attend ton essai");
   // With an attempt, help climbs one level at a time.
   await studentPage.getByLabel("Ton message").fill("Je pense que c'est la ZEE, est-ce juste ?");
   await studentPage.getByRole("button", { name: "Envoyer", exact: true }).click();
