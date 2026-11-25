@@ -1,0 +1,46 @@
+# https for the site, with certificates from Let's Encrypt. Every log line,
+# access or error, keeps the method, path, status, and timing, and nothing
+# about the visitor: no query string or header that could carry a sign-in or
+# consent token, no IP address, no browser (ADR 0003).
+
+(redacted) {
+	output stdout
+	format filter {
+		wrap json
+		fields {
+			request>uri regexp \?.*$ ?[removed]
+			request>remote_ip delete
+			request>remote_port delete
+			request>client_ip delete
+			request>headers>User-Agent delete
+			request>headers>Referer delete
+			request>headers>Cookie delete
+			request>headers>Authorization delete
+			resp_headers>Set-Cookie delete
+			resp_headers>Location delete
+		}
+	}
+}
+
+{
+	email {$ACME_EMAIL}
+	# Errors such as an upstream that is down carry the request too.
+	log default {
+		import redacted
+	}
+}
+
+www.{$SITE_DOMAIN} {
+	redir https://{$SITE_DOMAIN}{uri} permanent
+}
+
+{$SITE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000 {
+		# The tutor streams its replies: pass each piece on at once.
+		flush_interval -1
+	}
+	log {
+		import redacted
+	}
+}

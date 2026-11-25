@@ -1,0 +1,13 @@
+# Never in the build context: secrets, local data, and build output.
+.env*
+.data/
+.outbox/
+.eval/
+.next/
+node_modules/
+test-results/
+playwright-report/
+maths-checker/.venv/
+**/__pycache__/
+.git/
+.claude/

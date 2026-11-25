@@ -37,6 +37,9 @@ const securityHeaders = [
 ];
 
 const config: NextConfig = {
+  // The production image runs the self-contained server `next build` writes
+  // to .next/standalone (Dockerfile).
+  output: "standalone",
   // The Postgres driver runs in Node only; keep it out of the bundler.
   serverExternalPackages: ["postgres"],
   // Programme documents are uploaded through a server action.

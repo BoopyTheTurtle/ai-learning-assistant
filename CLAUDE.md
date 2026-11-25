@@ -117,6 +117,13 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
   committed file.
 - `src/server/jobs.ts` (`createJobs(deps)`) holds scheduled jobs behind their own entry
   point. No page, action, or route imports it.
+- `Dockerfile` builds the production image (Next's standalone server plus the migration
+  and retention scripts); `deploy/` holds what the server runs: `compose.yaml`, the
+  `Caddyfile` (its access log keeps no query string, token-bearing header, IP address, or
+  browser), `bootstrap.sh`, `deploy.sh`, `backup.sh` and `retention.sh` with their `cron`
+  entries, and `env.example`. ADR 0003
+  says why. `next build` needs the runtime variables present; the Dockerfile passes
+  placeholders.
 - `/confidentialite` and `parentNotice` (`profile.ts`) say what the app records: a new
   field, table, or recipient of student data changes both, and both await legal review.
   `/mentions-legales` names the publisher, from `PUBLISHER_NAME`, `PUBLISHER_ADDRESS`,

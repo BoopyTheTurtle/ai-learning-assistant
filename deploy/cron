@@ -1,0 +1,11 @@
+# /etc/cron.d/ecoleonline, installed by bootstrap.sh. Times are the server's
+# (UTC on a Hetzner image). Output goes to the journal, kept 14 days:
+#   journalctl -t ecoleonline-backup     journalctl -t ecoleonline-retention
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# The dump must finish before Hetzner's backup window, which its console
+# shows; move this line if the window is earlier (docs/operations.md).
+30 0 * * * root /srv/ecoleonline/backup.sh 2>&1 | logger -t ecoleonline-backup
+
+0 3 * * * root /srv/ecoleonline/retention.sh 2>&1 | logger -t ecoleonline-retention

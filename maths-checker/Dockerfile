@@ -14,4 +14,5 @@ COPY maths_checker ./maths_checker
 USER checker
 EXPOSE 8000
 
-CMD ["uvicorn", "maths_checker.app:app", "--host", "0.0.0.0", "--port", "8000"]
+# No access log: a health probe every five minutes would fill it.
+CMD ["uvicorn", "maths_checker.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
