@@ -22,6 +22,20 @@ test("an admin reads the alpha's dashboard; a student is turned away", async ({ 
   const costs = page.getByRole("table", { name: "Coût et appels par élève actif, par semaine" });
   await expect(costs.getByRole("row")).toHaveCount(9);
   await expect(costs.getByRole("rowheader").first()).toContainText("en cours, chiffres partiels");
+  // The gain says how many students took the test, and how many are compared.
+  const gains = page.getByRole("table", {
+    name: "Progrès aux tests de la semaine sur 4 semaines, par semaine",
+  });
+  await expect(gains.getByRole("columnheader")).toHaveText([
+    "Semaine du",
+    "Élèves avec un test cette semaine",
+    "Élèves comparés",
+    "Progrès moyen, en points",
+  ]);
+  await expect(page.getByText("à défaut, celui d'il y a cinq semaines")).toBeVisible();
+  await expect(
+    page.getByText("Un signalement compte dans la semaine où il est envoyé."),
+  ).toBeVisible();
   // The page says where its figures come from, and names no one.
   await expect(page.getByText("aucun service de mesure d'audience n'est utilisé")).toBeVisible();
   await expect(page.locator("main")).not.toContainText("@");

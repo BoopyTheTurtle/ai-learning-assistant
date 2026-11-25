@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
-import type { DashboardShare, DashboardWeek } from "../../../server/app.ts";
+import type { DashboardFigure, DashboardWeek } from "../../../server/app.ts";
 import { getApp } from "../../../server/runtime.ts";
 import { readSessionToken } from "../../session.ts";
 
@@ -28,9 +28,14 @@ const SMALL = " (petit effectif)";
 
 const microEuros = (value: number) => euros.format(value / 1_000_000);
 
-/** A share as a percentage, or "aucune donnée" when there is nothing to divide by. */
-const shareText = (value: DashboardShare, small = false) =>
-  value.share === null ? NO_DATA : `${percent.format(value.share)}${small ? SMALL : ""}`;
+/**
+ * A share as a percentage, marked when fewer than five students are behind
+ * it; "aucune donnée" when there is nothing to divide by.
+ */
+const shareText = (value: DashboardFigure) =>
+  value.share === null
+    ? NO_DATA
+    : `${percent.format(value.share)}${value.smallCohort ? SMALL : ""}`;
 
 function Weeks({
   label,
@@ -91,7 +96,7 @@ export default async function Dashboard() {
         Une semaine va du lundi au dimanche, heure de Paris ; celle en cours est
         incomplète. « Élève » désigne un compte élève : les relecteurs et les
         administrateurs ne sont jamais comptés. « Petit effectif » signale un chiffre
-        qui repose sur moins de cinq élèves.
+        qui repose sur moins de cinq élèves différents.
       </p>
 
       <h2>Dépense d&apos;IA du mois</h2>
@@ -143,15 +148,23 @@ export default async function Dashboard() {
 
       <h2>Progrès aux tests de la semaine, sur 4 semaines</h2>
       <p className="muted">
-        Pour chaque élève qui a un test noté cette semaine et un autre quatre semaines plus
-        tôt : le score de cette semaine moins l&apos;ancien, en points de pourcentage. Le
-        chiffre est la moyenne de ces écarts. Le test se passe sans tuteur ni indice.
+        Pour chaque élève qui a un test noté cette semaine et un test plus ancien à lui
+        comparer : le score de cette semaine moins l&apos;ancien, en points de pourcentage.
+        Le chiffre est la moyenne de ces écarts. Le test ancien est celui d&apos;il y a
+        quatre semaines ; à défaut, celui d&apos;il y a cinq semaines ; à défaut, celui
+        d&apos;il y a trois semaines. Un test fermé sans aucune réponse n&apos;est pas
+        compté. Le test se passe sans tuteur ni indice.
       </p>
       <Weeks
         label="Progrès aux tests de la semaine sur 4 semaines, par semaine"
-        columns={["Élèves comparés", "Progrès moyen, en points"]}
+        columns={[
+          "Élèves avec un test cette semaine",
+          "Élèves comparés",
+          "Progrès moyen, en points",
+        ]}
         weeks={weeks}
         row={({ checkpointGain: gain }) => [
+          gain.tested,
           gain.students,
           gain.meanPoints === null
             ? NO_DATA
@@ -173,15 +186,17 @@ export default async function Dashboard() {
         row={(week) => [
           week.recallFirst.whole,
           week.recallFirst.part,
-          shareText(week.recallFirst, week.smallCohort),
+          shareText(week.recallFirst),
         ]}
       />
 
       <h2>Solutions révélées sans essai</h2>
       <p className="muted">
-        Parmi les exercices notés ou dont le tuteur a révélé la solution dans la semaine,
-        abandonnés compris : la part où la solution complète a été donnée avant tout essai
-        réel de l&apos;élève. L&apos;objectif est de rester sous 10 %.
+        Parmi les exercices notés ou dont le tuteur a révélé la solution, abandonnés
+        compris : la part où la solution complète a été donnée avant tout essai réel de
+        l&apos;élève. Chaque exercice compte une fois, dans la semaine où la solution a
+        été révélée ou, sans révélation, dans celle où il a été noté. L&apos;objectif est
+        de rester sous 10 %.
       </p>
       <Weeks
         label="Solutions révélées sans essai, par semaine"
@@ -190,23 +205,24 @@ export default async function Dashboard() {
         row={(week) => [
           week.unattemptedReveals.whole,
           week.unattemptedReveals.part,
-          shareText(week.unattemptedReveals, week.smallCohort),
+          shareText(week.unattemptedReveals),
         ]}
       />
 
       <h2>Questions signalées</h2>
       <p className="muted">
         Parmi les questions et les exercices guidés distincts ouverts par au moins un élève
-        dans la semaine : la part qu&apos;au moins un élève a signalée la même semaine.
+        cette semaine ou la semaine précédente : la part qu&apos;au moins un élève a
+        signalée cette semaine. Un signalement compte dans la semaine où il est envoyé.
       </p>
       <Weeks
         label="Questions signalées, par semaine"
-        columns={["Questions ouvertes", "Signalées", "Part"]}
+        columns={["Questions ouvertes, sur deux semaines", "Signalées cette semaine", "Part"]}
         weeks={weeks}
         row={(week) => [
           week.flaggedItems.whole,
           week.flaggedItems.part,
-          shareText(week.flaggedItems, week.smallCohort),
+          shareText(week.flaggedItems),
         ]}
       />
 
@@ -222,7 +238,7 @@ export default async function Dashboard() {
         row={(week) => [
           week.returning.whole,
           week.returning.part,
-          shareText(week.returning, week.returning.smallCohort),
+          shareText(week.returning),
         ]}
       />
 

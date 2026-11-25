@@ -470,6 +470,49 @@ describe("help and mastery", () => {
     expect(await mastery()).toBe(0.5);
   });
 
+  test("starting the Today session keeps an exercise the tutor revealed: the reveal still counts, and the answer adds no mastery", async () => {
+    // Opened from the practice page, no confidence stated, solution revealed
+    // with no attempt.
+    const { attemptId } = await k.attemptOn(drafts.maths);
+    await levels({ attemptId }, ["SOLUTION", "SOLUTION"]);
+
+    expect(await k.t.app.startToday(k.student)).toMatchObject({ ok: true, resumed: false });
+
+    expect(await k.t.app.solutionRevealStats(k.reviewer)).toEqual({
+      ok: true,
+      gradedExercises: 1,
+      revealedWithoutAttempt: 1,
+      share: 1,
+    });
+    // The session's step reuses that exercise, with the help given on it.
+    const read = await k.t.app.today(k.student);
+    if (!read.ok) throw new Error(read.reason);
+    expect(read.session.current!.id).toBe(attemptId);
+    await answer(attemptId, { text: "2" });
+    expect(await events()).toMatchObject([
+      { correct: true, hintLevel: 4, solutionRevealed: true, assisted: true },
+    ]);
+    expect(await mastery()).toBe(0.5);
+  });
+
+  test("starting the Today session keeps an exercise the tutor gave a hint on, and drops one it never touched", async () => {
+    const hinted = await k.attemptOn(drafts.maths);
+    await say({ attemptId: hinted.attemptId }, "ESSAI");
+    const untouched = await k.attemptOn(drafts.qcm);
+
+    expect(await k.t.app.startToday(k.student)).toMatchObject({ ok: true, resumed: false });
+
+    expect(await k.t.app.attempt(k.student, hinted.attemptId)).toMatchObject({ ok: true });
+    expect(await k.t.app.attempt(k.student, untouched.attemptId)).toEqual({
+      ok: false,
+      reason: "not-found",
+    });
+    await answer(hinted.attemptId, { text: "2" });
+    // After a hint: 1.5 / 2.5.
+    expect((await events())[0]).toMatchObject({ hintLevel: 1, assisted: true });
+    expect(await mastery()).toBeCloseTo(0.6, 10);
+  });
+
   test("a wrong answer after help still counts as an error", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
     await say({ attemptId }, "ESSAI");

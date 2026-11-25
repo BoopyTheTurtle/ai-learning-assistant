@@ -1245,6 +1245,13 @@ export type MonthSpend = {
 /** A count out of another. `share` goes from 0 to 1; null when `whole` is 0. */
 export type DashboardShare = { part: number; whole: number; share: number | null };
 
+/** A share, and the number of distinct students it rests on. */
+export type DashboardFigure = DashboardShare & {
+  students: number;
+  /** True when fewer than five students are behind the figure. */
+  smallCohort: boolean;
+};
+
 /** The figures of one calendar week in Paris. */
 export type DashboardWeek = {
   /** The Monday the week starts on, `YYYY-MM-DD`. */
@@ -1263,19 +1270,33 @@ export type DashboardWeek = {
   costPerActiveMicroEur: number | null;
   callsPerActive: number | null;
   /**
-   * The mean, over the students with a scored checkpoint this week and one
-   * four weeks earlier, of this week's score minus the earlier one, in
-   * percentage points. Null without any such student.
+   * `tested`: the students with a scored checkpoint this week, one where at
+   * least one question was answered. `students`: those of them with such a
+   * checkpoint four weeks earlier, or failing that five, or failing that
+   * three. `meanPoints`: the mean, over those, of this week's score minus
+   * the earlier one, in percentage points; null without any such student.
    */
-  checkpointGain: { students: number; meanPoints: number | null; smallCohort: boolean };
+  checkpointGain: {
+    tested: number;
+    students: number;
+    meanPoints: number | null;
+    smallCohort: boolean;
+  };
   /** Today sessions whose first answered step was a recall step. */
-  recallFirst: DashboardShare;
-  /** Exercises where the tutor gave the solution before any real attempt. */
-  unattemptedReveals: DashboardShare;
-  /** Items served in the week that a student flagged in the week. */
-  flaggedItems: DashboardShare;
+  recallFirst: DashboardFigure;
+  /**
+   * Exercises where the tutor gave the solution before any real attempt.
+   * An exercise counts once, in the week of its reveal, or of its grading
+   * when nothing was revealed.
+   */
+  unattemptedReveals: DashboardFigure;
+  /**
+   * Of the items students opened this week or the week before, those a
+   * student flagged this week.
+   */
+  flaggedItems: DashboardFigure;
   /** Of the students active the week before, those active this week. */
-  returning: DashboardShare & { smallCohort: boolean };
+  returning: DashboardFigure;
 };
 
 export type DeleteAccountResult =

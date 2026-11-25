@@ -70,7 +70,8 @@ active student, the month's spend against the ceiling, and the five success metr
 (checkpoint gain over 4 weeks, sessions that start with recall, solutions revealed
 without an attempt, flagged items, week-over-week return). The server computes them from
 its own tables, by calendar week in Paris; no analytics service is involved. The page
-shows aggregates only and states each definition; `src/server/dashboard.ts` holds them.
+shows aggregates only, states each definition, and marks a figure that rests on fewer
+than five students; `src/server/dashboard.ts` holds the definitions.
 
 ## Accessibility and install
 

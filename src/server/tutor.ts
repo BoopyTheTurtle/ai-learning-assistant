@@ -196,51 +196,43 @@ const messageOf = (row: MessageRow): TutorMessage =>
       };
 
 /**
- * Server-internal: the ladder's one statistic, read by `solutionRevealStats`
- * and by the dashboard. Every exercise where grading or a reveal happened:
- * the attempts and the chain attempts with a learning event or with a
- * solution the tutor revealed. One that was revealed and then abandoned
- * counts too: leaving it out would hide exactly what the figure is for.
- * Whether a real attempt came first was recorded at the reveal. Within a
- * period, an exercise counts by its grading or by its reveal, whichever
- * falls in it. `studentsOnly` leaves out the exercises of staff accounts.
+ * Every exercise where grading or a reveal happened: the attempts and the
+ * chain attempts with a learning event or with a solution the tutor
+ * revealed. One that was revealed and then abandoned counts too: leaving it
+ * out would hide exactly what the figure is for. Whether a real attempt came
+ * first was recorded at the reveal.
+ */
+const exercises = (sql: Sql) => sql`
+  select attempt.account_id, attempt.revealed_after_attempt,
+    attempt.solution_revealed_at, event.created_at as graded_at
+  from attempt
+  left join learning_event event on event.attempt_id = attempt.id
+  where event.id is not null or attempt.solution_revealed_at is not null
+  union all
+  select chain.account_id, chain.revealed_after_attempt,
+    chain.solution_revealed_at, event.created_at as graded_at
+  from chain_attempt chain
+  left join learning_event event on event.chain_attempt_id = chain.id
+  where event.id is not null or chain.solution_revealed_at is not null
+`;
+
+/**
+ * Server-internal: the ladder's one statistic, as `solutionRevealStats`
+ * gives it. With `from`, an exercise counts by its grading or by its
+ * reveal, whichever falls in the period.
  */
 export async function revealCounts(
   sql: Sql,
-  period: { from?: Date | null; to?: Date | null; studentsOnly?: boolean },
+  from: Date | null,
 ): Promise<{ gradedExercises: number; revealedWithoutAttempt: number; share: number | null }> {
-  const from = period.from ?? null;
-  const to = period.to ?? null;
   const [row] = await sql<{ graded: number; revealed: number }[]>`
-    with exercise as (
-      select attempt.account_id, attempt.revealed_after_attempt,
-        attempt.solution_revealed_at, event.created_at as graded_at
-      from attempt
-      left join learning_event event on event.attempt_id = attempt.id
-      union all
-      select chain.account_id, chain.revealed_after_attempt,
-        chain.solution_revealed_at, event.created_at as graded_at
-      from chain_attempt chain
-      left join learning_event event on event.chain_attempt_id = chain.id
-    )
+    with exercise as (${exercises(sql)})
     select count(*)::int as graded,
       count(*) filter (where revealed_after_attempt = false)::int as revealed
     from exercise
-    where (
-        (graded_at is not null
-          and (${from}::timestamptz is null or graded_at >= ${from})
-          and (${to}::timestamptz is null or graded_at < ${to}))
-        or (solution_revealed_at is not null
-          and (${from}::timestamptz is null or solution_revealed_at >= ${from})
-          and (${to}::timestamptz is null or solution_revealed_at < ${to}))
-      )
-      and (
-        ${period.studentsOnly !== true}::boolean
-        or exists (
-          select 1 from account
-          where account.id = exercise.account_id and account.role = 'student'
-        )
-      )
+    where ${from}::timestamptz is null
+      or graded_at >= ${from}
+      or solution_revealed_at >= ${from}
   `;
   const graded = row?.graded ?? 0;
   const revealed = row?.revealed ?? 0;
@@ -249,6 +241,39 @@ export async function revealCounts(
     revealedWithoutAttempt: revealed,
     share: graded === 0 ? null : revealed / graded,
   };
+}
+
+/**
+ * Server-internal, for the dashboard: the same exercises of student
+ * accounts, week by week in Paris. Each counts once, in the week of its
+ * reveal, or of its grading when nothing was revealed: an exercise revealed
+ * on a Sunday and answered on the Monday is one exercise, not two. The
+ * week is named by its Monday.
+ */
+export async function weeklyReveals(
+  sql: Sql,
+  period: { from: Date; to: Date },
+): Promise<{ week: string; exercises: number; revealed: number; students: number }[]> {
+  const rows = await sql<
+    { week: string; exercises: number; revealed: number; students: number }[]
+  >`
+    with exercise as (${exercises(sql)}),
+    dated as (
+      select exercise.account_id, exercise.revealed_after_attempt,
+        coalesce(exercise.solution_revealed_at, exercise.graded_at) as at
+      from exercise
+      join account on account.id = exercise.account_id
+      where account.role = 'student'
+    )
+    select to_char(date_trunc('week', at at time zone 'Europe/Paris'), 'YYYY-MM-DD') as week,
+      count(*)::int as exercises,
+      count(*) filter (where revealed_after_attempt = false)::int as revealed,
+      count(distinct account_id)::int as students
+    from dated
+    where at >= ${period.from} and at < ${period.to}
+    group by 1
+  `;
+  return [...rows];
 }
 
 export function tutorOperations(deps: AppDeps): TutorOperations {
@@ -1132,7 +1157,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       }
       return {
         ok: true,
-        ...(await revealCounts(sql, { from: (since as Date | undefined) ?? null })),
+        ...(await revealCounts(sql, (since as Date | undefined) ?? null)),
       };
     },
 

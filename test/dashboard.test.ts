@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { CheckpointView, DashboardWeek, PracticeItem } from "../src/server/app.ts";
 import {
+  baselineWeek,
   callsPerActive,
   costPerActive,
   dashboardWeeks,
@@ -100,6 +101,16 @@ const weekOf = (weeks: DashboardWeek[], monday: string): DashboardWeek => {
 };
 
 const NOTHING = { part: 0, whole: 0, share: null };
+/** A figure with nothing behind it. */
+const NONE = { ...NOTHING, students: 0, smallCohort: true };
+/** A share of the week, and the students behind it: always fewer than five here. */
+const figure = (part: number, whole: number, share: number | null, students: number) => ({
+  part,
+  whole,
+  share,
+  students,
+  smallCohort: true,
+});
 
 /** A week in which nothing happened, and none before it either. */
 const emptyWeek = (week: string): DashboardWeek => ({
@@ -111,11 +122,11 @@ const emptyWeek = (week: string): DashboardWeek => ({
   costMicroEur: 0,
   costPerActiveMicroEur: null,
   callsPerActive: null,
-  checkpointGain: { students: 0, meanPoints: null, smallCohort: true },
-  recallFirst: NOTHING,
-  unattemptedReveals: NOTHING,
-  flaggedItems: NOTHING,
-  returning: { ...NOTHING, smallCohort: true },
+  checkpointGain: { tested: 0, students: 0, meanPoints: null, smallCohort: true },
+  recallFirst: NONE,
+  unattemptedReveals: NONE,
+  flaggedItems: NONE,
+  returning: NONE,
 });
 
 describe("the formulas", () => {
@@ -160,6 +171,23 @@ describe("the formulas", () => {
         { before: 10, after: 20 },
       ]),
     ).toBe(-1.7);
+  });
+
+  test("a gain is measured from the test of four weeks before, else five, else three", () => {
+    const week = "2027-02-15";
+    // 18 January is four weeks before; 11 January five; 25 January three.
+    expect(baselineWeek(["2027-01-11", "2027-01-18", "2027-01-25", week], week)).toBe(
+      "2027-01-18",
+    );
+    expect(baselineWeek(["2027-01-11", week], week)).toBe("2027-01-11");
+    expect(baselineWeek(["2027-01-25", week], week)).toBe("2027-01-25");
+    // Without the fourth, the fifth is preferred to the third: the longer span.
+    expect(baselineWeek(["2027-01-11", "2027-01-25", week], week)).toBe("2027-01-11");
+    // Two weeks before, six weeks before, the week itself, a later one: none.
+    expect(baselineWeek(["2027-02-01", week], week)).toBeNull();
+    expect(baselineWeek(["2027-01-04", week], week)).toBeNull();
+    expect(baselineWeek([week, "2027-03-15"], week)).toBeNull();
+    expect(baselineWeek([], week)).toBeNull();
   });
 
   test("the return rate counts who was active the week before and is active again", () => {
@@ -210,6 +238,17 @@ describe("the formulas", () => {
         week: "2027-01-04",
         from: new Date("2027-01-03T23:00:00Z"),
         to: new Date("2027-01-10T23:00:00Z"),
+      },
+    ]);
+  });
+
+  test("the week of the change back to winter time is an hour longer: 169 hours", () => {
+    // Wednesday 27 October 2027, in Paris. The clocks go back on Sunday 31.
+    expect(dashboardWeeks(new Date("2027-10-27T10:00:00Z"), 1)).toEqual([
+      {
+        week: "2027-10-25",
+        from: new Date("2027-10-24T22:00:00Z"),
+        to: new Date("2027-10-31T23:00:00Z"),
       },
     ]);
   });
@@ -330,21 +369,33 @@ describe("the dashboard", () => {
       costPerActiveMicroEur: 500,
       callsPerActive: 2 / 3,
       // (50 + 0) / 2.
-      checkpointGain: { students: 2, meanPoints: 25, smallCohort: true },
+      // Three took the test; Léa and Sam also took it four weeks before.
+      checkpointGain: { tested: 3, students: 2, meanPoints: 25, smallCohort: true },
       // Léa's and Sam's sessions; Zoé's has no answered step.
-      recallFirst: { part: 1, whole: 2, share: 0.5 },
+      recallFirst: figure(1, 2, 0.5, 2),
       // Zoé's two answers, Léa's step, Sam's question.
-      unattemptedReveals: { part: 0, whole: 4, share: 0 },
-      // The three questions were opened; Sam flagged one.
-      flaggedItems: { part: 1, whole: 3, share: 1 / 3 },
+      unattemptedReveals: figure(0, 4, 0, 3),
+      // The three questions were opened, by the three of them; Sam flagged one.
+      flaggedItems: figure(1, 3, 1 / 3, 3),
       // Nobody was active the week before.
-      returning: { ...NOTHING, smallCohort: true },
+      returning: NONE,
     });
     expect(weekOf(read.weeks, "2027-02-08")).toEqual(emptyWeek("2027-02-08"));
+    // The ladder's own statistic, over everything, is what it was: the
+    // exercise Léa left, out of eleven graded or revealed (five, two, and
+    // four in the three weeks), Tom's included.
+    expect(await k.t.app.solutionRevealStats(k.reviewer)).toEqual({
+      ok: true,
+      gradedExercises: 11,
+      revealedWithoutAttempt: 1,
+      share: 1 / 11,
+    });
     expect(weekOf(read.weeks, "2027-02-01")).toEqual({
       ...emptyWeek("2027-02-01"),
+      // The question Léa and Noé opened the week before; no flag this week.
+      flaggedItems: figure(0, 1, 0, 2),
       // Léa and Noé were active the week before; neither came back.
-      returning: { part: 0, whole: 2, share: 0, smallCohort: true },
+      returning: figure(0, 2, 0, 2),
     });
     expect(weekOf(read.weeks, "2027-01-25")).toEqual({
       ...emptyWeek("2027-01-25"),
@@ -353,12 +404,14 @@ describe("the dashboard", () => {
       costPerActiveMicroEur: 0,
       callsPerActive: 0,
       // Noé's session had nothing to recall: it is left out.
-      recallFirst: NOTHING,
-      unattemptedReveals: { part: 0, whole: 2, share: 0 },
-      // Léa and Noé both opened the first question.
-      flaggedItems: { part: 0, whole: 1, share: 0 },
+      recallFirst: NONE,
+      // Léa's answer and Noé's.
+      unattemptedReveals: figure(0, 2, 0, 2),
+      // Opened this week or the week before: two questions and the
+      // exercise, by Léa, Sam, and Noé. No flag this week.
+      flaggedItems: figure(0, 3, 0, 3),
       // Of Léa, Sam, and Zoé, Léa.
-      returning: { part: 1, whole: 3, share: 1 / 3, smallCohort: true },
+      returning: figure(1, 3, 1 / 3, 3),
     });
     expect(weekOf(read.weeks, "2027-01-18")).toEqual({
       ...emptyWeek("2027-01-18"),
@@ -369,10 +422,12 @@ describe("the dashboard", () => {
       costMicroEur: 3000,
       costPerActiveMicroEur: 1000,
       callsPerActive: 7 / 3,
+      // Léa and Sam took the test; neither had taken one before.
+      checkpointGain: { tested: 2, students: 0, meanPoints: null, smallCohort: true },
       // Léa's and Sam's three graded answers, and the exercise Léa left.
-      unattemptedReveals: { part: 1, whole: 4, share: 0.25 },
-      // Two questions and the exercise were opened; Léa flagged one.
-      flaggedItems: { part: 1, whole: 3, share: 1 / 3 },
+      unattemptedReveals: figure(1, 4, 0.25, 2),
+      // Two questions and the exercise were opened, by Léa and Sam; Léa flagged one.
+      flaggedItems: figure(1, 3, 1 / 3, 2),
     });
     for (const week of ["2027-01-11", "2027-01-04", "2026-12-28"]) {
       expect(weekOf(read.weeks, week)).toEqual(emptyWeek(week));
@@ -420,7 +475,7 @@ describe("the dashboard", () => {
       week: "2027-01-25",
       partial: true,
       activeStudents: 1,
-      returning: { part: 0, whole: 1, share: 0 },
+      returning: figure(0, 1, 0, 1),
     });
     expect(weeks[1]).toMatchObject({ week: "2027-01-18", partial: false, activeStudents: 1 });
   });
@@ -441,6 +496,161 @@ describe("the dashboard", () => {
 
     expect(weeks[0]).toMatchObject({ week: "2027-03-29", partial: true, activeStudents: 1 });
     expect(weeks[1]).toMatchObject({ week: "2027-03-22", partial: false, activeStudents: 1 });
+  });
+
+  /** Signs the address in again: a session lasts 30 days. */
+  const again = (email: string) => signIn(k.t, email);
+
+  test("a gain counts over three, four, or five weeks, not over two or six; a test with nothing answered counts nowhere", async () => {
+    const q1 = await k.approved(qcm("c1-01"));
+    await k.approved(qcm("c1-02"));
+    const names = ["trois", "quatre", "cinq", "deux", "six", "vide"];
+    const sessions: Record<string, string> = {};
+    for (const name of names) {
+      sessions[name] = await k.newStudent(`${name}@example.test`, { displayName: name });
+      await study(sessions[name]!, q1);
+    }
+    // The first test of each, on two questions: week 0 is that of 18 January.
+    const first: Record<number, [string, number][]> = {
+      0: [["six", 2]],
+      1: [["cinq", 1]],
+      2: [["quatre", 1], ["vide", 2]],
+      3: [["trois", 2]],
+      4: [["deux", 0]],
+    };
+    for (let week = 0; week <= 4; week += 1) {
+      for (const [name, rights] of first[week]!) await take(sessions[name]!, rights);
+      k.t.advance(days(7));
+    }
+    // Week 6, that of 1 March.
+    k.t.advance(days(7));
+    for (const name of names) sessions[name] = await again(`${name}@example.test`);
+    // Three weeks apart: 100 then 0. Four: 50 then 100. Five: 50 then 50.
+    await take(sessions.trois!, 0);
+    await take(sessions.quatre!, 2);
+    await take(sessions.cinq!, 1);
+    await take(sessions.deux!, 2);
+    await take(sessions.six!, 2);
+    // Started and ended at once: nothing answered.
+    expect((await k.t.app.startCheckpoint(sessions.vide!)).ok).toBe(true);
+    expect((await k.t.app.finishCheckpoint(sessions.vide!)).ok).toBe(true);
+
+    const { weeks } = await dashboard(await again("admin@example.test"));
+
+    // (-100 + 50 + 0) / 3 = -16.67.
+    expect(weeks[0]).toMatchObject({
+      week: "2027-03-01",
+      checkpointGain: { tested: 5, students: 3, meanPoints: -16.7, smallCohort: true },
+    });
+    // Week 4, that of 15 February: one test, and its student had none before.
+    expect(weekOf(weeks, "2027-02-15").checkpointGain).toEqual({
+      tested: 1,
+      students: 0,
+      meanPoints: null,
+      smallCohort: true,
+    });
+  });
+
+  test("the calls made for a student who then deleted their account stay in the week's cost", async () => {
+    k.t.tutorModel.always("explanation", {
+      text: "HORS-PROGRAMME\nRéponse d’essai.",
+      usage: { inputTokens: 15_000 },
+    });
+    await k.reply(k.student, { message: "Qu'est-ce qu'une suite ?" });
+    expect((await dashboard()).weeks[0]).toMatchObject({ activeStudents: 1, aiCalls: 2 });
+
+    expect(await k.t.app.deleteAccount(k.student, "lea@example.test")).toEqual({ ok: true });
+
+    // Her message went with her; the two calls and their cost did not.
+    expect((await dashboard()).weeks[0]).toMatchObject({
+      activeStudents: 0,
+      aiCalls: 2,
+      costMicroEur: 1500,
+      costPerActiveMicroEur: null,
+      callsPerActive: null,
+    });
+  });
+
+  test("a flag sent the week after the question was opened counts in the week of the flag", async () => {
+    const q1 = await k.approved(qcm("c1-01"));
+    await study(k.student, q1);
+    k.t.advance(days(7));
+    expect(await k.t.app.flagItem(k.student, q1, "La réponse est fausse.")).toEqual({ ok: true });
+
+    const { weeks } = await dashboard();
+
+    expect(weeks[0]).toMatchObject({ week: "2027-01-25", flaggedItems: figure(1, 1, 1, 1) });
+    expect(weeks[1]).toMatchObject({ week: "2027-01-18", flaggedItems: figure(0, 1, 0, 1) });
+  });
+
+  test("an exercise revealed on Sunday and answered on Monday counts once, in the week of the reveal", async () => {
+    const exercise = await k.attemptOn(drafts.recall);
+    // Sunday 24 January, 23:30 in Paris.
+    k.t.advance(days(6) + minutes(14 * 60 + 30));
+    for (const message of ["Donne-moi la solution.", "Je veux vraiment la solution."]) {
+      k.t.tutorModel.script("attempt-check", "SOLUTION");
+      await k.reply(k.student, { message, attemptId: exercise.attemptId });
+    }
+    // Monday 25 January, 00:30.
+    k.t.advance(minutes(60));
+    await k.t.app.stateConfidence(k.student, exercise.attemptId, 1);
+    const graded = await k.t.app.submitAnswer(k.student, exercise.attemptId, { knewIt: true });
+    if (!graded.ok) throw new Error(graded.reason);
+
+    const { weeks } = await dashboard();
+
+    expect(weeks[0]).toMatchObject({ week: "2027-01-25", unattemptedReveals: NONE });
+    expect(weeks[1]).toMatchObject({
+      week: "2027-01-18",
+      unattemptedReveals: figure(1, 1, 1, 1),
+    });
+  });
+
+  test("what a student did before becoming staff is counted nowhere: sessions, reveals, opened questions", async () => {
+    const q1 = await k.approved(qcm("c1-01"));
+    await study(k.student, q1);
+    // The next day, a session that opens with recall, and its first step.
+    k.t.advance(days(1));
+    const opened = await session(k.student);
+    expect(opened.steps[opened.currentIndex!]!.phase).toBe("recall");
+    await answer(k.student, opened.current!.id, opened.current!.item);
+    const exercise = await k.attemptOn(drafts.recall);
+    for (const message of ["Donne-moi la solution.", "Je veux vraiment la solution."]) {
+      k.t.tutorModel.script("attempt-check", "SOLUTION");
+      await k.reply(k.student, { message, attemptId: exercise.attemptId });
+    }
+    expect((await dashboard()).weeks[0]).toMatchObject({
+      activeStudents: 1,
+      recallFirst: figure(1, 1, 1, 1),
+      // Two answers and the exercise left.
+      unattemptedReveals: figure(1, 3, 1 / 3, 1),
+      flaggedItems: figure(0, 2, 0, 1),
+    });
+
+    expect(await k.t.app.setRole(k.admin, "lea@example.test", "reviewer")).toEqual({ ok: true });
+
+    // The calls to the model stay: they were paid for.
+    expect((await dashboard()).weeks[0]).toEqual({
+      ...emptyWeek("2027-01-18"),
+      partial: true,
+      aiCalls: 5,
+    });
+  });
+
+  test("a figure that rests on five students is not marked, whatever the week's cohort", async () => {
+    const q1 = await k.approved(qcm("c1-01"));
+    const five = [k.student];
+    for (const name of ["a", "b", "c", "d"]) five.push(await k.newStudent(`${name}@example.test`));
+    for (const token of five) await study(token, q1);
+
+    const [week] = (await dashboard()).weeks;
+
+    expect(week).toMatchObject({
+      unattemptedReveals: { part: 0, whole: 5, share: 0, students: 5, smallCohort: false },
+      flaggedItems: { part: 0, whole: 1, share: 0, students: 5, smallCohort: false },
+      // No session yet: nothing behind the figure.
+      recallFirst: NONE,
+    });
   });
 
   test("only an admin reads it", async () => {

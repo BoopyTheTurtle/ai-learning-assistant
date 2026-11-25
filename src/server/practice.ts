@@ -241,9 +241,10 @@ export function attemptStore(sql: Sql, clock: Clock) {
       `;
       // It may be on an earlier approved version: the one that was served.
       if (existing) {
-        // Until a confidence is stated nothing was revealed and nothing
-        // answered: the student sees the question afresh, and the time away
-        // is not answering time. Once it is stated the clock keeps running.
+        // Until a confidence is stated nothing was answered, and the time
+        // away is not answering time: the clock starts again. Whatever
+        // help the tutor gave on the attempt meanwhile stays on it. Once a
+        // confidence is stated the clock keeps running.
         if (existing.confidence === null) {
           await sql`
             update attempt set started_at = ${clock.now()}

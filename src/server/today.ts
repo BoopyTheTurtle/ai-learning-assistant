@@ -573,16 +573,24 @@ export async function sessionHistory(
 
 /**
  * Server-internal, for the dashboard. Every session a student account
- * started in the period: whether a recall was possible when it was composed,
- * and the phase of the first step answered, by the rule the session itself
- * goes by (a graded answer on a planned item, given after the start and
- * before the close). `firstPhase` is null while no step is answered. A
- * session whose stored plan cannot be read is left out.
+ * started in the period: whose it is, when it started, whether a recall was
+ * possible when it was composed, and the phase of the first step answered,
+ * by the rule the session itself goes by (a graded answer on a planned item,
+ * given after the start and before the close). `firstPhase` is null while no
+ * step is answered. A session whose stored plan cannot be read is left out.
+ * `to` must not be earlier than now: answers are read up to it.
  */
 export async function sessionOpenings(
   sql: Sql,
   period: { from: Date; to: Date },
-): Promise<{ recallPossible: boolean; firstPhase: TodayPhase | null }[]> {
+): Promise<
+  {
+    accountId: string;
+    startedAt: Date;
+    recallPossible: boolean;
+    firstPhase: TodayPhase | null;
+  }[]
+> {
   const rows = await sql<(SessionRow & { account_id: string })[]>`
     select session.id, session.account_id, session.started_at, session.plan,
       session.ended_at, session.abandoned_at, session.reflection_hardest,
@@ -594,28 +602,36 @@ export async function sessionOpenings(
       and session.started_at >= ${period.from} and session.started_at < ${period.to}
   `;
   if (rows.length === 0) return [];
-  const events = await sql<
-    { account_id: string; item_id: string; created_at: Date; seq: string }[]
-  >`
+  type Answer = { account_id: string; item_id: string; created_at: Date; seq: string };
+  const events = await sql<Answer[]>`
     select account_id, item_id, created_at, seq::text as seq
     from learning_event
-    where kind = 'answer' and created_at >= ${period.from}
+    where kind = 'answer'
+      and created_at >= ${period.from} and created_at < ${period.to}
       and account_id in ${sql([...new Set(rows.map((row) => row.account_id))])}
     order by created_at, seq
   `;
+  // Each student's answers, oldest first: a session reads only its own.
+  const answersOf = new Map<string, Answer[]>();
+  for (const event of events) {
+    const list = answersOf.get(event.account_id);
+    if (list) list.push(event);
+    else answersOf.set(event.account_id, [event]);
+  }
   return rows.flatMap((row) => {
     const plan = readPlan(row.plan);
     if (!plan) return [];
     const phaseOf = new Map(plan.steps.map((step) => [step.itemId, step.phase]));
-    const first = events.find(
+    const first = (answersOf.get(row.account_id) ?? []).find(
       (event) =>
-        event.account_id === row.account_id &&
         phaseOf.has(event.item_id) &&
         sinceStart(row, { at: event.created_at, seq: event.seq }) &&
         beforeClose(row, { at: event.created_at, seq: event.seq }),
     );
     return [
       {
+        accountId: row.account_id,
+        startedAt: row.started_at,
         recallPossible: !plan.noPriorAnswers,
         firstPhase: first ? phaseOf.get(first.item_id)! : null,
       },
@@ -1005,15 +1021,24 @@ export function todayOperations({ sql, clock }: AppDeps): TodayOperations {
           returning id
         `;
         if (!row) return null;
-        // Attempts left open before the session on its items, with no
-        // confidence stated, are dropped: no step starts with an old clock.
-        // They hold no learning event. One whose confidence is stated is
-        // kept and reused by its step as it stands: the first confidence is
-        // the one recorded, and a revealed answer is not answered afresh.
+        // Attempts left open before the session on its items are dropped
+        // when nothing happened on them: no confidence stated, and no word
+        // exchanged with the tutor. They hold no learning event. One whose
+        // confidence is stated is kept and reused by its step as it stands:
+        // the first confidence is the one recorded. So is one the tutor
+        // was asked about: the help given, a solution revealed above all,
+        // stays on the exercise, counts in the statistics, and is carried
+        // into the learning event when the step is answered.
         await tx`
           delete from attempt
           where account_id = ${student.id} and answered_at is null
             and confidence is null
+            and hint_level = 0 and real_attempt_at is null
+            and solution_asked_at is null and solution_revealed_at is null
+            and not exists (
+              select 1 from tutor_conversation conversation
+              where conversation.attempt_id = attempt.id
+            )
             and item_id in ${tx(plan.steps.map((step) => step.itemId))}
         `;
         return row;
