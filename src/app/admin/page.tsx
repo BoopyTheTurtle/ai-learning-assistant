@@ -216,6 +216,13 @@ export default async function Admin({
         </Link>
       </p>
 
+      <h2>Consommation de l&apos;IA</h2>
+      <p>
+        <Link href="/admin/tokens">
+          Jetons et coût du modèle : le total, et compte par compte
+        </Link>
+      </p>
+
       <h2>Évaluation du tuteur</h2>
       <p>
         <Link href="/admin/evaluation">

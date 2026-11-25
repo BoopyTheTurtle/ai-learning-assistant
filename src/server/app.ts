@@ -6,6 +6,7 @@ import { checkpointOperations } from "./checkpoint.ts";
 import { contentOperations } from "./content.ts";
 import { dashboardOperations } from "./dashboard.ts";
 import { displayOperations } from "./display.ts";
+import { tokenUsageOperations } from "./token-usage.ts";
 import { distressOperations } from "./distress.ts";
 import { errorOperations } from "./errors.ts";
 import { evaluationOperations } from "./evaluation/runs.ts";
@@ -1214,6 +1215,54 @@ export type App = {
   alphaDashboard(
     sessionToken: string | undefined,
   ): Promise<{ ok: true; weeks: DashboardWeek[]; spend: MonthSpend } | AdminRefusal>;
+  /**
+   * Admin only. The AI model's tokens and cost over the last `days` days
+   * (1 to 366): the total of every call, and each account's share, the
+   * dearest first, with its address so that an admin can act on an account
+   * that floods the tutor. Calls tied to no account (the distress checks,
+   * and the calls of deleted accounts) count in the total and in
+   * `unattributed`. `token-usage.ts` defines each figure.
+   */
+  tokenUsage(
+    sessionToken: string | undefined,
+    period: { days: unknown },
+  ): Promise<
+    { ok: true; usage: TokenUsage } | AdminRefusal | { ok: false; reason: "invalid-period" }
+  >;
+};
+
+/** What a set of model calls used and cost. */
+export type TokenTotals = {
+  calls: number;
+  /** Calls that gave no whole reply; their tokens and cost count too. */
+  failed: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  costMicroEur: number;
+};
+
+/** One account's model calls over the period. */
+export type AccountTokens = TokenTotals & {
+  accountId: string;
+  email: string;
+  displayName: string | null;
+  role: "student" | "reviewer" | "admin";
+  /** Replies the account asked for: explanations and essay feedback. */
+  messages: number;
+  lastCallAt: Date;
+};
+
+export type TokenUsage = {
+  days: number;
+  from: Date;
+  to: Date;
+  total: TokenTotals;
+  unattributed: TokenTotals;
+  /** How many accounts made a call in the period. */
+  accountCount: number;
+  /** The dearest accounts first, 100 at most. */
+  accounts: AccountTokens[];
 };
 
 export type DisplayPreference = {
@@ -2798,5 +2847,6 @@ export function createApp(deps: AppDeps): App {
     ...evaluationOperations(deps),
     ...dashboardOperations(deps),
     ...displayOperations(deps),
+    ...tokenUsageOperations(deps),
   };
 }

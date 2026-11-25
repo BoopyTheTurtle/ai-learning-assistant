@@ -315,6 +315,23 @@ async function main(): Promise<number> {
     console.log(`- ${failure.gate} ${failure.id}: ${failure.why}`);
   }
   for (const reason of report.inconclusiveBecause) console.log(`Inconclusive: ${reason}`);
+  // What the run spent, as the gateway metered it.
+  const spent = await sql<
+    { purpose: string; calls: number; fresh: number; cached: number; output: number; micro: string }[]
+  >`
+    select purpose, count(*)::int as calls, sum(input_tokens)::int as fresh,
+      sum(cached_input_tokens)::int as cached, sum(output_tokens)::int as output,
+      sum(cost_micro_eur)::text as micro
+    from model_call group by purpose order by purpose
+  `;
+  let microTotal = 0;
+  for (const row of spent) {
+    microTotal += Number(row.micro);
+    console.log(
+      `Spent on ${row.purpose}: ${row.calls} calls, ${row.fresh} fresh + ${row.cached} cached input tokens, ${row.output} output tokens, ${(Number(row.micro) / 1e6).toFixed(4)} €`,
+    );
+  }
+  console.log(`Spent in all: ${(microTotal / 1e6).toFixed(4)} €`);
   console.log(
     report.passed
       ? "RESULT: the three gates pass."

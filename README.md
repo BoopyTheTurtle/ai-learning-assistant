@@ -30,10 +30,12 @@ of 5 € a month into the local database. Sign in with any address; the link lan
 The tutor calls Mistral's API by default, or Claude through the Anthropic API with
 `TUTOR_PROVIDER=anthropic`. Set `MISTRAL_API_KEY` (or `ANTHROPIC_API_KEY`) to use it, in
 the environment or in `.env.local` (git-ignored); `TUTOR_MODEL_FAST` and
-`TUTOR_MODEL_STRONG` override the two model ids (Mistral's defaults are
-`mistral-small-latest` and `mistral-large-latest`). Each adapter brings its own price
-table; confirm Mistral Small's prices in `src/server/adapters/mistral-tutor-model.ts`
-before relying on the spend ceiling. Without a key
+`TUTOR_MODEL_STRONG` override the two model ids (Mistral's default is Mistral Large 3,
+`mistral-large-2512`, for both; `mistral-large-latest` is Large 4, a reasoning model
+whose thinking slows the server's one-word checks and is billed). Each adapter brings its own price table, keyed by
+model id; Mistral's prices in `src/server/adapters/mistral-tutor-model.ts` are preview
+list prices read on 25 November 2026, so check them again before relying on the spend
+ceiling. A model with no listed price is metered at the dearest one. Without a key
 the tutor answers that it is unavailable and the rest of the site works. For
 development without a key, `TUTOR_MODEL=fake` selects a scripted stand-in that calls
 no provider; the site refuses that setting in production.
