@@ -11,6 +11,8 @@ type Refusal = Extract<ChangeParentEmailResult, { ok: false }>["reason"];
 
 const errors: Partial<Record<Refusal, string>> = {
   "invalid-parent-email": "Cette adresse e-mail n'est pas valide.",
+  "too-many-requests":
+    "Trop d'e-mails envoyés pour ton inscription. Réessaie demain ; au bout de cinq e-mails sans réponse, aucun autre ne peut partir.",
 };
 
 export default async function Locked({

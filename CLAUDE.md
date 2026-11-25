@@ -113,6 +113,9 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
   the one place an account is deleted; call `forgetAddress(sql, email)` after that
   transaction commits, never inside it. A new table with an account reference needs
   `on delete cascade` or a delete in `removeAccount`, and a line in `exportMyData`.
+- `src/server/send-limit.ts` limits every email a request can trigger (`allowSend`, one
+  hashed key per window): check it before writing any link row. The e2e server runs with
+  `SEND_LIMITS=off`, which production refuses.
 - A write that follows a model call can hit a foreign-key error when the account or
   conversation was deleted meanwhile. Handle it with `isForeignKeyViolation` from
   `model-gateway.ts`.

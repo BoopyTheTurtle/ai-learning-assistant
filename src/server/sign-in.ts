@@ -1,6 +1,7 @@
 import { accountForSession } from "./accounts.ts";
 import type { App, AppDeps, SignInResult } from "./app.ts";
 import { recordRole } from "./roles.ts";
+import { allowSend, DAY_MS, HOUR_MS, MINUTE_MS } from "./send-limit.ts";
 import { hashOf, newToken, normaliseEmail } from "./tokens.ts";
 import { budgetAt } from "./usage.ts";
 
@@ -19,6 +20,7 @@ export function signInOperations({
   clock,
   baseUrl,
   firstAdminEmail,
+  sendLimits,
 }: AppDeps): SignInOperations {
   const firstAdmin = firstAdminEmail ? normaliseEmail(firstAdminEmail) : null;
 
@@ -27,8 +29,24 @@ export function signInOperations({
       const address = normaliseEmail(input);
       if (!address) return { ok: false, reason: "invalid-email" };
 
+      const now = clock.now();
+      if (sendLimits !== "off") {
+        // Per address first, and silently: past it the answer is the same
+        // as for a link sent, so that no one learns anything of the address.
+        // Its requests then never reach the breaker for all addresses.
+        if (
+          !(await allowSend(sql, now, `sign-in:${address}`, 15 * MINUTE_MS, 3)) ||
+          !(await allowSend(sql, now, `sign-in:${address}`, DAY_MS, 10))
+        ) {
+          return { ok: true };
+        }
+        if (!(await allowSend(sql, now, "sign-in", HOUR_MS, 300))) {
+          return { ok: false, reason: "too-many-requests" };
+        }
+      }
+
       const token = newToken();
-      const expiresAt = new Date(clock.now().getTime() + LINK_LIFETIME_MS);
+      const expiresAt = new Date(now.getTime() + LINK_LIFETIME_MS);
       await sql`
         insert into sign_in_link (token_hash, email, expires_at)
         values (${hashOf(token)}, ${address}, ${expiresAt})

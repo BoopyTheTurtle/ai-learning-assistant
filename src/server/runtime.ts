@@ -62,6 +62,18 @@ export function configuredModelIds(): string[] {
   ];
 }
 
+/**
+ * `SEND_LIMITS=off` lifts the limits on sign-in links and parent emails, for
+ * the browser tests. Refused in production.
+ */
+export function sendLimitsFromEnv(): "on" | "off" {
+  if (process.env.SEND_LIMITS !== "off") return "on";
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("SEND_LIMITS=off is for development only");
+  }
+  return "off";
+}
+
 // Kept on globalThis so development hot reloads reuse one connection pool.
 const holder = globalThis as typeof globalThis & { __app?: App };
 
@@ -76,6 +88,7 @@ export function getApp(): App {
     tutorModel: tutorModelFromEnv(),
     baseUrl: required("BASE_URL").replace(/\/$/, ""),
     firstAdminEmail: process.env.FIRST_ADMIN_EMAIL || undefined,
+    sendLimits: sendLimitsFromEnv(),
   });
   return holder.__app;
 }

@@ -22,7 +22,7 @@ const strings = (form: FormData, name: string) =>
 
 export async function requestLink(form: FormData): Promise<void> {
   const result = await getApp().requestSignInLink(String(form.get("email") ?? ""));
-  redirect(result.ok ? "/sign-in/sent" : "/sign-in?error=invalid-email");
+  redirect(result.ok ? "/sign-in/sent" : `/sign-in?error=${result.reason}`);
 }
 
 export async function confirmSignIn(form: FormData): Promise<void> {

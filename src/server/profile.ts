@@ -8,7 +8,8 @@ import {
   type Speciality,
 } from "./catalogue.ts";
 import type { EmailMessage } from "./ports.ts";
-import { hashOf, newToken, normaliseEmail } from "./tokens.ts";
+import { allowSend, DAY_MS } from "./send-limit.ts";
+import { canonicalEmail, hashOf, newToken, normaliseEmail } from "./tokens.ts";
 
 type ProfileOperations = Pick<
   App,
@@ -101,12 +102,32 @@ function parentAddress(input: string, studentEmail: string): string | null {
   return address && address !== studentEmail ? address : null;
 }
 
+/** Emails to a parent per account while the parent has not answered, in all. */
+const PARENT_EMAILS_IN_ALL = 5;
+
 export function profileOperations({
   sql,
   email,
   clock,
   baseUrl,
+  sendLimits,
 }: AppDeps): ProfileOperations {
+  /**
+   * Counts one email to a parent against the windows: three a day per
+   * account, three a day per parent address across accounts, and a hundred
+   * a day for the whole site. False when one is full. The total per account
+   * is counted with the link, in its transaction.
+   */
+  async function parentSendAllowed(accountId: string, parentEmail: string): Promise<boolean> {
+    if (sendLimits === "off") return true;
+    const now = clock.now();
+    return (
+      (await allowSend(sql, now, `parent-account:${accountId}`, DAY_MS, 3)) &&
+      (await allowSend(sql, now, `parent-address:${canonicalEmail(parentEmail)}`, DAY_MS, 3)) &&
+      (await allowSend(sql, now, "parent", DAY_MS, 100))
+    );
+  }
+
   /**
    * Replaces any earlier consent link for the account. Returns the message
    * to send once the transaction has committed.
@@ -151,6 +172,9 @@ export function profileOperations({
         }
         parentEmail = parentAddress(input.parentEmail, account.email);
         if (!parentEmail) return { ok: false, reason: "invalid-parent-email" };
+        if (!(await parentSendAllowed(account.id, parentEmail))) {
+          return { ok: false, reason: "too-many-requests" };
+        }
       }
 
       const toParent = await sql.begin(async (tx) => {
@@ -164,7 +188,8 @@ export function profileOperations({
             specialities = ${checked.specialities},
             options = ${checked.options},
             consented_at = ${now},
-            parent_email = ${parentEmail}
+            parent_email = ${parentEmail},
+            parent_emails_sent = ${parentEmail ? 1 : 0}
           where id = ${account.id} and display_name is null
           returning id
         `;
@@ -202,19 +227,31 @@ export function profileOperations({
       }
       const parentEmail = parentAddress(newAddress, account.email);
       if (!parentEmail) return { ok: false, reason: "invalid-parent-email" };
+      if (!(await parentSendAllowed(account.id, parentEmail))) {
+        return { ok: false, reason: "too-many-requests" };
+      }
 
       const toParent = await sql.begin(async (tx) => {
-        // Refused if the earlier parent confirmed in the meantime.
-        const changed = await tx`
-          update account set parent_email = ${parentEmail}
+        // Refused if the earlier parent confirmed in the meantime, or once
+        // the account has had its emails in all.
+        const [changed] = await tx<{ id: string }[]>`
+          update account set
+            parent_email = ${parentEmail},
+            parent_emails_sent = parent_emails_sent + 1
           where id = ${account.id} and parent_confirmed_at is null
+            and (${sendLimits === "off"} or parent_emails_sent < ${PARENT_EMAILS_IN_ALL})
           returning id
         `;
-        if (changed.length === 0) return null;
+        if (!changed) {
+          const [still] = await tx`
+            select 1 from account where id = ${account.id} and parent_confirmed_at is null
+          `;
+          return still ? ("too-many-requests" as const) : ("not-awaiting-parent" as const);
+        }
         return newParentLink(tx, account, parentEmail);
       });
 
-      if (!toParent) return { ok: false, reason: "not-awaiting-parent" };
+      if (typeof toParent === "string") return { ok: false, reason: toParent };
       await email.send(toParent);
       return { ok: true };
     },

@@ -46,6 +46,12 @@ export type AppDeps = {
    * Set at deployment.
    */
   firstAdminEmail?: string;
+  /**
+   * `off` lifts the limits on sign-in links and parent emails: for the
+   * browser tests only, which sign the same address in many times. The
+   * runtime refuses it in production. On when unset.
+   */
+  sendLimits?: "on" | "off";
 };
 
 /**
@@ -2721,9 +2727,14 @@ export type ProfileInput = {
   parentEmail?: string;
 };
 
+/**
+ * `{ ok: true }` also when the address has had its share of links for now:
+ * nothing is sent then, and the answer says nothing of the address.
+ * `too-many-requests`: the site as a whole has sent too many links this hour.
+ */
 export type RequestLinkResult =
   | { ok: true }
-  | { ok: false; reason: "invalid-email" };
+  | { ok: false; reason: "invalid-email" | "too-many-requests" };
 
 export type SignInResult =
   | { ok: true; sessionToken: string }
@@ -2745,7 +2756,9 @@ export type CompleteProfileResult =
         | "invalid-options"
         | "consent-required"
         | "parent-email-required"
-        | "invalid-parent-email";
+        | "invalid-parent-email"
+        /** Too many emails to parents for now: see `changeParentEmail`. */
+        | "too-many-requests";
     };
 
 export type ChangeStudyChoicesResult =
@@ -2767,7 +2780,16 @@ export type ChangeParentEmailResult =
   | { ok: true }
   | {
       ok: false;
-      reason: "not-signed-in" | "not-awaiting-parent" | "invalid-parent-email";
+      reason:
+        | "not-signed-in"
+        | "not-awaiting-parent"
+        | "invalid-parent-email"
+        /**
+         * Three emails to a parent a day per account, five in all while the
+         * parent has not answered, three a day to one parent address across
+         * accounts, or a hundred a day for the whole site.
+         */
+        | "too-many-requests";
     };
 
 export { openSessionYears, PARENT_NOTICE } from "./profile.ts";

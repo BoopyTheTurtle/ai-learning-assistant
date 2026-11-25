@@ -2,6 +2,7 @@ import type { PendingQuery, Row, Sql, TransactionSql } from "postgres";
 import { forgetAddress, removeAccount } from "./account-data.ts";
 import { consentsAlone } from "./accounts.ts";
 import type { AppDeps } from "./app.ts";
+import { purgeSendLimits } from "./send-limit.ts";
 
 // The scheduled jobs. They sit behind their own entry point, `createJobs`:
 // no page, server action, or route can reach them. `scripts/retention.ts`
@@ -52,6 +53,8 @@ export type RetentionReport =
       linksRemoved: number;
       /** Expired sessions removed. */
       sessionsRemoved: number;
+      /** Counts of email windows that began more than 2 days ago, removed. */
+      sendLimitsRemoved: number;
     }
   /** Another run holds the lock: this one did nothing. */
   | { ran: false };
@@ -67,6 +70,7 @@ export type Jobs = {
    *   left empty is removed.
    * - Sign-in links are removed a day after they expire, sessions once
    *   they have expired: a link holds an address that may have no account.
+   *   The counts of email windows go 2 days after their window began.
    * - A student account with no profile, 30 days after the latest of its
    *   creation, its admission from the waitlist, and its last activity, is
    *   deleted: signing in to finish the sign-up restarts the count. So is
@@ -296,6 +300,7 @@ export function createJobs({
           const now = clock.now();
           const purged = await purgeConversations(now);
           const signIn = await purgeSignIn(now);
+          const sendLimitsRemoved = await purgeSendLimits(sql, now);
           const stuck = await deleteStuck(now);
           const idle = await deleteIdle(now);
           const warnings = await warnIdle(now);
@@ -307,6 +312,7 @@ export function createJobs({
             failed: stuck.failed + idle.failed,
             ...purged,
             ...signIn,
+            sendLimitsRemoved,
           };
         } finally {
           await lock`select pg_advisory_unlock(${RETENTION_LOCK})`;

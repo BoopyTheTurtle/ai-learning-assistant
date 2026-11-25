@@ -9,6 +9,8 @@ type Refusal = Extract<RequestLinkResult | SignInResult, { ok: false }>["reason"
 
 const errors: Record<Refusal, string> = {
   "invalid-email": "Cette adresse e-mail n'est pas valide.",
+  "too-many-requests":
+    "Trop de demandes de connexion en ce moment. Réessaie dans une heure.",
   invalid: "Ce lien n'est pas valide. Demande un nouveau lien.",
   used: "Ce lien a déjà été utilisé. Demande un nouveau lien.",
   expired: "Ce lien a expiré. Demande un nouveau lien.",

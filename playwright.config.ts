@@ -30,6 +30,9 @@ export default defineConfig({
       // The scripted model of development: the browser tests need no key.
       TUTOR_MODEL: "fake",
       ANTHROPIC_API_KEY: "",
+      // The specs sign the admin in many times an hour; the server tests
+      // cover the limits on emails.
+      SEND_LIMITS: "off",
     },
   },
 });

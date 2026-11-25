@@ -20,6 +20,8 @@ const errors: Partial<Record<Refusal, string>> = {
   "parent-email-required":
     "Tu as moins de 15 ans : indique l'adresse e-mail d'un parent.",
   "invalid-parent-email": "L'adresse e-mail du parent n'est pas valide.",
+  "too-many-requests":
+    "Trop d'e-mails sont partis vers cette adresse ou vers des parents aujourd'hui. Réessaie demain.",
 };
 
 const months = [
