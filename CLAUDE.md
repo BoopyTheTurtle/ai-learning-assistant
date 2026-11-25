@@ -94,6 +94,19 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
 - `src/server/prompt-version.ts` hashes everything that shapes a model request. Add any
   new prompt text, cap, or lookup parameter to `promptInputs`, and raise `PROMPT_VERSION`
   in `tutor-prompt.ts` when the tutor's behaviour changes on purpose.
+- `src/server/dashboard.ts` holds the alpha dashboard: one admin operation,
+  `alphaDashboard`, each figure defined in the header comment and each formula a pure
+  function. It reads nine weeks in one grouped statement per figure, run one after the
+  other, through `weeklyReveals` (`tutor.ts`), `sessionOpenings` (`today.ts`), and
+  `monthSpend` (`usage.ts`). Do not add per-week queries.
+- `src/server/display.ts` holds the display preference. `src/app/layout.tsx` reads it and
+  sets the class `dyslexia` on `<body>`; an action that changes it calls
+  `revalidatePath("/", "layout")`. A new preference stored on the account goes into
+  `PARENT_NOTICE`, the spec's retention list, and `exportMyData`.
+- `startToday` deletes only open attempts nothing happened on. Never delete an attempt
+  with a hint, a recorded attempt, a solution asked or revealed, or a tutor conversation.
+- No service worker and no offline cache: signed-in pages must not stay on a shared
+  device. `node tools/icons/generate.ts` redraws the committed icons in `public/icons/`.
 - `src/server/jobs.ts` (`createJobs(deps)`) holds scheduled jobs behind their own entry
   point. No page, action, or route imports it.
 - `src/server/account-data.ts` holds export and deletion. `removeAccount(tx, account)` is
@@ -137,7 +150,20 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
 - **Privacy.** Collect nothing the spec does not list. No third-party scripts, fonts,
   analytics, or trackers. No real names.
 - **Accessibility.** Every input has a label; errors use `role="alert"`; state is never
-  conveyed by colour alone; pages work at 375 px wide and by keyboard.
+  conveyed by colour alone; pages work at 320 px wide and by keyboard.
+  - Every page exports `metadata` with its own title. `htmlLimitedBots: /.*/` in
+    `next.config.ts` keeps titles in the first response: do not remove it.
+  - An error message has an `id`; its field carries `aria-describedby` (error id before
+    hint id) and `aria-invalid`.
+  - A message a form comes back with on the same address uses `<Notice>` from
+    `src/app/focus.tsx`, which gives it the focus. After a same-path move use
+    `FocusOnArrival` or `AttemptFocus`; `RouteFocus` handles path changes. One
+    `role="status"` per page that shows a verdict.
+  - Colours live only in the `:root` block of `globals.css`, as six-digit hex; add each
+    new pair to `test/contrast.test.ts`. No `opacity` for disabled controls, and no
+    `:focus` outline rules: `:focus-visible` covers them.
+  - An absolutely positioned element inside a scrolling box needs that box to be
+    `position: relative`.
 - **Pages.** Map an error reason from the query string to French text through a
   `Record` keyed by the result's reason union; never echo the query string itself.
 
@@ -169,7 +195,11 @@ Work test-first: one failing test, then the code that passes it.
   persists between runs, so use unique addresses and keys (`Date.now()`). A spec that
   loads a programme picks a subject no other spec's programme or student uses (taken:
   maths, physique-chimie, svt, ses, hggsp, llcer, nsi, si, maths-expertes,
-  maths-complementaires). Next's route announcer has `role="alert"`: filter alerts by text.
+  maths-complementaires, biologie-ecologie). Next's route announcer has `role="alert"`:
+  filter alerts by text. Call `expectAccessible(page)` from `e2e/helpers.ts` on each new
+  screen; `expectVisibleFocus(locator)` asserts a focus outline; `visit(page, url)` waits
+  for hydration before key presses. `e2e/accessibility.spec.ts` sorts first, so it sets
+  the tutor ceiling and approves the distress wording itself.
 - Before finishing: `npm run typecheck`, `npm test`, and `npm run test:e2e` all pass.
 
 No production email transport exists yet. `EMAIL_TRANSPORT=file` is for development
