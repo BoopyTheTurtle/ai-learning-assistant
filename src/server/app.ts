@@ -1241,7 +1241,44 @@ export type App = {
    */
   alphaDashboard(
     sessionToken: string | undefined,
-  ): Promise<{ ok: true; weeks: DashboardWeek[]; spend: MonthSpend } | AdminRefusal>;
+  ): Promise<
+    | {
+        ok: true;
+        weeks: DashboardWeek[];
+        spend: MonthSpend;
+        /** The retention job's last run and its counts; null before it first runs. */
+        retention: { ranAt: Date; counts: RetentionCounts } | null;
+      }
+    | AdminRefusal
+  >;
+};
+
+/** What one run of the retention job did. */
+export type RetentionCounts = {
+  /** Inactivity warnings sent in this run. */
+  warned: number;
+  /** Warnings that could not be sent: they are tried again next run. */
+  warningsFailed: number;
+  /** Accounts deleted for 12 months of inactivity. */
+  deleted: number;
+  /** Accounts deleted because sign-up was never finished. */
+  stuckDeleted: number;
+  /** Accounts a deletion failed on: they are tried again next run. */
+  failed: number;
+  messagesRemoved: number;
+  conversationsRemoved: number;
+  outputsRemoved: number;
+  /** Sign-in links removed, a day after they expired. */
+  linksRemoved: number;
+  /** Expired sessions removed. */
+  sessionsRemoved: number;
+  /** Counts of email windows that began more than 2 days ago, removed. */
+  sendLimitsRemoved: number;
+  /**
+   * Parent addresses forgotten: their student turned 15 before the parent
+   * answered, and the account opened.
+   */
+  parentAddressesCleared: number;
 };
 
 export type DisplayPreference = {
@@ -1410,6 +1447,8 @@ export type DataExport = {
   /** Messages are removed 90 days after they are written. */
   tutorConversations: {
     startedAt: Date;
+    /** The exercise the conversation is about; null for a free one. */
+    exercise: { kind: "question" | "chain"; itemId: string; question: string } | null;
     messages: {
       at: Date;
       role: "student" | "tutor";
@@ -1465,6 +1504,38 @@ export type DataExport = {
     detailedFeedbacks: { week: string; feedbacks: number }[];
   };
   display: DisplayPreference;
+  /**
+   * The answers given so far in a checkpoint still open, as given: whether
+   * they are right is told when it closes, as learning events.
+   */
+  checkpointAnswers: {
+    week: string;
+    at: Date;
+    itemId: string;
+    question: string;
+    answer: ExportedAnswer;
+  }[];
+  /** The sessions still live, by their dates: never the token. */
+  signInSessions: { startedAt: Date; expiresAt: Date }[];
+  /** The roles given to the account; who gave them is another account's. */
+  roleChanges: { at: Date; role: Role; source: "admin" | "configuration" }[];
+  /** Each call to the AI model made for the account: its date, what for, and the tier. */
+  modelCalls: { at: Date; purpose: ModelPurpose; tier: ModelTier }[];
+  /**
+   * Where the tutor's hint ladder stood on each exercise it was used on: the
+   * level reached, and when the student first showed a real attempt, asked
+   * for the solution without one (a question only), and was shown it.
+   */
+  ladder: {
+    kind: "question" | "chain";
+    itemId: string;
+    question: string;
+    startedAt: Date;
+    hintLevel: number;
+    realAttemptAt: Date | null;
+    solutionAskedAt: Date | null;
+    solutionRevealedAt: Date | null;
+  }[];
 };
 
 /** A checkpoint that is over, and its score. */

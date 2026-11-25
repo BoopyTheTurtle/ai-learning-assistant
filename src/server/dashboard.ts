@@ -9,6 +9,7 @@ import type {
 } from "./app.ts";
 import { checkpointGain, checkpointPercent } from "./checkpoint.ts";
 import { addDays, parisMidnight } from "./paris.ts";
+import { lastRetentionRun } from "./retention-log.ts";
 import { staffFor } from "./roles.ts";
 import { sessionOpenings } from "./today.ts";
 import { weeklyReveals } from "./tutor.ts";
@@ -343,7 +344,7 @@ export function dashboardOperations({ sql, clock }: AppDeps): DashboardOperation
           },
         };
       });
-      return { ok: true, weeks, spend };
+      return { ok: true, weeks, spend, retention: await lastRetentionRun(sql) };
     },
   };
 }

@@ -997,7 +997,16 @@ export function contentOperations({ sql, clock, mathsChecker }: AppDeps): Conten
         try {
           await runChecks({ sql, clock, mathsChecker }, added);
         } catch (error) {
-          console.error("The draft checks stopped; the versions they did not reach stay pending.", error);
+          // The kind of error and its code only: the object may carry a
+          // query's parameters, item text among them.
+          const name = error instanceof Error ? error.name : typeof error;
+          const code =
+            typeof error === "object" && error !== null && "code" in error
+              ? String((error as { code: unknown }).code)
+              : "none";
+          console.error(
+            `The draft checks stopped (${name}, code ${code}); the versions they did not reach stay pending.`,
+          );
         }
       }
       return imported;

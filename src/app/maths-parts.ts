@@ -74,6 +74,11 @@ export function formulaHtml(latex: string): string {
     trust: false,
     strict: "ignore",
     output: "htmlAndMathml",
+    // Bounds what a formula can cost: no box over 20em, and a macro
+    // expanded 200 times at most, so that one formula cannot cover the page
+    // or keep the server busy.
+    maxSize: 20,
+    maxExpand: 200,
   });
 }
 

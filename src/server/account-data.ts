@@ -11,7 +11,8 @@ import type {
   LearningEvent,
   Role,
 } from "./app.ts";
-import type { ModelPurpose } from "./ports.ts";
+import type { ModelPurpose, ModelTier } from "./ports.ts";
+import { SESSION_LIFETIME_MS } from "./sign-in.ts";
 import { normaliseEmail } from "./tokens.ts";
 
 // A student's rights over their own data: read all of it, and delete it.
@@ -177,15 +178,32 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
         from study_session where account_id = ${id}
         order by started_at, seq
       `;
-      const conversations = await sql<{ id: string; started_at: Date }[]>`
-        select id, started_at from tutor_conversation
-        where account_id = ${id}
+      const conversations = await sql<
+        {
+          id: string;
+          started_at: Date;
+          kind: "question" | "chain" | null;
+          item_id: string | null;
+          body: Body | null;
+        }[]
+      >`
+        select conversation.id, conversation.started_at,
+          case when attempt.id is not null then 'question'
+            when chain.id is not null then 'chain' end as kind,
+          coalesce(attempt.item_id, chain.item_id) as item_id,
+          version.body
+        from tutor_conversation conversation
+        left join attempt on attempt.id = conversation.attempt_id
+        left join chain_attempt chain on chain.id = conversation.chain_attempt_id
+        left join content_item_version version
+          on version.id = coalesce(attempt.item_version_id, chain.item_version_id)
+        where conversation.account_id = ${id}
         -- Two conversations may start at the same instant: the one whose
         -- first message was written first comes first.
-        order by started_at,
+        order by conversation.started_at,
           (select min(seq) from tutor_message
-            where conversation_id = tutor_conversation.id),
-          id
+            where conversation_id = conversation.id),
+          conversation.id
       `;
       const messages = await sql<
         {
@@ -310,6 +328,66 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
         select week::text as week, feedbacks from feedback_usage
         where account_id = ${id} order by week
       `;
+      // Of a checkpoint still open: what was given, never whether it is right.
+      const openAnswers = await sql<
+        { week: string; answered_at: Date; item_id: string; body: Body; answer: StoredAnswer }[]
+      >`
+        select checkpoint.week::text as week, item.answered_at, item.item_id,
+          version.body, item.answer
+        from checkpoint_item item
+        join checkpoint on checkpoint.id = item.checkpoint_id
+        join content_item_version version on version.id = item.item_version_id
+        where checkpoint.account_id = ${id} and checkpoint.closed_at is null
+          and item.answered_at is not null
+        order by item.answered_at, item.position
+      `;
+      // The token is the session itself: only its dates leave.
+      const liveSessions = await sql<{ expires_at: Date }[]>`
+        select expires_at from session
+        where account_id = ${id} and expires_at > ${clock.now()}
+        order by expires_at
+      `;
+      const roles = await sql<
+        { changed_at: Date; role: Role; source: "admin" | "configuration" }[]
+      >`
+        select changed_at, role, source from role_change
+        where account_id = ${id} order by changed_at, id
+      `;
+      const calls = await sql<{ created_at: Date; purpose: ModelPurpose; tier: ModelTier }[]>`
+        select created_at, purpose, tier from model_call
+        where account_id = ${id} order by created_at, seq
+      `;
+      const ladder = await sql<
+        {
+          kind: "question" | "chain";
+          item_id: string;
+          body: Body;
+          started_at: Date;
+          hint_level: number;
+          real_attempt_at: Date | null;
+          solution_asked_at: Date | null;
+          solution_revealed_at: Date | null;
+        }[]
+      >`
+        select 'question' as kind, attempt.item_id, version.body, attempt.started_at,
+          attempt.hint_level, attempt.real_attempt_at, attempt.solution_asked_at,
+          attempt.solution_revealed_at
+        from attempt
+        join content_item_version version on version.id = attempt.item_version_id
+        where attempt.account_id = ${id}
+          and (attempt.hint_level > 0 or attempt.real_attempt_at is not null
+            or attempt.solution_asked_at is not null
+            or attempt.solution_revealed_at is not null)
+        union all
+        select 'chain', chain.item_id, version.body, chain.started_at,
+          chain.max_hint_level, chain.real_attempt_at, null, chain.solution_revealed_at
+        from chain_attempt chain
+        join content_item_version version on version.id = chain.item_version_id
+        where chain.account_id = ${id}
+          and (chain.max_hint_level > 0 or chain.real_attempt_at is not null
+            or chain.solution_revealed_at is not null)
+        order by started_at, item_id
+      `;
 
       const data: DataExport = {
         exportedAt: clock.now(),
@@ -380,6 +458,14 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
         })),
         tutorConversations: conversations.map((conversation) => ({
           startedAt: conversation.started_at,
+          exercise:
+            conversation.kind === null
+              ? null
+              : {
+                  kind: conversation.kind,
+                  itemId: conversation.item_id!,
+                  question: questionOf(conversation.body ?? {}),
+                },
           messages: messages
             .filter((message) => message.conversation_id === conversation.id)
             .map((message) => ({
@@ -444,6 +530,37 @@ export function accountDataOperations({ sql, clock }: AppDeps): AccountDataOpera
           detailedFeedbacks: [...feedbackWeeks],
         },
         display: { dyslexiaFriendly: row.dyslexia_display },
+        checkpointAnswers: openAnswers.map((entry) => ({
+          week: entry.week,
+          at: entry.answered_at,
+          itemId: entry.item_id,
+          question: questionOf(entry.body),
+          answer: answerOf(entry.answer, entry.body),
+        })),
+        signInSessions: liveSessions.map((session) => ({
+          startedAt: new Date(session.expires_at.getTime() - SESSION_LIFETIME_MS),
+          expiresAt: session.expires_at,
+        })),
+        roleChanges: roles.map((change) => ({
+          at: change.changed_at,
+          role: change.role,
+          source: change.source,
+        })),
+        modelCalls: calls.map((call) => ({
+          at: call.created_at,
+          purpose: call.purpose,
+          tier: call.tier,
+        })),
+        ladder: ladder.map((entry) => ({
+          kind: entry.kind,
+          itemId: entry.item_id,
+          question: questionOf(entry.body),
+          startedAt: entry.started_at,
+          hintLevel: entry.hint_level,
+          realAttemptAt: entry.real_attempt_at,
+          solutionAskedAt: entry.solution_asked_at,
+          solutionRevealedAt: entry.solution_revealed_at,
+        })),
       };
       return { ok: true, data };
     },

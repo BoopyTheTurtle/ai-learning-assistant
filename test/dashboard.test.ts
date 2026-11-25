@@ -667,6 +667,21 @@ describe("the dashboard", () => {
     expect((await k.t.app.alphaDashboard(k.admin)).ok).toBe(true);
   });
 
+  test("the last run of the retention job is shown with its counts; none before it first runs", async () => {
+    expect((await dashboard()).retention).toBeNull();
+
+    k.t.advance(days(2));
+    const report = await k.t.jobs.runRetention();
+    if (!report.ran) throw new Error("The job did not run");
+
+    const read = await dashboard();
+    // Two days after the start, 08:00 UTC; its counts, the links of the
+    // kit's three sign-ins among them.
+    const { ran: _ran, ...counts } = report;
+    expect(read.retention).toEqual({ ranAt: new Date("2027-01-20T08:00:00Z"), counts });
+    expect(counts).toMatchObject({ linksRemoved: 3 });
+  });
+
   test("with nothing recorded, every figure says so: no zero percent, no NaN", async () => {
     const read = await dashboard();
 

@@ -1,7 +1,8 @@
 import type { PendingQuery, Row, Sql, TransactionSql } from "postgres";
 import { forgetAddress, removeAccount } from "./account-data.ts";
 import { consentsAlone } from "./accounts.ts";
-import type { AppDeps } from "./app.ts";
+import type { AppDeps, RetentionCounts } from "./app.ts";
+import { recordRetentionRun } from "./retention-log.ts";
 import {
   CONVERSATION_DAYS,
   IDLE_LIMIT_DAYS,
@@ -26,33 +27,7 @@ export const EXPIRED_LINK_DAYS = 1;
 const RETENTION_LOCK = 7_421_021;
 
 export type RetentionReport =
-  | {
-      ran: true;
-      /** Inactivity warnings sent in this run. */
-      warned: number;
-      /** Warnings that could not be sent: they are tried again next run. */
-      warningsFailed: number;
-      /** Accounts deleted for 12 months of inactivity. */
-      deleted: number;
-      /** Accounts deleted because sign-up was never finished. */
-      stuckDeleted: number;
-      /** Accounts a deletion failed on: they are tried again next run. */
-      failed: number;
-      messagesRemoved: number;
-      conversationsRemoved: number;
-      outputsRemoved: number;
-      /** Sign-in links removed, a day after they expired. */
-      linksRemoved: number;
-      /** Expired sessions removed. */
-      sessionsRemoved: number;
-      /** Counts of email windows that began more than 2 days ago, removed. */
-      sendLimitsRemoved: number;
-      /**
-       * Parent addresses forgotten: their student turned 15 before the
-       * parent answered, and the account opened.
-       */
-      parentAddressesCleared: number;
-    }
+  | ({ ran: true } & RetentionCounts)
   /** Another run holds the lock: this one did nothing. */
   | { ran: false };
 
@@ -332,8 +307,7 @@ export function createJobs({
           const stuck = await deleteStuck(now);
           const idle = await deleteIdle(now);
           const warnings = await warnIdle(now);
-          return {
-            ran: true,
+          const counts: RetentionCounts = {
             ...warnings,
             deleted: idle.deleted,
             stuckDeleted: stuck.stuckDeleted,
@@ -343,6 +317,9 @@ export function createJobs({
             sendLimitsRemoved,
             parentAddressesCleared,
           };
+          // For the admin's dashboard: when the job last ran, and what it did.
+          await recordRetentionRun(sql, now, counts);
+          return { ran: true, ...counts };
         } finally {
           await lock`select pg_advisory_unlock(${RETENTION_LOCK})`;
         }

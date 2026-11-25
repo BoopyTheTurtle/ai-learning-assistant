@@ -179,6 +179,22 @@ describe("rendering a formula", () => {
     expect(html).not.toContain("data-onclick");
   });
 
+  test("a formula cannot draw a box larger than 20em, however large it asks", () => {
+    const html = formulaHtml("\\rule{9999em}{9999em}");
+    // The source stays in the MathML annotation, for screen readers.
+    const drawn = html.replace(/<annotation[\s\S]*?<\/annotation>/, "");
+
+    expect(drawn).not.toContain("9999");
+    // The rule's width and height are both cut to 20em.
+    expect(html.match(/20em/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+  });
+
+  test("a macro that expands without end is shown as its source, not run", () => {
+    const html = formulaHtml("\\def\\a{\\a\\a}\\a");
+
+    expect(html).not.toContain('class="katex"');
+  });
+
   test("LaTeX that KaTeX cannot read is shown as its source, not thrown", () => {
     const html = formulaHtml("\\frac{1}{");
 

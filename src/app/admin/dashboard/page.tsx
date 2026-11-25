@@ -9,6 +9,11 @@ import { readSessionToken } from "../../session.ts";
 export const metadata: Metadata = { title: "Tableau de bord" };
 
 const day = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "UTC" });
+const when = new Intl.DateTimeFormat("fr-FR", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "Europe/Paris",
+});
 // Costs per student are small: up to four decimals.
 const euros = new Intl.NumberFormat("fr-FR", {
   style: "currency",
@@ -84,7 +89,7 @@ function Weeks({
 export default async function Dashboard() {
   const read = await getApp().alphaDashboard(await readSessionToken());
   if (!read.ok) redirect("/");
-  const { weeks, spend } = read;
+  const { weeks, spend, retention } = read;
 
   return (
     <>
@@ -98,6 +103,49 @@ export default async function Dashboard() {
         administrateurs ne sont jamais comptés. « Petit effectif » signale un chiffre
         qui repose sur moins de cinq élèves différents.
       </p>
+
+      <h2>Dernier passage du job de rétention</h2>
+      {retention === null ? (
+        <p>
+          Le job de rétention n&apos;a encore jamais tourné : planifiez{" "}
+          <code>npm run jobs:retention</code> une fois par jour.
+        </p>
+      ) : (
+        <>
+          <p>Dernier passage : {when.format(retention.ranAt)}.</p>
+          <ul>
+            <li>
+              Comptes supprimés : {retention.counts.deleted} pour inactivité,{" "}
+              {retention.counts.stuckDeleted} pour inscription inachevée.
+            </li>
+            <li>
+              Avertissements d&apos;inactivité envoyés : {retention.counts.warned}, dont{" "}
+              {retention.counts.warningsFailed} non partis.
+            </li>
+            <li>Suppressions de compte en échec : {retention.counts.failed}.</li>
+            <li>
+              Messages du tuteur effacés : {retention.counts.messagesRemoved} ; conversations :{" "}
+              {retention.counts.conversationsRemoved} ; sorties du modèle :{" "}
+              {retention.counts.outputsRemoved}.
+            </li>
+            <li>
+              Liens de connexion effacés : {retention.counts.linksRemoved} ; sessions expirées :{" "}
+              {retention.counts.sessionsRemoved} ; compteurs d&apos;e-mails :{" "}
+              {retention.counts.sendLimitsRemoved}.
+            </li>
+            <li>
+              Adresses de parent oubliées (élève devenu majeur numérique) :{" "}
+              {retention.counts.parentAddressesCleared}.
+            </li>
+          </ul>
+          {(retention.counts.failed > 0 || retention.counts.warningsFailed > 0) && (
+            <p className="error" role="alert">
+              Des suppressions ou des avertissements ont échoué : ils seront retentés au
+              prochain passage. Vérifiez l&apos;envoi des e-mails et les journaux du job.
+            </p>
+          )}
+        </>
+      )}
 
       <h2>Dépense d&apos;IA du mois</h2>
       <p>

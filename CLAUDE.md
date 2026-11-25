@@ -156,6 +156,8 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
   (parents and staff notices with `vous`). Code, comments, tests, and commit messages
   are English. Domain words stay French where the programme uses them (spécialité,
   notion, capacité).
+- **Logs.** Log an error by its name and code, never the object: it may carry a query's
+  parameters, student text among them.
 - **Privacy.** Collect nothing the spec does not list. No third-party scripts, fonts,
   analytics, or trackers. No real names.
 - **Accessibility.** Every input has a label; errors use `role="alert"`; state is never

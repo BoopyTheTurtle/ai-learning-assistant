@@ -148,6 +148,7 @@ describe("exporting my data", () => {
     expect(data.tutorConversations).toEqual([
       {
         startedAt: START,
+        exercise: null,
         messages: [
           {
             at: START,
@@ -236,7 +237,7 @@ describe("exporting my data", () => {
     expect(JSON.stringify(data)).not.toContain(RIGHT);
   });
 
-  test("the answers of a checkpoint still open are left out", async () => {
+  test("the answers of a checkpoint still open are listed as given, without whether they are right; they become events when it closes", async () => {
     const first = await k.approved(qcm);
     await k.approved({ ...qcm, ref: "c1-02", body: { ...qcm.body, prompt: "Question c1-02 ?" } });
     const started = await k.t.app.startAttempt(k.student, first);
@@ -260,9 +261,61 @@ describe("exporting my data", () => {
     expect(during.checkpoints).toEqual([
       { week: "2027-01-18", startedAt: START, closedAt: null, correct: null, total: null },
     ]);
+    expect(during.checkpointAnswers).toEqual([
+      {
+        week: "2027-01-18",
+        at: START,
+        itemId: question!.item.id,
+        question: (question!.item.body as { prompt: string }).prompt,
+        answer: { choice: WRONG },
+      },
+    ]);
+    expect(after.checkpointAnswers).toEqual([]);
     expect(after.learningEvents.map((event) => event.kind)).toEqual(["answer", "checkpoint"]);
     expect(after.errorLog).toHaveLength(1);
     expect(after.checkpoints).toMatchObject([{ correct: 0, total: 2 }]);
+  });
+
+  test("the export holds the sign-in sessions, the model calls, the ladder of each exercise, and the exercise of each conversation", async () => {
+    const { itemId, attemptId } = await k.attemptOn(drafts.maths);
+    k.t.tutorModel.script("attempt-check", "ESSAI+AIDE");
+    await k.reply(k.student, { message: "Je divise par n et je bloque.", attemptId });
+
+    const data = await exportOf(k.student);
+
+    // One sign-in, at the start: a session lasts 30 days. No token.
+    expect(data.signInSessions).toEqual([
+      { startedAt: START, expiresAt: new Date("2027-02-17T08:00:00Z") },
+    ]);
+    // The distress check is made for no account; the others are hers.
+    expect(data.modelCalls).toEqual([
+      { at: START, purpose: "attempt-check", tier: "fast" },
+      { at: START, purpose: "explanation", tier: "fast" },
+    ]);
+    expect(data.ladder).toEqual([
+      {
+        kind: "question",
+        itemId,
+        question: drafts.maths.body.prompt,
+        startedAt: START,
+        hintLevel: 1,
+        realAttemptAt: START,
+        solutionAskedAt: null,
+        solutionRevealedAt: null,
+      },
+    ]);
+    expect(data.tutorConversations.map((conversation) => conversation.exercise)).toEqual([
+      { kind: "question", itemId, question: drafts.maths.body.prompt },
+    ]);
+    expect(data.roleChanges).toEqual([]);
+    expect(JSON.stringify(data)).not.toContain("réponse secrète");
+  });
+
+  test("a reviewer's export lists the changes of its role, without who made them", async () => {
+    const data = await exportOf(k.reviewer);
+
+    expect(data.roleChanges).toEqual([{ at: START, role: "reviewer", source: "admin" }]);
+    expect(JSON.stringify(data)).not.toContain("admin@example.test");
   });
 
   test("an account opened under 15 exports the parent's address and the date of consent", async () => {
