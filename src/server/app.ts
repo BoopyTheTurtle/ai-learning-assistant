@@ -52,6 +52,11 @@ export type AppDeps = {
    * runtime refuses it in production. On when unset.
    */
   sendLimits?: "on" | "off";
+  /**
+   * The address students and parents write to: in the parent's email.
+   * Required in production (see `runtime.ts`); a placeholder when unset.
+   */
+  contactEmail?: string;
 };
 
 /**
@@ -2798,10 +2803,11 @@ export type ChangeParentEmailResult =
         | "too-many-requests";
     };
 
-export { openSessionYears, PARENT_NOTICE } from "./profile.ts";
+export { openSessionYears, parentNotice } from "./profile.ts";
 export {
   CONVERSATION_DAYS,
   IDLE_LIMIT_DAYS,
+  IDLE_LIMIT_MONTHS,
   SIGN_UP_DAYS,
   WARNING_DAYS,
 } from "./retention-rules.ts";

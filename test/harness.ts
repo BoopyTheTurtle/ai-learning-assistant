@@ -231,6 +231,7 @@ export async function createTestApp(
     tutorModel: { reply: modelReply },
     baseUrl: "https://app.test",
     firstAdminEmail: options.firstAdminEmail,
+    contactEmail: "contact@app.test",
   });
 
   return {

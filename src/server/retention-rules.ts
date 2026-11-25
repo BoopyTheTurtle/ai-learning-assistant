@@ -5,6 +5,9 @@
 /** An account idle this long is deleted, once it was warned. Twelve months. */
 export const IDLE_LIMIT_DAYS = 365;
 
+/** The same, as the pages and emails say it. */
+export const IDLE_LIMIT_MONTHS = 12;
+
 /** How long before deletion the warning goes out, at least. */
 export const WARNING_DAYS = 30;
 

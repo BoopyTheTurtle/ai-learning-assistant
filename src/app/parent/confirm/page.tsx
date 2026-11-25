@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
-import { PARENT_NOTICE, SIGN_UP_DAYS, type ParentalConsentResult } from "../../../server/app.ts";
+import Link from "next/link";
+import { parentNotice, SIGN_UP_DAYS, type ParentalConsentResult } from "../../../server/app.ts";
+import { contactEmailFromEnv } from "../../../server/runtime.ts";
 import { confirmParentalConsent } from "../../actions.ts";
 
 export const metadata: Metadata = { title: "Accord parental" };
@@ -34,7 +36,10 @@ export default async function ParentConfirm({
         Votre enfant, âgé de moins de 15 ans, souhaite utiliser Assistant
         Terminale pour réviser le bac. La loi demande votre accord.
       </p>
-      <p>{PARENT_NOTICE}</p>
+      <p>{parentNotice(contactEmailFromEnv())}</p>
+      <p>
+        <Link href="/confidentialite">Ce que l&apos;application garde, en détail</Link>
+      </p>
       <form action={confirmParentalConsent}>
         <input type="hidden" name="token" value={token} />
         <button type="submit">Je donne mon accord</button>

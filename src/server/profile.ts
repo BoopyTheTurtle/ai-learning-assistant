@@ -8,7 +8,8 @@ import {
   type Speciality,
 } from "./catalogue.ts";
 import type { EmailMessage } from "./ports.ts";
-import { SIGN_UP_DAYS } from "./retention-rules.ts";
+import { PLACEHOLDER_CONTACT } from "./contact.ts";
+import { CONVERSATION_DAYS, IDLE_LIMIT_MONTHS, SIGN_UP_DAYS } from "./retention-rules.ts";
 import { allowSend, DAY_MS } from "./send-limit.ts";
 import { canonicalEmail, hashOf, newToken, normaliseEmail } from "./tokens.ts";
 
@@ -118,6 +119,7 @@ export function profileOperations({
   clock,
   baseUrl,
   sendLimits,
+  contactEmail,
 }: AppDeps): ProfileOperations {
   /**
    * Counts one email to a parent against the windows: three a day per
@@ -158,6 +160,7 @@ export function profileOperations({
       account.email,
       `${baseUrl}/parent/confirm?token=${token}`,
       signUpEnd(consentedAt),
+      contactEmail ?? PLACEHOLDER_CONTACT,
     );
   }
 
@@ -295,9 +298,17 @@ export function profileOperations({
   };
 }
 
-/** What the app records about a student, as told to a parent. */
-export const PARENT_NOTICE =
-  "Nous enregistrons son adresse e-mail, son mois et son année de naissance, son année de bac, ses spécialités et options, un pseudonyme, son réglage d'affichage (police adaptée à la dyslexie), puis ses réponses aux exercices, ainsi que votre adresse e-mail pour garder la trace de votre accord. Nous ne demandons ni nom, ni établissement, ni photo, ni localisation. Le service est gratuit, sans publicité ni traceur tiers. Vous pouvez demander la suppression du compte et de ses données à tout moment.";
+/**
+ * What the app records about a student, as told to a parent, and whom to
+ * write to. Keep it in step with the privacy notice, `/confidentialite`.
+ */
+export const parentNotice = (contactEmail: string) =>
+  [
+    "Nous enregistrons son adresse e-mail, son mois et son année de naissance, son année de bac, ses spécialités et options, un pseudonyme, son réglage d'affichage (police adaptée à la dyslexie), puis ses réponses aux exercices, ainsi que votre adresse e-mail pour garder la trace de votre accord. Nous ne demandons ni nom, ni établissement, ni photo, ni localisation. Le service est gratuit, sans publicité ni traceur tiers.",
+    "Le tuteur est une intelligence artificielle : les messages que votre enfant lui écrit sont envoyés à un fournisseur d'IA externe, sans son nom, son adresse e-mail ni sa date de naissance.",
+    `Ses conversations avec le tuteur sont effacées ${CONVERSATION_DAYS} jours après avoir été écrites, et un compte resté ${IDLE_LIMIT_MONTHS} mois sans connexion est supprimé.`,
+    `Pour retirer votre accord ou demander la suppression du compte et de ses données, à tout moment, écrivez à ${contactEmail}.`,
+  ].join(" ");
 
 const frenchDate = new Intl.DateTimeFormat("fr-FR", {
   timeZone: "Europe/Paris",
@@ -311,6 +322,7 @@ function parentMessage(
   studentEmail: string,
   link: string,
   lapsesAt: Date,
+  contactEmail: string,
 ): EmailMessage {
   return {
     to,
@@ -320,7 +332,7 @@ function parentMessage(
       "",
       `Un élève de moins de 15 ans a créé un compte sur Assistant Terminale avec l'adresse ${studentEmail} et vous a désigné comme parent ou responsable légal. La loi demande votre accord avant qu'il utilise le service.`,
       "",
-      PARENT_NOTICE,
+      parentNotice(contactEmail),
       "",
       "Pour donner votre accord, ouvrez ce lien :",
       link,

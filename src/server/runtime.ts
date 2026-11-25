@@ -7,6 +7,8 @@ import {
 import { httpMathsChecker } from "./adapters/http-maths-checker.ts";
 import { scriptedTutorModel } from "./adapters/scripted-tutor-model.ts";
 import { createApp, type App } from "./app.ts";
+import { PLACEHOLDER_CONTACT } from "./contact.ts";
+import { normaliseEmail } from "./tokens.ts";
 import type { EmailSender, TutorModel } from "./ports.ts";
 
 function required(name: string): string {
@@ -74,6 +76,20 @@ export function sendLimitsFromEnv(): "on" | "off" {
   return "off";
 }
 
+/**
+ * The address students and parents write to, from `CONTACT_EMAIL`: shown on
+ * the privacy notice and in the parent's email. Required in production; in
+ * development a placeholder that can receive nothing stands in.
+ */
+export function contactEmailFromEnv(): string {
+  const given = process.env.CONTACT_EMAIL ? normaliseEmail(process.env.CONTACT_EMAIL) : null;
+  if (given) return given;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Set CONTACT_EMAIL to the address students and parents write to");
+  }
+  return PLACEHOLDER_CONTACT;
+}
+
 // Kept on globalThis so development hot reloads reuse one connection pool.
 const holder = globalThis as typeof globalThis & { __app?: App };
 
@@ -89,6 +105,7 @@ export function getApp(): App {
     baseUrl: required("BASE_URL").replace(/\/$/, ""),
     firstAdminEmail: process.env.FIRST_ADMIN_EMAIL || undefined,
     sendLimits: sendLimitsFromEnv(),
+    contactEmail: contactEmailFromEnv(),
   });
   return holder.__app;
 }

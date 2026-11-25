@@ -159,11 +159,18 @@ export default async function Onboarding({
             aria-describedby={on("consent-required")}
             required
           />
-          J&apos;accepte que ces informations et mes réponses aux exercices
-          soient enregistrées pour suivre mes révisions.
+          <span>
+            J&apos;accepte que ces informations et mes réponses aux exercices soient
+            enregistrées pour suivre mes révisions, et que mes messages au tuteur, une
+            intelligence artificielle, soient envoyés à un fournisseur d&apos;IA externe
+            (<Link href="/confidentialite">ce que l&apos;application garde</Link>).
+          </span>
         </label>
         <button type="submit">Créer mon profil</button>
       </form>
+      <p>
+        <Link href="/confidentialite">Tes données et ta vie privée</Link>
+      </p>
       <p>
         <Link href="/account">Mes données et mon compte</Link>
       </p>

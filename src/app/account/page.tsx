@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
+  CONVERSATION_DAYS,
+  IDLE_LIMIT_MONTHS,
   SIGN_UP_DAYS,
   WARNING_DAYS,
   type DeleteAccountResult,
@@ -52,7 +54,8 @@ export default async function AccountData({
           Tu peux télécharger tout ce que l&apos;application garde sur toi : ton profil,
           ton réglage d&apos;affichage, tes réponses, ton journal d&apos;erreurs, tes
           bilans de séance, tes tests de la semaine et tes conversations avec le tuteur. Les conversations sont effacées
-          90 jours après avoir été écrites.
+          {CONVERSATION_DAYS} jours après avoir été écrites.{" "}
+          <Link href="/confidentialite">Ce que l&apos;application garde, et pourquoi</Link>
         </p>
         <p>
           {/* A file to save, served by a route: not a page to navigate to. */}
@@ -71,7 +74,7 @@ export default async function AccountData({
           de zéro.
         </p>
         <p className="muted">
-          Un compte resté 12 mois sans connexion est supprimé automatiquement, après un
+          Un compte resté {IDLE_LIMIT_MONTHS} mois sans connexion est supprimé automatiquement, après un
           e-mail d&apos;avertissement envoyé {WARNING_DAYS} jours avant. Une inscription
           laissée inachevée pendant {SIGN_UP_DAYS} jours est supprimée elle aussi.
         </p>

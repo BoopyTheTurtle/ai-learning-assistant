@@ -631,6 +631,13 @@ test("a student signs up, goes through a Today session and the weekly checkpoint
   // Arriving with a refusal, the page gives it the focus: it is read first.
   await expect(visitor.locator("#sign-in-error")).toBeFocused();
   await noOverflow(visitor);
+  // The privacy notice is public, linked from every page's footer.
+  await visitor.getByRole("contentinfo").getByRole("link", { name: "Confidentialité" }).click();
+  await expect(
+    visitor.getByRole("heading", { name: "Tes données et ta vie privée" }),
+  ).toBeVisible();
+  await expectAccessible(visitor);
+  await noOverflow(visitor);
   await signIn(visitor, `clavier-visiteur-${stamp}@example.test`);
   await expect(visitor.getByRole("heading", { name: "Ton profil" })).toBeVisible();
   await noOverflow(visitor);

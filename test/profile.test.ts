@@ -337,4 +337,14 @@ test("the parent's email says what is recorded", async () => {
   expect(notice).toContain("ni nom, ni établissement, ni photo, ni localisation");
   // Every preference kept on the account is named too.
   expect(notice).toContain("son réglage d'affichage (police adaptée à la dyslexie)");
+  // The tutor, and what leaves for its provider.
+  expect(notice).toContain("Le tuteur est une intelligence artificielle");
+  expect(notice).toContain(
+    "envoyés à un fournisseur d'IA externe, sans son nom, son adresse e-mail ni sa date de naissance",
+  );
+  // The two retention periods, and whom to write to.
+  expect(notice).toContain("effacées 90 jours après avoir été écrites");
+  expect(notice).toContain("12 mois sans connexion");
+  expect(notice).toContain("retirer votre accord ou demander la suppression");
+  expect(notice).toContain("contact@app.test");
 });

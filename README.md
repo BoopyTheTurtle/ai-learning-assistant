@@ -92,6 +92,18 @@ and `node tools/icons/generate.ts` draws the icons in `public/icons/`. The site
 registers no service worker and caches no page for offline use: a signed-in page must
 not stay on a shared phone.
 
+## Privacy notice
+
+`/confidentialite` tells students what the app records, what the AI tutor sends to its
+provider, who reads what, how long each thing is kept, and whom to write to; the
+parent's email carries a shorter version (`parentNotice` in `src/server/profile.ts`).
+Both await legal review: the developers wrote them from the spec and the code, and no
+lawyer has checked them yet.
+
+Set `CONTACT_EMAIL` to the address students and parents write to. Production refuses
+to start without it; in development the pages show `contact@exemple.invalid`, marked as
+a placeholder.
+
 ## Test it
 
 ```sh

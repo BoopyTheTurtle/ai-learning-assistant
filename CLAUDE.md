@@ -102,13 +102,15 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
 - `src/server/display.ts` holds the display preference. `src/app/layout.tsx` reads it and
   sets the class `dyslexia` on `<body>`; an action that changes it calls
   `revalidatePath("/", "layout")`. A new preference stored on the account goes into
-  `PARENT_NOTICE`, the spec's retention list, and `exportMyData`.
+  `parentNotice`, the spec's retention list, and `exportMyData`.
 - `startToday` deletes only open attempts nothing happened on. Never delete an attempt
   with a hint, a recorded attempt, a solution asked or revealed, or a tutor conversation.
 - No service worker and no offline cache: signed-in pages must not stay on a shared
   device. `node tools/icons/generate.ts` redraws the committed icons in `public/icons/`.
 - `src/server/jobs.ts` (`createJobs(deps)`) holds scheduled jobs behind their own entry
   point. No page, action, or route imports it.
+- `/confidentialite` and `parentNotice` (`profile.ts`) say what the app records: a new
+  field, table, or recipient of student data changes both, and both await legal review.
 - `src/server/retention-rules.ts` holds the retention periods; the job, the emails, and
   the pages (through `app.ts`) read them there, never a number of their own.
 - `src/server/account-data.ts` holds export and deletion. `removeAccount(tx, account)` is

@@ -60,6 +60,9 @@ export default async function Locked({
         <button type="submit">Renvoyer l&apos;e-mail</button>
       </form>
       <p>
+        <Link href="/confidentialite">Tes données et ta vie privée</Link>
+      </p>
+      <p>
         <Link href="/account">Mes données et mon compte</Link>
       </p>
       <form action={signOut}>

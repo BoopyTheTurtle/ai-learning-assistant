@@ -52,6 +52,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <main id="contenu" tabIndex={-1}>
           {children}
         </main>
+        <footer className="site-footer">
+          <Link href="/confidentialite">Confidentialité</Link>
+        </footer>
         <RouteFocus />
       </body>
     </html>
