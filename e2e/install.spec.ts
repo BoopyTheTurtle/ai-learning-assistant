@@ -31,8 +31,8 @@ test("the site declares itself as an installable web app, with its icons", async
   expect(response.headers()["content-type"]).toContain("application/manifest+json");
   const manifest = await response.json();
   expect(manifest).toMatchObject({
-    name: "Assistant Terminale",
-    short_name: "Terminale",
+    name: "École Online",
+    short_name: "École Online",
     lang: "fr",
     start_url: "/",
     display: "standalone",

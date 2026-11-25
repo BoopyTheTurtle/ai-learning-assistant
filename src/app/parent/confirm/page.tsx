@@ -33,8 +33,8 @@ export default async function ParentConfirm({
     <>
       <h1>Votre accord</h1>
       <p>
-        Votre enfant, âgé de moins de 15 ans, souhaite utiliser Assistant
-        Terminale pour réviser le bac. La loi demande votre accord.
+        Votre enfant, âgé de moins de 15 ans, souhaite utiliser École Online pour
+        réviser le bac. La loi demande votre accord.
       </p>
       <p>{parentNotice(contactEmailFromEnv())}</p>
       <p>

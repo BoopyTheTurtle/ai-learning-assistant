@@ -16,9 +16,9 @@ import { readSessionToken } from "./session.ts";
 
 const siteMetadata: Metadata = {
   // Each page names itself; the site's name follows.
-  title: { default: "Assistant Terminale", template: "%s · Assistant Terminale" },
+  title: { default: "École Online", template: "%s · École Online" },
   description: "Révise le programme de Terminale générale.",
-  applicationName: "Assistant Terminale",
+  applicationName: "École Online",
   icons: {
     icon: [
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },

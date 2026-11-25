@@ -66,6 +66,8 @@ describe("accounts idle for 12 months", () => {
     expect(warning!.text).toContain("18 janvier 2028");
     expect(warning!.text).toContain("https://app.test/sign-in");
     expect(warning!.text).toMatch(/\bton compte\b/);
+    expect(warning!.subject).toBe("Ton compte École Online sera supprimé dans 30 jours");
+    expect(warning!.text).toContain("Tu ne t'es pas connecté à École Online");
 
     t.advance(days(1));
     expect(await run()).toMatchObject({ warned: 0, deleted: 0 });

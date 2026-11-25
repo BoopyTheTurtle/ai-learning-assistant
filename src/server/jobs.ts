@@ -295,8 +295,8 @@ export function createJobs({
       try {
         await email.send({
           to: account.email,
-          subject: `Ton compte Assistant Terminale sera supprimé dans ${WARNING_DAYS} jours`,
-          text: `Bonjour,\n\nTu ne t'es pas connecté à l'Assistant Terminale depuis bientôt un an. Sans connexion de ta part, ton compte et toutes tes données seront supprimés à partir du ${frenchDate.format(deletion)}.\n\nPour garder ton compte, connecte-toi avant cette date :\n${baseUrl}/sign-in\n\nSi tu ne veux plus utiliser l'application, tu n'as rien à faire.\n`,
+          subject: `Ton compte École Online sera supprimé dans ${WARNING_DAYS} jours`,
+          text: `Bonjour,\n\nTu ne t'es pas connecté à École Online depuis bientôt un an. Sans connexion de ta part, ton compte et toutes tes données seront supprimés à partir du ${frenchDate.format(deletion)}.\n\nPour garder ton compte, connecte-toi avant cette date :\n${baseUrl}/sign-in\n\nSi tu ne veux plus utiliser l'application, tu n'as rien à faire.\n`,
         });
       } catch {
         failed += 1;

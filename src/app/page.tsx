@@ -7,7 +7,7 @@ import { getApp } from "../server/runtime.ts";
 import { currentAccount, readSessionToken } from "./session.ts";
 
 // The layout's template names the pages below it, not the one beside it.
-export const metadata: Metadata = { title: { absolute: "Accueil · Assistant Terminale" } };
+export const metadata: Metadata = { title: { absolute: "Accueil · École Online" } };
 
 /** Where this week's checkpoint stands, in words. */
 const checkpointStatus: Record<CheckpointOverview["status"], string> = {
@@ -26,7 +26,7 @@ export default async function Home({
     const { deleted } = await searchParams;
     return (
       <>
-        <h1>Assistant Terminale</h1>
+        <h1>École Online</h1>
         {deleted && (
           <p role="status">Ton compte et toutes tes données sont supprimés.</p>
         )}

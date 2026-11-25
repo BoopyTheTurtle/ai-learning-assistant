@@ -8,8 +8,8 @@ import type { MetadataRoute } from "next";
  */
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Assistant Terminale",
-    short_name: "Terminale",
+    name: "École Online",
+    short_name: "École Online",
     description: "Révise le programme de Terminale générale.",
     lang: "fr",
     start_url: "/",

@@ -338,7 +338,7 @@ function parentMessage(
     text: [
       "Bonjour,",
       "",
-      `Un élève de moins de 15 ans a créé un compte sur Assistant Terminale avec l'adresse ${studentEmail} et vous a désigné comme parent ou responsable légal. La loi demande votre accord avant qu'il utilise le service.`,
+      `Un élève de moins de 15 ans a créé un compte sur École Online avec l'adresse ${studentEmail} et vous a désigné comme parent ou responsable légal. La loi demande votre accord avant qu'il utilise le service.`,
       "",
       parentNotice(contactEmail),
       "",

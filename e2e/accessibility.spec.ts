@@ -279,7 +279,7 @@ test("a student signs up, goes through a Today session and the weekly checkpoint
 
   await visit(student, "/");
   await expect(student.locator("html")).toHaveAttribute("lang", "fr");
-  await expect(student).toHaveTitle("Accueil · Assistant Terminale");
+  await expect(student).toHaveTitle("Accueil · École Online");
 
   // The first stop of the Tab key is the skip link, which leads to the content.
   await student.keyboard.press("Tab");
@@ -297,7 +297,7 @@ test("a student signs up, goes through a Today session and the weekly checkpoint
   await expect(heading).toHaveText("Se connecter");
   // After the move, the focus is on the new page's heading, and shows.
   await expectVisibleFocus(heading);
-  await expect(student).toHaveTitle("Se connecter · Assistant Terminale");
+  await expect(student).toHaveTitle("Se connecter · École Online");
   const email = student.getByLabel("Adresse e-mail");
   await tabTo(student, email);
   await expectVisibleFocus(email);
@@ -383,7 +383,7 @@ test("a student signs up, goes through a Today session and the weekly checkpoint
   await press(student.getByRole("link", { name: "Mon programme" }), "Enter");
   await expect(heading).toHaveText("Mon programme");
   await expectVisibleFocus(heading);
-  await expect(student).toHaveTitle("Mon programme · Assistant Terminale");
+  await expect(student).toHaveTitle("Mon programme · École Online");
   const subject = student
     .locator("section")
     .filter({ has: student.getByRole("heading", { name: `Programme ${key}` }) });
@@ -430,7 +430,7 @@ test("a student signs up, goes through a Today session and the weekly checkpoint
     "Enter",
   );
   await expect(heading).toHaveText("Entraînement");
-  await expect(student).toHaveTitle("Entraînement · Assistant Terminale");
+  await expect(student).toHaveTitle("Entraînement · École Online");
   await press(student.getByRole("link", { name: "Recommencer" }), "Enter");
   await expect(student.getByText("Vérifié par un enseignant")).toBeVisible();
   await confidence("Certain");

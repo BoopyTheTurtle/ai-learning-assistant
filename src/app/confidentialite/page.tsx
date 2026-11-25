@@ -26,7 +26,7 @@ export default function Privacy() {
     <>
       <h1>Tes données et ta vie privée</h1>
       <p>
-        Cette page explique ce que l&apos;Assistant Terminale garde sur toi, pourquoi, et
+        Cette page explique ce qu&apos;École Online garde sur toi, pourquoi, et
         combien de temps. L&apos;application sert à réviser le bac, et à rien d&apos;autre :
         ni publicité, ni traceur d&apos;une autre entreprise, ni profil en dehors de tes
         révisions.

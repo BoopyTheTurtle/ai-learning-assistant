@@ -332,6 +332,7 @@ test("the parent's email says what is recorded", async () => {
   );
 
   const notice = t.emails.at(-1)!.text;
+  expect(notice).toContain("a créé un compte sur École Online");
   expect(notice).toContain("son mois et son année de naissance");
   expect(notice).toContain("votre adresse e-mail");
   expect(notice).toContain("ni nom, ni établissement, ni photo, ni localisation");
