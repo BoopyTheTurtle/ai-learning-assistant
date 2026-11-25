@@ -1,7 +1,8 @@
 # The production image of the site (ADR 0003). Built by CI; the server pulls
 # it by tag. It also carries the scripts the server runs beside the site:
-# the migrations (scripts/migrate.ts) and the retention job
-# (scripts/retention.ts). Node 24 runs their TypeScript directly.
+# the migrations (scripts/migrate.ts), the retention job
+# (scripts/retention.ts), and the removal of named accounts
+# (scripts/remove-accounts.ts). Node 24 runs their TypeScript directly.
 
 FROM node:24-alpine AS build
 ENV NEXT_TELEMETRY_DISABLED=1

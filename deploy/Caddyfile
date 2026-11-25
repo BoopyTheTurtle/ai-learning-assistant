@@ -13,6 +13,9 @@
 			request>remote_port delete
 			request>client_ip delete
 			request>headers>User-Agent delete
+			request>headers>Sec-Ch-Ua delete
+			request>headers>Sec-Ch-Ua-Mobile delete
+			request>headers>Sec-Ch-Ua-Platform delete
 			request>headers>Referer delete
 			request>headers>Cookie delete
 			request>headers>Authorization delete

@@ -10,13 +10,21 @@ import {
   WARNING_DAYS,
 } from "./retention-rules.ts";
 import { purgeSendLimits } from "./send-limit.ts";
+import { normaliseEmail } from "./tokens.ts";
 
-// The scheduled jobs. They sit behind their own entry point, `createJobs`:
+// The scheduled jobs, and the operator's one-off removal of named accounts.
+// They sit behind their own entry point, `createJobs`:
 // no page, server action, or route can reach them. `scripts/retention.ts`
 // runs them; the tests reach them as `t.jobs`. They read the time from the
 // clock they are given, never from the system.
 
 const DAY_MS = 24 * 60 * 60_000;
+
+/** One stderr line by the error's name and code, never the error itself. */
+function logFailure(what: string, error: unknown) {
+  const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
+  console.error(`Job failed ${what}: ${String(name ?? "Error")} ${String(code ?? "")}`.trim());
+}
 
 export { CONVERSATION_DAYS, IDLE_LIMIT_DAYS, SIGN_UP_DAYS, WARNING_DAYS };
 
@@ -59,6 +67,25 @@ export type Jobs = {
    * Reviewers and admins are never warned or deleted here.
    */
   runRetention(): Promise<RetentionReport>;
+  /**
+   * The operator's one-off removal of named student accounts, such as the
+   * testers' on the eve of the alpha. Each goes through `removeAccount`, as
+   * a student's own deletion does. Reviewers and admins are never removed:
+   * their addresses come back under `staff`.
+   */
+  removeStudentAccounts(addresses: string[]): Promise<RemovalReport>;
+};
+
+export type RemovalReport = {
+  removed: number;
+  /** Addresses with no account. */
+  notFound: string[];
+  /** Reviewers and admins, kept. */
+  staff: string[];
+  /** Input that is no email address. */
+  invalid: string[];
+  /** Addresses whose removal failed; nothing of theirs was removed. */
+  failed: string[];
 };
 
 const frenchDate = new Intl.DateTimeFormat("fr-FR", {
@@ -289,6 +316,51 @@ export function createJobs({
   };
 
   return {
+    async removeStudentAccounts(addresses) {
+      const report: RemovalReport = {
+        removed: 0,
+        notFound: [],
+        staff: [],
+        invalid: [],
+        failed: [],
+      };
+      for (const given of addresses) {
+        const email = normaliseEmail(given);
+        if (!email) {
+          report.invalid.push(given);
+          continue;
+        }
+        let outcome: "not-found" | "staff" | "removed";
+        try {
+          outcome = await sql.begin(async (tx) => {
+            const [account] = await tx<{ id: string; email: string; role: string }[]>`
+              select id, email, role from account where email = ${email} for update
+            `;
+            if (!account) return "not-found" as const;
+            if (account.role !== "student") return "staff" as const;
+            await removeAccount(tx, account);
+            return "removed" as const;
+          });
+        } catch (error) {
+          // Rolled back: nothing of this account was removed.
+          logFailure("removing an account", error);
+          report.failed.push(email);
+          continue;
+        }
+        if (outcome === "not-found") report.notFound.push(email);
+        else if (outcome === "staff") report.staff.push(email);
+        else {
+          report.removed += 1;
+          // After the commit: see `forgetAddress`. A failure here leaves
+          // only expired links, which the retention job removes.
+          await forgetAddress(sql, email).catch((error) =>
+            logFailure("forgetting an address", error),
+          );
+        }
+      }
+      return report;
+    },
+
     async runRetention() {
       // One run at a time: a session-level advisory lock, on a connection
       // of its own. A second run started meanwhile does nothing.

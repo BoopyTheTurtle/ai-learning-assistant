@@ -120,8 +120,8 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
   picks one (`mistral` by default, or `anthropic`), and each adapter brings its own
   price table to the gateway. Keys live in the environment or `.env.local`, never in a
   committed file.
-- `src/server/jobs.ts` (`createJobs(deps)`) holds scheduled jobs behind their own entry
-  point. No page, action, or route imports it.
+- `src/server/jobs.ts` (`createJobs(deps)`) holds the scheduled jobs and the operator's
+  one-off account removal, behind their own entry point. No page, action, or route imports it.
 - `Dockerfile` builds the production image (Next's standalone server plus the migration
   and retention scripts); `deploy/` holds what the server runs: `compose.yaml`, the
   `Caddyfile` (its access log keeps no query string, token-bearing header, IP address, or
@@ -129,6 +129,10 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
   entries, and `env.example`. ADR 0003
   says why. `next build` needs the runtime variables present; the Dockerfile passes
   placeholders.
+- `docs/operations.md` is the owner's runbook: first deploy, deploy and rollback, logs, the
+  restore drill, secret rotation, outages, and removing the testers' accounts
+  (`scripts/remove-accounts.ts`, over `jobs.removeStudentAccounts`). A change to `deploy/`
+  changes it.
 - `/confidentialite` and `parentNotice` (`profile.ts`) say what the app records: a new
   field, table, or recipient of student data changes both, and both await legal review.
   `/mentions-legales` names the publisher, from `PUBLISHER_NAME`, `PUBLISHER_ADDRESS`,
