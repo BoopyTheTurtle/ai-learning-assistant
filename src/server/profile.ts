@@ -9,7 +9,12 @@ import {
 } from "./catalogue.ts";
 import type { EmailMessage } from "./ports.ts";
 import { PLACEHOLDER_CONTACT } from "./contact.ts";
-import { CONVERSATION_DAYS, IDLE_LIMIT_MONTHS, SIGN_UP_DAYS } from "./retention-rules.ts";
+import {
+  BACKUP_DAYS,
+  CONVERSATION_DAYS,
+  IDLE_LIMIT_MONTHS,
+  SIGN_UP_DAYS,
+} from "./retention-rules.ts";
 import { allowSend, DAY_MS } from "./send-limit.ts";
 import { canonicalEmail, hashOf, newToken, normaliseEmail } from "./tokens.ts";
 
@@ -301,13 +306,15 @@ export function profileOperations({
 /**
  * What the app records about a student, as told to a parent, and whom to
  * write to. Keep it in step with the privacy notice, `/confidentialite`.
+ *
+ * AWAITING LEGAL REVIEW, like the privacy notice.
  */
 export const parentNotice = (contactEmail: string) =>
   [
     "Nous enregistrons son adresse e-mail, son mois et son année de naissance, son année de bac, ses spécialités et options, un pseudonyme, son réglage d'affichage (police adaptée à la dyslexie), puis ses réponses aux exercices, ainsi que votre adresse e-mail pour garder la trace de votre accord. Nous ne demandons ni nom, ni établissement, ni photo, ni localisation. Le service est gratuit, sans publicité ni traceur tiers.",
-    "Pour envoyer les messages du service, son adresse e-mail et la vôtre sont transmises à Brevo, un prestataire d'envoi d'e-mails établi en France.",
+    "Les données sont hébergées en Allemagne par Hetzner Online GmbH. Pour envoyer les messages du service, son adresse e-mail et la vôtre sont transmises à Brevo, un prestataire d'envoi d'e-mails établi en France.",
     "Le tuteur est une intelligence artificielle : les messages que votre enfant lui écrit sont envoyés à un fournisseur d'IA externe, sans son nom, son adresse e-mail ni sa date de naissance.",
-    `Ses conversations avec le tuteur sont effacées ${CONVERSATION_DAYS} jours après avoir été écrites, et un compte resté ${IDLE_LIMIT_MONTHS} mois sans connexion est supprimé.`,
+    `Ses conversations avec le tuteur sont effacées ${CONVERSATION_DAYS} jours après avoir été écrites, et un compte resté ${IDLE_LIMIT_MONTHS} mois sans connexion est supprimé. Les sauvegardes de la base sont gardées ${BACKUP_DAYS} jours : une donnée supprimée en disparaît au plus tard ${BACKUP_DAYS} jours après.`,
     `Pour retirer votre accord ou demander la suppression du compte et de ses données, à tout moment, écrivez à ${contactEmail}.`,
   ].join(" ");
 

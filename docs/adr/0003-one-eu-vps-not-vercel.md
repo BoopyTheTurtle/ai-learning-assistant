@@ -20,7 +20,9 @@ checker (no Python 3.11) and the daily retention job (Cron needs a public route)
 
 École Online runs on one small VPS from an EU-owned provider, about €5 a month. Docker
 Compose holds the Next app, the maths checker, Postgres, and Caddy for https. A host cron
-entry runs the retention job, and a nightly database dump feeds the provider's backups.
+entry runs the retention job, and a nightly database dump feeds the provider's backups,
+which keep 7 daily copies. Deleted data therefore survives up to 7 days in them, and the
+privacy notices say so.
 
 ## Consequences
 

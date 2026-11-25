@@ -137,6 +137,56 @@ export function mathsCheckerSecretFromEnv(): string | undefined {
   return undefined;
 }
 
+/** The association that publishes the site, as the legal notice names it. */
+export type Publisher = {
+  name: string;
+  address: string;
+  /** LCEN asks a legal person for a telephone number, beside the email. */
+  phone: string;
+  /** Its registration, such as the RNA number of a declared association. */
+  registration: string;
+  /** The person legally responsible for what the site publishes. */
+  director: string;
+  /** True for the stand-in of development, which the page marks as such. */
+  placeholder: boolean;
+};
+
+const PUBLISHER_VARIABLES = {
+  name: "PUBLISHER_NAME",
+  address: "PUBLISHER_ADDRESS",
+  phone: "PUBLISHER_PHONE",
+  registration: "PUBLISHER_REGISTRATION",
+  director: "PUBLICATION_DIRECTOR",
+} as const;
+
+/**
+ * The publisher, from `PUBLISHER_NAME`, `PUBLISHER_ADDRESS`, `PUBLISHER_PHONE`,
+ * `PUBLISHER_REGISTRATION`, and `PUBLICATION_DIRECTOR`: French law (LCEN)
+ * requires a site to name them. Required in production; in development a
+ * placeholder, marked as one, stands in.
+ */
+export function publisherFromEnv(): Publisher {
+  const entries = Object.entries(PUBLISHER_VARIABLES) as [keyof typeof PUBLISHER_VARIABLES, string][];
+  const missing = entries.find(([, variable]) => !process.env[variable]?.trim());
+  if (!missing) {
+    const given = Object.fromEntries(
+      entries.map(([key, variable]) => [key, process.env[variable]!.trim()]),
+    ) as Record<keyof typeof PUBLISHER_VARIABLES, string>;
+    return { ...given, placeholder: false };
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(`Set ${missing[1]} for the legal notice`);
+  }
+  return {
+    name: "Nom de l'association à renseigner",
+    address: "Adresse du siège à renseigner",
+    phone: "Téléphone à renseigner",
+    registration: "Numéro RNA à renseigner",
+    director: "à renseigner",
+    placeholder: true,
+  };
+}
+
 /**
  * The site's origin, from `BASE_URL`, without a final slash. In production
  * it must be https: sign-in links and the session cookie travel over it.
@@ -154,6 +204,9 @@ const holder = globalThis as typeof globalThis & { __app?: App };
 
 /** The application wired to the real database, email transport, and clock. */
 export function getApp(): App {
+  // The legal notice reads the publisher itself; production refuses to
+  // start without one, as it does without a contact address.
+  if (!holder.__app) publisherFromEnv();
   holder.__app ??= createApp({
     sql: postgres(required("DATABASE_URL")),
     email: emailFromEnv(),

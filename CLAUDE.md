@@ -119,6 +119,10 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
   point. No page, action, or route imports it.
 - `/confidentialite` and `parentNotice` (`profile.ts`) say what the app records: a new
   field, table, or recipient of student data changes both, and both await legal review.
+  `/mentions-legales` names the publisher, from `PUBLISHER_NAME`, `PUBLISHER_ADDRESS`,
+  `PUBLISHER_PHONE`, `PUBLISHER_REGISTRATION`, and `PUBLICATION_DIRECTOR` (required in
+  production), and the
+  host: a change of host changes it and both notices.
 - `src/server/retention-rules.ts` holds the retention periods; the job, the emails, and
   the pages (through `app.ts`) read them there, never a number of their own.
 - `src/server/account-data.ts` holds export and deletion. `removeAccount(tx, account)` is

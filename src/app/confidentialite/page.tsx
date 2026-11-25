@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
+  BACKUP_DAYS,
   CONVERSATION_DAYS,
   IDLE_LIMIT_MONTHS,
   SIGN_UP_DAYS,
@@ -56,6 +57,10 @@ export default function Privacy() {
         l&apos;intelligence artificielle sa date, son objet et son coût.
       </p>
       <p>
+        L&apos;application et ses données sont hébergées en Allemagne, chez Hetzner Online
+        GmbH.
+      </p>
+      <p>
         Pour t&apos;envoyer tes liens de connexion et les messages du service, ton adresse
         e-mail est transmise à Brevo, un prestataire d&apos;envoi d&apos;e-mails établi en
         France. Il reçoit ton adresse et le texte de ces messages, rien d&apos;autre.
@@ -95,19 +100,30 @@ export default function Privacy() {
           dans les {SIGN_UP_DAYS} jours qui suivent le profil.
         </li>
         <li>Le reste est gardé tant que ton compte existe.</li>
+        <li>
+          Une sauvegarde de la base est faite chaque nuit et gardée {BACKUP_DAYS} jours, pour
+          réparer une panne. Ce qui est supprimé y reste donc au plus {BACKUP_DAYS} jours,
+          puis disparaît.
+        </li>
       </ul>
 
       <h2>Tes droits</h2>
       <p>
         Depuis la page <Link href="/account">Mes données et mon compte</Link>, tu peux
         télécharger tout ce que l&apos;application garde sur toi, et supprimer ton compte
-        à tout moment : la suppression est immédiate et définitive.
+        à tout moment : la suppression est immédiate, et les sauvegardes l&apos;effacent au
+        plus tard {BACKUP_DAYS} jours après.
       </p>
       <p>
         Pour toute question, pour corriger une donnée ou pour qu&apos;un parent retire son
         accord, écris à{" "}
         <a href={`mailto:${contact}`}>{contact}</a>
         {contact === PLACEHOLDER_CONTACT && " (adresse provisoire, à remplacer avant l'ouverture)"}.
+      </p>
+
+      <p>
+        Qui publie et qui héberge l&apos;application :{" "}
+        <Link href="/mentions-legales">Mentions légales</Link>.
       </p>
 
       <p>

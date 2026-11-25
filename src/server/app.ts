@@ -2964,6 +2964,7 @@ export type ChangeParentEmailResult =
 
 export { openSessionYears, parentNotice } from "./profile.ts";
 export {
+  BACKUP_DAYS,
   CONVERSATION_DAYS,
   IDLE_LIMIT_DAYS,
   IDLE_LIMIT_MONTHS,

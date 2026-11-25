@@ -4,6 +4,7 @@ import {
   contactEmailFromEnv,
   emailFromEnv,
   mathsCheckerSecretFromEnv,
+  publisherFromEnv,
 } from "../src/server/runtime.ts";
 
 // What the deployment must provide, read from the environment.
@@ -89,6 +90,45 @@ describe("the maths checker's secret", () => {
     vi.stubEnv("MATHS_CHECKER_SECRET", "");
 
     expect(mathsCheckerSecretFromEnv()).toBeUndefined();
+  });
+});
+
+describe("the publisher named on the legal notice", () => {
+  const publisher = {
+    PUBLISHER_NAME: "Association École Online",
+    PUBLISHER_ADDRESS: "1 rue de l'Exemple, 75001 Paris",
+    PUBLISHER_PHONE: "01 23 45 67 89",
+    PUBLISHER_REGISTRATION: "RNA W751234567",
+    PUBLICATION_DIRECTOR: "Camille Exemple",
+  };
+
+  test.each(Object.keys(publisher))("production refuses a legal notice without %s", (name) => {
+    vi.stubEnv("NODE_ENV", "production");
+    for (const [key, value] of Object.entries(publisher)) vi.stubEnv(key, value);
+    vi.stubEnv(name, "");
+
+    expect(() => publisherFromEnv()).toThrow(name);
+  });
+
+  test("production takes the publisher given", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    for (const [key, value] of Object.entries(publisher)) vi.stubEnv(key, value);
+
+    expect(publisherFromEnv()).toEqual({
+      name: "Association École Online",
+      address: "1 rue de l'Exemple, 75001 Paris",
+      phone: "01 23 45 67 89",
+      registration: "RNA W751234567",
+      director: "Camille Exemple",
+      placeholder: false,
+    });
+  });
+
+  test("in development a marked placeholder stands in", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    for (const key of Object.keys(publisher)) vi.stubEnv(key, "");
+
+    expect(publisherFromEnv()).toMatchObject({ placeholder: true });
   });
 });
 

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
+  BACKUP_DAYS,
   CONVERSATION_DAYS,
   IDLE_LIMIT_MONTHS,
   SIGN_UP_DAYS,
@@ -68,10 +69,11 @@ export default async function AccountData({
       <section aria-labelledby="delete-account">
         <h2 id="delete-account">Supprimer mon compte</h2>
         <p>
-          La suppression est immédiate et définitive : ton profil, tes réponses, ta
-          progression et tes conversations sont effacés, et personne ne peut les
-          récupérer. Tu pourras recréer un compte avec la même adresse ; il repartira
-          de zéro.
+          La suppression est immédiate : ton profil, tes réponses, ta
+          progression et tes conversations sont effacés. Ils restent au plus{" "}
+          {BACKUP_DAYS} jours dans les sauvegardes de la base, qui ne servent qu&apos;à
+          réparer une panne, puis disparaissent. Tu pourras recréer un compte avec la
+          même adresse ; il repartira de zéro.
         </p>
         <p className="muted">
           Un compte resté {IDLE_LIMIT_MONTHS} mois sans connexion est supprimé automatiquement, après un

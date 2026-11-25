@@ -342,11 +342,14 @@ test("the parent's email says what is recorded", async () => {
   expect(notice).toContain(
     "envoyés à un fournisseur d'IA externe, sans son nom, son adresse e-mail ni sa date de naissance",
   );
-  // Who else receives the address: the email provider.
+  // Who else receives data: the host, and the email provider.
+  expect(notice).toContain("hébergées en Allemagne par Hetzner Online GmbH");
   expect(notice).toContain("Brevo");
   // The two retention periods, and whom to write to.
   expect(notice).toContain("effacées 90 jours après avoir été écrites");
   expect(notice).toContain("12 mois sans connexion");
+  // What survives a deletion for a while: the nightly backups.
+  expect(notice).toContain("sauvegardes de la base sont gardées 7 jours");
   expect(notice).toContain("retirer votre accord ou demander la suppression");
   expect(notice).toContain("contact@app.test");
 });

@@ -244,6 +244,8 @@ Each module hides its storage and rules behind a small interface.
 - For an account opened under 15, the parent's email address and the date of the
   parent's consent are kept until deletion, as the record of that consent.
 - Tutor conversations are removed after 90 days.
+- Nightly backups of the database are kept 7 days, so deleted data leaves them within
+  7 days of its deletion (amended 25 November 2026, ADR 0003).
 - The app collects no real name, school, photo, or location.
 
 ### Build order

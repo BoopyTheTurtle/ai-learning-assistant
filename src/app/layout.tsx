@@ -63,6 +63,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         </main>
         <footer className="site-footer">
           <Link href="/confidentialite">Confidentialité</Link>
+          <span aria-hidden="true"> · </span>
+          <Link href="/mentions-legales">Mentions légales</Link>
         </footer>
         <RouteFocus />
       </body>

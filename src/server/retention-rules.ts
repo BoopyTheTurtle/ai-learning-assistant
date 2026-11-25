@@ -20,3 +20,10 @@ export const CONVERSATION_DAYS = 90;
  * waiting for a parent, from the profile. A parent's link lapses as soon.
  */
 export const SIGN_UP_DAYS = 30;
+
+/**
+ * The nightly backups of the database are kept this long (ADR 0003): what
+ * is deleted, by a student or by the retention job, survives in them until
+ * then. Set by the server's backup schedule, not by the app.
+ */
+export const BACKUP_DAYS = 7;
