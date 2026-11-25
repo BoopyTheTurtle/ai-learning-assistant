@@ -1,4 +1,5 @@
 import postgres from "postgres";
+import { brevoEmail } from "./adapters/brevo-email.ts";
 import { fileOutbox } from "./adapters/file-outbox.ts";
 import {
   anthropicTutorModel,
@@ -26,10 +27,23 @@ export function emailFromEnv(): EmailSender {
     }
     return fileOutbox(process.env.EMAIL_OUTBOX_DIR ?? ".outbox");
   }
-  // The production email provider is not chosen yet; add its adapter here.
+  if (transport === "brevo") {
+    return brevoEmail({
+      apiKey: required("BREVO_API_KEY"),
+      from: senderAddressFromEnv(),
+      replyTo: contactEmailFromEnv(),
+    });
+  }
   throw new Error(
     `No email transport configured (EMAIL_TRANSPORT=${transport ?? ""})`,
   );
+}
+
+/** `EMAIL_FROM`: the address mail is sent from, on the site's own domain. */
+function senderAddressFromEnv(): string {
+  const given = normaliseEmail(required("EMAIL_FROM"));
+  if (!given) throw new Error("EMAIL_FROM is not an email address");
+  return given;
 }
 
 /**

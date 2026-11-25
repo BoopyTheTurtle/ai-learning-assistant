@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { baseUrlFromEnv, contactEmailFromEnv } from "../src/server/runtime.ts";
+import { baseUrlFromEnv, contactEmailFromEnv, emailFromEnv } from "../src/server/runtime.ts";
 
 // What the deployment must provide, read from the environment.
 
@@ -27,6 +27,40 @@ describe("the site's address", () => {
     vi.stubEnv("BASE_URL", "http://localhost:3000");
 
     expect(baseUrlFromEnv()).toBe("http://localhost:3000");
+  });
+});
+
+describe("email through Brevo", () => {
+  const brevo = (key: string, from: string) => {
+    vi.stubEnv("EMAIL_TRANSPORT", "brevo");
+    vi.stubEnv("BREVO_API_KEY", key);
+    vi.stubEnv("EMAIL_FROM", from);
+  };
+
+  test("it refuses to start without the key", () => {
+    brevo("", "no-reply@ecoleonline.fr");
+
+    expect(() => emailFromEnv()).toThrow("BREVO_API_KEY");
+  });
+
+  test("it refuses to start without a sender address", () => {
+    brevo("xkeysib-secret", "");
+
+    expect(() => emailFromEnv()).toThrow("EMAIL_FROM");
+  });
+
+  test("it refuses a sender that is not an address", () => {
+    brevo("xkeysib-secret", "École Online");
+
+    expect(() => emailFromEnv()).toThrow("EMAIL_FROM");
+  });
+
+  test("with both, production gets a sender", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("CONTACT_EMAIL", "contact@ecoleonline.fr");
+    brevo("xkeysib-secret", "no-reply@ecoleonline.fr");
+
+    expect(typeof emailFromEnv().send).toBe("function");
   });
 });
 

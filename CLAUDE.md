@@ -63,7 +63,8 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
 - `src/server/ports.ts` declares what the app needs from outside: the email sender, the
   clock, and the maths checker. Tests fake all three; `src/server/runtime.ts` wires the
   real ones from environment variables (`DATABASE_URL`, `BASE_URL`, `EMAIL_TRANSPORT`,
-  `FIRST_ADMIN_EMAIL`, `MATHS_CHECKER_URL`). Add a port for every new outside dependency
+  `BREVO_API_KEY`, `EMAIL_FROM`, `CONTACT_EMAIL`, `FIRST_ADMIN_EMAIL`,
+  `MATHS_CHECKER_URL`). Add a port for every new outside dependency
   (the AI model), with a fake in `test/harness.ts`. Never read the system clock in
   `src/server`: use `clock.now()`.
 - Every student-facing read of content goes through `servedVersions` in `content.ts`:
@@ -222,9 +223,10 @@ Work test-first: one failing test, then the code that passes it.
   the tutor ceiling and approves the distress wording itself.
 - Before finishing: `npm run typecheck`, `npm test`, and `npm run test:e2e` all pass.
 
-No production email transport exists yet. `EMAIL_TRANSPORT=file` is for development
-only: in production the app rejects it, and every request fails until a real transport
-is added in `src/server/runtime.ts`.
+Production email goes through Brevo: `EMAIL_TRANSPORT=brevo` with `BREVO_API_KEY` and
+`EMAIL_FROM` (`no-reply@ecoleonline.fr`); replies go to `CONTACT_EMAIL`.
+`EMAIL_TRANSPORT=file` is for development only: production rejects it. A failed send
+throws, and each caller decides what a failure stops.
 
 ## Agent skills
 

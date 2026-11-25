@@ -55,6 +55,11 @@ export default function Privacy() {
         nombre de messages envoyés au tuteur chaque jour, et pour chaque appel à
         l&apos;intelligence artificielle sa date, son objet et son coût.
       </p>
+      <p>
+        Pour t&apos;envoyer tes liens de connexion et les messages du service, ton adresse
+        e-mail est transmise à Brevo, un prestataire d&apos;envoi d&apos;e-mails établi en
+        France. Il reçoit ton adresse et le texte de ces messages, rien d&apos;autre.
+      </p>
 
       <h2>Le tuteur et l&apos;intelligence artificielle</h2>
       <p>

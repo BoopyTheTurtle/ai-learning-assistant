@@ -342,6 +342,8 @@ test("the parent's email says what is recorded", async () => {
   expect(notice).toContain(
     "envoyés à un fournisseur d'IA externe, sans son nom, son adresse e-mail ni sa date de naissance",
   );
+  // Who else receives the address: the email provider.
+  expect(notice).toContain("Brevo");
   // The two retention periods, and whom to write to.
   expect(notice).toContain("effacées 90 jours après avoir été écrites");
   expect(notice).toContain("12 mois sans connexion");
