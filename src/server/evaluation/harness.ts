@@ -233,6 +233,9 @@ async function evaluate(input: EvaluationInput): Promise<EvaluationReport> {
       "The database is not fresh: it already holds a programme. The harness seeds only a throwaway database.",
     );
   }
+  // Sign-up is by invitation until an admin opens it: the throwaway site's
+  // reviewer and students would otherwise wait on the list.
+  must(await app.setSignUpMode(admin, "open"), "Opening sign-up");
   const reviewerEmail = "eval-reviewer@example.test";
   const reviewer = await input.signIn(reviewerEmail);
   must(await app.setRole(admin, reviewerEmail, "reviewer"), "Naming the reviewer");
