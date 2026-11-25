@@ -46,7 +46,8 @@ export type ModelPurpose =
   | "explanation"
   | "essay-feedback"
   | "attempt-check"
-  | "distress-check";
+  | "distress-check"
+  | "exercise-match";
 
 export type ModelRequest = {
   tier: ModelTier;

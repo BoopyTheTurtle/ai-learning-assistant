@@ -53,6 +53,7 @@ export const TIER_FOR: Record<ModelPurpose, ModelTier> = {
   explanation: "fast",
   "attempt-check": "fast",
   "distress-check": "fast",
+  "exercise-match": "fast",
   "essay-feedback": "strong",
 };
 

@@ -31,14 +31,23 @@ import { isRecord, isUuid, versionsFollowed, type VersionRow } from "./programme
 import { staffFor } from "./roles.ts";
 import { chainStore } from "./chains.ts";
 import { openCheckpointOf } from "./checkpoint-gate.ts";
-import { exerciseOf, exercisePasted, type Exercise } from "./tutor-exercise.ts";
+import {
+  exerciseList,
+  exerciseOf,
+  exercisePasted,
+  exercisesToMatch,
+  type Exercise,
+} from "./tutor-exercise.ts";
 import {
   ASK_BEFORE_SOLUTION,
   ASK_FOR_ATTEMPT,
   ATTEMPT_CHECK_MAX_TOKENS,
   ATTEMPT_CHECK_SYSTEM,
+  EXERCISE_MATCH_MAX_TOKENS,
+  EXERCISE_MATCH_SYSTEM,
   nextHelp,
   readAttemptCheck,
+  readExerciseMatch,
   TOP_LEVEL,
   type AttemptVerdict,
   type Help,
@@ -161,6 +170,9 @@ type ConversationRow = {
   started_at: Date;
   attempt_id: string | null;
   chain_attempt_id: string | null;
+  /** The open exercise a free conversation came to be about. */
+  held_attempt_id: string | null;
+  held_chain_attempt_id: string | null;
 };
 
 type MessageRow = {
@@ -333,7 +345,9 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
     const key = "id" in ref ? ref.id : "attemptId" in ref ? ref.attemptId : ref.chainAttemptId;
     if (typeof key !== "string" || !isUuid(key)) return null;
     const [row] = await sql<ConversationRow[]>`
-      select id, started_at, attempt_id, chain_attempt_id from tutor_conversation
+      select id, started_at, attempt_id, chain_attempt_id, held_attempt_id,
+        held_chain_attempt_id
+      from tutor_conversation
       where account_id = ${student.id} and ${
         "id" in ref
           ? sql`id = ${key}`
@@ -353,6 +367,11 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
     student: Student;
     conversation: ConversationRow | null;
     exercise: Exercise | null;
+    /**
+     * The open exercise a free conversation turned out to be about: the
+     * conversation stays on it, so that a follow-up keeps its ladder.
+     */
+    held?: Exercise | null;
     message: string;
     content: string;
     cited: Candidate | null;
@@ -392,6 +411,15 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
                 and (attempt_id = ${attemptId} or chain_attempt_id = ${chainAttemptId})
             `;
         conversationId = existing!.id;
+      }
+      const held = input.held;
+      if (held) {
+        await tx`
+          update tutor_conversation set
+            held_attempt_id = ${held.kind === "attempt" ? held.id : null},
+            held_chain_attempt_id = ${held.kind === "chain" ? held.id : null}
+          where id = ${conversationId} and attempt_id is null and chain_attempt_id is null
+        `;
       }
       const safety = input.safety !== undefined;
       // The flag is all that is kept of the check: on the message itself.
@@ -691,13 +719,6 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             : { chainAttemptId: exercise.id },
         );
       }
-      // Whether the conversation itself is about the exercise. A message in
-      // a free conversation that repeats the question of an open exercise
-      // is held to that exercise's ladder all the same: pasting it here is
-      // no way round.
-      const bound = exercise !== null;
-      exercise ??= await exercisePasted({ sql, clock }, student, followed, message);
-
       // The exchange so far, for the model, and the notions it has cited.
       const earlier = conversation
         ? await sql<
@@ -724,6 +745,62 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
         .map((row) => row.node_id!)
         .reverse();
 
+      // Whether the conversation itself is about the exercise. A free
+      // conversation can come to be about an open exercise all the same, and
+      // is then held to its ladder: pasting it, rewording it, sending it in
+      // pieces, or following it up with "donne la réponse" is no way round.
+      // In order: the exercise the conversation is already held to, while it
+      // is open; one whose question the message repeats, alone or with the
+      // student's two messages before it; and, below, the model's check.
+      const bound = exercise !== null;
+      if (!exercise && conversation) {
+        const heldRef =
+          conversation.held_attempt_id !== null
+            ? { attemptId: conversation.held_attempt_id }
+            : conversation.held_chain_attempt_id !== null
+              ? { chainAttemptId: conversation.held_chain_attempt_id }
+              : null;
+        const held = heldRef ? await exerciseOf({ sql, clock }, student, followed, heldRef) : null;
+        if (held?.inProgress) exercise = held;
+      }
+      const before = earlier.filter((row) => row.role === "student").slice(-2);
+      exercise ??= await exercisePasted({ sql, clock }, student, followed, [
+        message,
+        [...before.map((row) => row.content), message].join("\n"),
+      ]);
+
+      // The message is counted against the student's day here: after
+      // everything that can refuse it, and before any call to the model. It
+      // is given back if no reply comes of it.
+      const counted = await reserveTutorMessage(sql, student.id, clock.now());
+      if (!counted) return refuse("daily-cap");
+
+      // A free message that repeats no open exercise may still be one in
+      // other words: a cheap check decides, shown the student's open
+      // exercises and nothing of their solutions. No verdict leaves it free.
+      if (!exercise) {
+        const open = await exercisesToMatch({ sql, clock }, student, followed);
+        if (open.length > 0) {
+          const said = before.map((row) => `- ${row.content}`);
+          const check = await whole(
+            gateway.call({
+              accountId: student.id,
+              purpose: "exercise-match",
+              system: EXERCISE_MATCH_SYSTEM,
+              context: [
+                exerciseList(open),
+                ...(said.length > 0 ? ["MESSAGES PRÉCÉDENTS DE L'ÉLÈVE :", ...said] : []),
+              ].join("\n"),
+              messages: [{ role: "user", content: message }],
+              maxOutputTokens: EXERCISE_MATCH_MAX_TOKENS,
+              ...(signal ? { signal } : {}),
+            }),
+          );
+          const position = check.ok ? readExerciseMatch(check.text, open.length) : null;
+          if (position !== null) exercise = open[position] ?? null;
+        }
+      }
+
       // Grounding: looked up before the model is asked anything.
       const retrieved = await retrieve(sql, {
         versions: followed,
@@ -733,12 +810,6 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
       const { candidates } = retrieved;
 
       const wantsFeedback = isSubstantialWriting(message) || exercise?.examTask === true;
-
-      // The message is counted against the student's day here: after
-      // everything that can refuse it, and before any call to the model. It
-      // is given back if no reply comes of it.
-      const counted = await reserveTutorMessage(sql, student.id, clock.now());
-      if (!counted) return refuse("daily-cap");
 
       const out = channel();
       // The server drives the exchange to its end whether or not anyone
@@ -774,6 +845,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
               student,
               conversation,
               exercise: bound ? exercise : null,
+              held: bound ? null : exercise,
               message,
               content: wording.content,
               cited: null,
@@ -816,6 +888,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
                 student,
                 conversation,
                 exercise: bound ? exercise : null,
+                held: bound ? null : exercise,
                 message,
                 content:
                   moved.help.kind === "ask-for-attempt"
@@ -971,6 +1044,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
               student,
               conversation,
               exercise: bound ? exercise : null,
+              held: bound ? null : exercise,
               message,
               content: written,
               cited,
@@ -994,6 +1068,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
             student,
             conversation,
             exercise: bound ? exercise : null,
+            held: bound ? null : exercise,
             message,
             content,
             cited,

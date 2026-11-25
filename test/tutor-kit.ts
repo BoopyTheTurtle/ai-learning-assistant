@@ -239,7 +239,9 @@ export async function tutorKit(
   }
 
   const isCheck = (call: ModelRequest) =>
-    call.purpose === "attempt-check" || call.purpose === "distress-check";
+    call.purpose === "attempt-check" ||
+    call.purpose === "distress-check" ||
+    call.purpose === "exercise-match";
   /** The calls made to produce a reply, oldest first: the checks aside. */
   const tutoringCalls = () => t.tutorModel.calls.filter((call) => !isCheck(call));
   const callsFor = (purpose: ModelRequest["purpose"]) =>

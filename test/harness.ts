@@ -70,6 +70,7 @@ const MODEL_DEFAULTS: Record<ModelPurpose, string> = {
   "essay-feedback": "HORS-PROGRAMME\nRéponse d’essai.",
   "attempt-check": "ESSAI",
   "distress-check": "RAS",
+  "exercise-match": "AUCUN",
 };
 
 export type TestApp = {
