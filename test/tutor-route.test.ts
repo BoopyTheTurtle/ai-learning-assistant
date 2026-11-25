@@ -4,7 +4,17 @@ import {
   originOf,
   readJson,
   refusalOf,
+  statusOfRefusal,
 } from "../src/app/api/tutor/guard.ts";
+
+describe("the status of a message the server refused", () => {
+  test("no session is 401, a request while another is answered is 429, anything else 400", () => {
+    expect(statusOfRefusal("not-signed-in")).toBe(401);
+    expect(statusOfRefusal("busy")).toBe(429);
+    expect(statusOfRefusal("daily-cap")).toBe(400);
+    expect(statusOfRefusal("invalid-message")).toBe(400);
+  });
+});
 
 // The route itself needs a running site; what it checks of a request before
 // reading it is plain functions, tested here. The browser test covers the

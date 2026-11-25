@@ -191,6 +191,8 @@ Work test-first: one failing test, then the code that passes it.
 - Importing items runs the draft checks, so `t.mathsChecker.calls` then holds their calls
   (reset it after setup when counting a student's). Approving or editing an item into a
   word-for-word duplicate of another in its chapter needs `confirmDuplicate: true`.
+- A student has one tutor request in flight at a time: to make two meet, hold the first
+  with `t.tutorModel.hold` and advance the clock a minute before sending the second.
 - `t.jobs.runRetention()` runs the retention job. `t.tutorModel.hold(purpose)` returns a
   release function, for making something happen while the model answers. Sessions last
   30 days: a test that advances the clock further signs in again.

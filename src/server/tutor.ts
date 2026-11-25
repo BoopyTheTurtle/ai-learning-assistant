@@ -736,9 +736,10 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
 
       // The message is counted against the student's day here: after
       // everything that can refuse it, and before any call to the model. It
-      // is given back if no reply comes of it.
+      // is given back if no reply comes of it; the request it made, never.
+      // One request of the student's is answered at a time.
       const counted = await reserveTutorMessage(sql, student.id, clock.now());
-      if (!counted) return refuse("daily-cap");
+      if (typeof counted === "string") return refuse(counted);
 
       const out = channel();
       // The server drives the exchange to its end whether or not anyone
@@ -782,8 +783,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
               safety: { wording: wording.version },
             });
             // It does not count against the day's messages.
-            await counted.release();
-            return { ok: true, ...stored, remaining: counted.remaining + 1 };
+            return { ok: true, ...stored, remaining: await counted.release() };
           }
 
           // On an exercise in progress the ladder decides what help there
@@ -826,8 +826,7 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
                 hintLevel: 0,
               });
               // No help was given: the message is not counted.
-              await counted.release();
-              return { ok: true, ...stored, remaining: counted.remaining + 1 };
+              return { ok: true, ...stored, remaining: await counted.release() };
             }
             if (moved && moved.help.kind === "level") {
               level = moved.help.level;
@@ -956,8 +955,10 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
               : (named ?? (candidates[0]?.strong ? candidates[0] : null));
 
           if (!outcome.ok || written === "") {
-            // No whole reply: the detailed feedback is not counted.
-            await feedback?.release();
+            // No whole reply: the detailed feedback is not counted, unless
+            // the student cut the call short. That call was billed, and
+            // leaving at once must be no way to the stronger model for free.
+            if (!signal?.aborted) await feedback?.release();
             if (written === "") {
               // The level was raised for help that never reached the
               // student: it goes back. Once anything was shown, it stays.
@@ -1021,7 +1022,11 @@ export function tutorOperations(deps: AppDeps): TutorOperations {
           }
           throw error;
         },
-      );
+      )
+        // The turn is given back however the request ended, before the
+        // outcome is known: a student who reads it may send the next at once.
+        // Should this fail, the hold lapses on its own within a minute.
+        .finally(() => counted.finish().catch(() => {}));
       // A caller that only reads the stream must not crash the process.
       done.catch(() => {});
       return { ok: true, stream: out.stream, done };

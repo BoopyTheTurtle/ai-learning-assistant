@@ -127,33 +127,80 @@ export async function monthSpend(sql: Sql | TransactionSql, now: Date): Promise<
 }
 
 /**
- * Counts one tutor message against the student's day, unless the day is
- * full: null then. One conditional statement, so that of two messages sent
- * at once only one can be the last allowed. Returns how many remain.
+ * Requests that may reach the model per student and day, for each message
+ * of the day's cap: a message given back still made its calls.
+ */
+export const REQUESTS_PER_MESSAGE = 3;
+
+/** How long one request holds the student's turn, at most. */
+export const BUSY_MS = 60_000;
+
+/** Messages left today: the fewer of the messages and the requests left. */
+const left = (cap: number, row: { messages: number; requests: number }) =>
+  Math.max(Math.min(cap - row.messages, cap * REQUESTS_PER_MESSAGE - row.requests), 0);
+
+/**
+ * Counts one tutor message and one request against the student's day, and
+ * holds the student's turn for a minute at most, unless the day is full or
+ * another request of theirs is being answered: the reason then. One
+ * conditional statement, so that of two messages sent at once only one goes
+ * through. The request is never given back.
  */
 export async function reserveTutorMessage(
   sql: Sql,
   accountId: string,
   now: Date,
-): Promise<{ remaining: number; release: () => Promise<void> } | null> {
+): Promise<
+  | {
+      remaining: number;
+      /**
+       * For a message that got no reply: it is not counted after all.
+       * Returns how many messages remain then.
+       */
+      release: () => Promise<number>;
+      /** Gives the turn back; called once the request is over, however it ended. */
+      finish: () => Promise<void>;
+    }
+  | "daily-cap"
+  | "busy"
+> {
   const day = parisDay(now);
   const { tutorMessagesPerDay: cap } = await usageLimits(sql);
-  const [row] = await sql<{ messages: number }[]>`
-    insert into tutor_usage (account_id, day, messages)
-    values (${accountId}, ${day}, 1)
+  const busyUntil = new Date(now.getTime() + BUSY_MS);
+  const [row] = await sql<{ messages: number; requests: number }[]>`
+    insert into tutor_usage (account_id, day, messages, requests, busy_until)
+    values (${accountId}, ${day}, 1, 1, ${busyUntil})
     on conflict (account_id, day) do update
-    set messages = tutor_usage.messages + 1
+    set messages = tutor_usage.messages + 1,
+      requests = tutor_usage.requests + 1,
+      busy_until = excluded.busy_until
     where tutor_usage.messages < ${cap}
-    returning messages
+      and tutor_usage.requests < ${cap * REQUESTS_PER_MESSAGE}
+      and (tutor_usage.busy_until is null or tutor_usage.busy_until <= ${now})
+    returning messages, requests
   `;
-  if (!row) return null;
+  if (!row) {
+    const [held] = await sql<{ busy: boolean }[]>`
+      select coalesce(busy_until > ${now}, false) as busy from tutor_usage
+      where account_id = ${accountId} and day = ${day}
+    `;
+    return held?.busy ? "busy" : "daily-cap";
+  }
   return {
-    remaining: Math.max(cap - row.messages, 0),
-    // For a message that got no reply: it is not counted after all.
+    remaining: left(cap, row),
     release: async () => {
-      await sql`
+      const [after] = await sql<{ messages: number; requests: number }[]>`
         update tutor_usage set messages = messages - 1
         where account_id = ${accountId} and day = ${day} and messages > 0
+        returning messages, requests
+      `;
+      return after ? left(cap, after) : 0;
+    },
+    // Only this request's hold: one that lapsed may have been taken since.
+    finish: async () => {
+      await sql`
+        update tutor_usage set busy_until = null
+        where account_id = ${accountId} and day = ${day} and busy_until = ${busyUntil}
       `;
     },
   };
@@ -203,11 +250,11 @@ export async function reserveFeedback(
 /** How many messages the student may still send today. */
 export async function remainingToday(sql: Sql, accountId: string, now: Date) {
   const { tutorMessagesPerDay: perDay } = await usageLimits(sql);
-  const [row] = await sql<{ messages: number }[]>`
-    select messages from tutor_usage
+  const [row] = await sql<{ messages: number; requests: number }[]>`
+    select messages, requests from tutor_usage
     where account_id = ${accountId} and day = ${parisDay(now)}
   `;
-  return { perDay, remaining: Math.max(perDay - (row?.messages ?? 0), 0) };
+  return { perDay, remaining: left(perDay, row ?? { messages: 0, requests: 0 }) };
 }
 
 const admissionMessage = (to: string, baseUrl: string): EmailMessage => ({

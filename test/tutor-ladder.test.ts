@@ -237,11 +237,23 @@ describe("the ladder", () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
     await say({ attemptId }, "ESSAI");
     k.t.tutorModel.always("attempt-check", "AIDE");
+    // One request is answered at a time; two meet only once the first one's
+    // hold has lapsed, after a minute, while it is still being answered.
+    const calls = k.t.tutorModel.calls.length;
+    const reached = async (count: number) => {
+      while (k.t.tutorModel.calls.length < count) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+    const release = k.t.tutorModel.hold("attempt-check");
+    const first = k.reply(k.student, { message: "Encore.", attemptId });
+    await reached(calls + 2);
+    k.t.advance(60_000);
+    const second = k.reply(k.student, { message: "Encore.", attemptId });
+    await reached(calls + 4);
+    release();
 
-    const both = await Promise.all([
-      k.reply(k.student, { message: "Encore.", attemptId }),
-      k.reply(k.student, { message: "Encore.", attemptId }),
-    ]);
+    const both = await Promise.all([first, second]);
 
     expect(both.map((asked) => asked.reply.hintLevel).sort()).toEqual([2, 3]);
   });

@@ -1679,8 +1679,13 @@ export type AskTutorResult =
         | "tutor-off"
         /** The month's spend has reached the ceiling: chat is paused for everyone. */
         | "tutor-paused"
-        /** The student has sent today's last message; refused before any model call. */
-        | "daily-cap";
+        /**
+         * The student has sent today's last message, or made three times
+         * as many requests as the day's messages; refused before any model call.
+         */
+        | "daily-cap"
+        /** Another request of the student's is being answered; refused before any model call. */
+        | "busy";
     };
 
 export type TutorOutcome =

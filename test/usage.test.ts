@@ -230,7 +230,9 @@ describe("the daily cap on tutor messages", () => {
     const both = await Promise.all([k.ask(k.student, question), k.ask(k.student, question)]);
 
     expect(both.filter((asked) => asked.ok)).toHaveLength(1);
-    expect(both.filter((asked) => !asked.ok)).toEqual([{ ok: false, reason: "daily-cap" }]);
+    // The other is refused by the same statement: the first holds the turn.
+    expect(both.filter((asked) => !asked.ok)).toEqual([{ ok: false, reason: "busy" }]);
+    expect(await k.ask(k.student, question)).toEqual({ ok: false, reason: "daily-cap" });
   });
 
   test("only an active student reads an allowance", async () => {

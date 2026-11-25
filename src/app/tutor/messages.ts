@@ -21,6 +21,7 @@ export const tutorErrors: Record<TutorRefusal, string> = {
     "Le tuteur est en pause jusqu'au mois prochain : le budget du mois est atteint. Tes exercices, tes révisions et ta séance du jour fonctionnent normalement.",
   "daily-cap":
     "Tu as envoyé tous tes messages au tuteur pour aujourd'hui. Le compteur repart à minuit. Tes exercices et tes révisions restent ouverts.",
+  busy: "Le tuteur répond encore à ton message précédent. Attends sa réponse, puis écris le suivant.",
   "tutor-unavailable":
     "Le tuteur ne répond pas pour le moment. Ton message n'est pas enregistré : réessaie dans un instant. Tes exercices et tes révisions fonctionnent normalement.",
 };

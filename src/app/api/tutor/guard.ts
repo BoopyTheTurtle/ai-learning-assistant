@@ -28,6 +28,14 @@ export function refusalOf(request: Request, siteOrigin: string): Refusal | null 
   return null;
 }
 
+/** The HTTP status of a message the server interface refused. */
+export function statusOfRefusal(reason: string): 400 | 401 | 429 {
+  if (reason === "not-signed-in") return 401;
+  // The client may try again once its earlier request is over.
+  if (reason === "busy") return 429;
+  return 400;
+}
+
 /** The origin of the site, from its configured address; null when it has none. */
 export function originOf(baseUrl: string | undefined): string | null {
   try {

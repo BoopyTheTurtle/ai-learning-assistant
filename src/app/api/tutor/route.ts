@@ -1,6 +1,6 @@
 import { getApp } from "../../../server/runtime.ts";
 import { readSessionToken } from "../../session.ts";
-import { originOf, readJson, refusalOf } from "./guard.ts";
+import { originOf, readJson, refusalOf, statusOfRefusal } from "./guard.ts";
 
 // Streams a tutor reply to the browser. It decides nothing about tutoring:
 // it checks who is asking and how the request is made, hands the body to the
@@ -27,7 +27,7 @@ export async function POST(request: Request): Promise<Response> {
   // A closed browser connection cancels the calls to the model.
   const asked = await getApp().askTutor(session, input, { signal: request.signal });
   if (!asked.ok) {
-    return Response.json(asked, { status: asked.reason === "not-signed-in" ? 401 : 400 });
+    return Response.json(asked, { status: statusOfRefusal(asked.reason) });
   }
   const encoder = new TextEncoder();
   const line = (value: unknown) => encoder.encode(`${JSON.stringify(value)}\n`);
