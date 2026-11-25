@@ -100,10 +100,11 @@ export type Help =
 /**
  * The ladder's one rule.
  *
- * - Without a real attempt there is no help: the tutor asks for one. An
- *   outright request for the solution is refused once, the same way; made a
- *   second time, it gives the solution, recorded as revealed without an
- *   attempt.
+ * - Without a real attempt, a request for help ("je sais pas") climbs one
+ *   level, up to the next step (3) at most; a message that asks for nothing
+ *   gets an invitation to try. An outright request for the solution is
+ *   refused once; made a second time, it gives the solution, recorded as
+ *   revealed without an attempt.
  * - The first real attempt earns level 1, the nudge. A later attempt gets
  *   feedback at the level already reached: attempts never climb.
  * - A request for help after a real attempt climbs exactly one level.
@@ -124,7 +125,13 @@ export function nextHelp(state: LadderState, verdict: AttemptVerdict): Help {
     if (afterAttempt || state.solutionAsked) return at(TOP_LEVEL);
     return { kind: "ask-before-solution" };
   }
-  if (!afterAttempt) return { kind: "ask-for-attempt" };
+  if (!afterAttempt) {
+    // A student who asks for help without trying may have missed the
+    // lesson: they get the next hint, never the solution, which takes an
+    // attempt or two outright requests for it.
+    if (verdict === "help") return at(Math.min(reached + 1, TOP_LEVEL - 1));
+    return reached > 0 ? at(reached) : { kind: "ask-for-attempt" };
+  }
   // The attempt that is the first one earns the nudge, asked for or not.
   if (attempted && !state.realAttempt) return at(Math.max(reached, 1));
   if (verdict === "help" || verdict === "attempt-help") return at(reached + 1);

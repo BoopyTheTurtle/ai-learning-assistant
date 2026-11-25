@@ -120,11 +120,11 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
             <Maths text={statement} />
           </p>
           <p className="hint">
-            Le tuteur te demande d&apos;abord ton essai. Ensuite, chaque demande
-            d&apos;aide monte d&apos;un niveau, jamais plus : un coup de pouce, un
-            rappel de la notion, l&apos;étape suivante, puis la solution. Une réponse
-            trouvée avec de l&apos;aide compte moins dans ta maîtrise ; après la
-            solution, elle ne compte plus.
+            Tu bloques ? Dis-le : chaque demande d&apos;aide monte d&apos;un niveau,
+            jamais plus : un coup de pouce, un rappel de la notion, l&apos;étape
+            suivante. Pour la solution, montre d&apos;abord un essai, même faux, ou
+            demande-la deux fois. Une réponse trouvée avec de l&apos;aide compte moins
+            dans ta maîtrise ; après la solution, elle ne compte plus.
           </p>
           {backHref && (
             <p>
