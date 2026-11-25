@@ -36,6 +36,11 @@ Use npm. Node 24 runs the TypeScript scripts directly.
 Docker is not required; the tests start a real Postgres themselves. Set
 `TEST_DATABASE_URL` to use an existing server.
 
+CI (`.github/workflows/ci.yml`) runs `npm run typecheck`, `npm test` against a Postgres service,
+and the maths checker's tests on every pull request and push to `main`. On `main` it then
+builds the two production images and pushes them to `ghcr.io/boopytheturtle/ai-learning-assistant/`
+tagged with the commit SHA, which `deploy/deploy.sh` takes. The browser tests stay local.
+
 A migration file is immutable once committed. While you are still writing one, editing
 it leaves `.data/e2e-pg` out of date: delete that directory before the next e2e run.
 
