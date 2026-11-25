@@ -799,6 +799,20 @@ export async function setUsageSettings(form: FormData): Promise<void> {
   );
 }
 
+/** Opens sign-up to everyone, or puts it back to invitation only. */
+export async function setSignUpMode(form: FormData): Promise<void> {
+  const result = await getApp().setSignUpMode(
+    await readSessionToken(),
+    String(form.get("mode") ?? ""),
+  );
+  if (result.ok) redirect("/admin?signUp=saved");
+  redirect(
+    result.reason === "forbidden" || result.reason === "not-signed-in"
+      ? "/"
+      : `/admin?error=${result.reason}`,
+  );
+}
+
 /** Admits one waitlisted account, or all of them. */
 export async function admitWaitlisted(form: FormData): Promise<void> {
   const result = await getApp().admitWaitlisted(

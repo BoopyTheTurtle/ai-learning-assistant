@@ -12,14 +12,15 @@ export default async function Waitlist() {
     <>
       <h1>Tu es sur la liste d&apos;attente</h1>
       <p>
-        Cette application est gratuite : une association la finance. Son tuteur utilise
-        une intelligence artificielle qui coûte de l&apos;argent à chaque réponse, et le
-        budget de ce mois est presque atteint.
+        Cette application est gratuite : une association la finance. Pendant sa phase de
+        test, elle s&apos;ouvre aux élèves par petits groupes, sur invitation. Son tuteur
+        utilise aussi une intelligence artificielle qui coûte de l&apos;argent à chaque
+        réponse : quand le budget du mois est presque atteint, les nouvelles inscriptions
+        attendent.
       </p>
       <p>
-        Pour ne jamais dépenser plus que ce que l&apos;association peut payer, les
-        nouvelles inscriptions attendent. Les places s&apos;ouvrent quand le financement
-        le permet. Nous ne pouvons pas te promettre de date.
+        Une personne de l&apos;association ouvre les places une à une. Nous ne pouvons pas
+        te promettre de date.
       </p>
       <p>
         Tu recevras un e-mail à l&apos;adresse <strong>{account.email}</strong> dès que

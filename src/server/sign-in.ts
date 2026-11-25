@@ -3,7 +3,7 @@ import type { App, AppDeps, SignInResult } from "./app.ts";
 import { recordRole } from "./roles.ts";
 import { allowSend, DAY_MS, HOUR_MS, MINUTE_MS } from "./send-limit.ts";
 import { hashOf, newToken, normaliseEmail } from "./tokens.ts";
-import { budgetAt } from "./usage.ts";
+import { budgetAt, signUpModeOf } from "./usage.ts";
 
 export const LINK_LIFETIME_MINUTES = 15;
 const LINK_LIFETIME_MS = LINK_LIFETIME_MINUTES * 60_000;
@@ -93,13 +93,14 @@ export function signInOperations({
             inactivity_warned_at = null
           returning id, (xmax = 0) as created
         `;
-        // A new account joins the waitlist while the month's AI spend stands
-        // at 80% of the ceiling or more. Accounts that exist are never put
-        // on it, and neither is the configured first admin.
+        // A new account joins the waitlist while sign-up is by invitation,
+        // and while the month's AI spend stands at 80% of the ceiling or
+        // more. Accounts that exist are never put on it, and neither is the
+        // configured first admin.
         if (
           account!.created &&
           link.email !== firstAdmin &&
-          (await budgetAt(tx, now)).waitlisting
+          ((await signUpModeOf(tx)) === "invite" || (await budgetAt(tx, now)).waitlisting)
         ) {
           await tx`
             update account set waitlisted_at = ${now} where id = ${account!.id}

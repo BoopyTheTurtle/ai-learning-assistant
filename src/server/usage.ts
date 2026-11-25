@@ -1,6 +1,13 @@
 import type { Sql, TransactionSql } from "postgres";
 import { activeStudent } from "./accounts.ts";
-import type { App, AppDeps, MonthSpend, TutorSwitch, UsageLimits } from "./app.ts";
+import type {
+  App,
+  AppDeps,
+  MonthSpend,
+  SignUpMode,
+  TutorSwitch,
+  UsageLimits,
+} from "./app.ts";
 import { openCheckpointOf } from "./checkpoint-gate.ts";
 import { liveDistressWording } from "./distress.ts";
 import { addDays, parisDay, parisMidnight } from "./paris.ts";
@@ -15,8 +22,25 @@ import { normaliseEmail } from "./tokens.ts";
 
 type UsageOperations = Pick<
   App,
-  "usageSettings" | "setUsageSettings" | "tutorAllowance" | "waitlist" | "admitWaitlisted"
+  | "usageSettings"
+  | "setUsageSettings"
+  | "tutorAllowance"
+  | "waitlist"
+  | "admitWaitlisted"
+  | "signUpMode"
+  | "setSignUpMode"
 >;
+
+/** The `setting` row that holds the sign-up mode. */
+export const SIGN_UP_SETTING = "sign-up";
+
+/** The mode as it stands: by invitation until an admin opens sign-up. */
+export async function signUpModeOf(sql: Sql | TransactionSql): Promise<SignUpMode> {
+  const [row] = await sql<{ value: { mode?: unknown } }[]>`
+    select value from setting where key = ${SIGN_UP_SETTING}
+  `;
+  return row?.value.mode === "open" ? "open" : "invite";
+}
 
 /** The `setting` row that holds the caps and the ceiling. */
 export const USAGE_SETTINGS = "usage-limits";
@@ -391,6 +415,31 @@ export function usageOperations({ sql, clock, email, baseUrl }: AppDeps): UsageO
         }
       }
       return { ok: true, admitted: admitted.length, notEmailed: notEmailed.sort() };
+    },
+
+    async signUpMode(sessionToken) {
+      const admin = await staffFor({ sql, clock }, sessionToken, "admin");
+      if (typeof admin === "string") return { ok: false, reason: admin };
+      return { ok: true, mode: await signUpModeOf(sql) };
+    },
+
+    async setSignUpMode(sessionToken, mode) {
+      const admin = await staffFor({ sql, clock }, sessionToken, "admin");
+      if (typeof admin === "string") return { ok: false, reason: admin };
+      if (mode !== "invite" && mode !== "open") {
+        return { ok: false, reason: "invalid-sign-up-mode" };
+      }
+      await sql`
+        insert into setting (key, value, updated_by, updated_by_email, updated_at)
+        values (${SIGN_UP_SETTING}, ${sql.json({ mode })}, ${admin.id}, ${admin.email},
+          ${clock.now()})
+        on conflict (key) do update
+        set value = excluded.value,
+          updated_by = excluded.updated_by,
+          updated_by_email = excluded.updated_by_email,
+          updated_at = excluded.updated_at
+      `;
+      return { ok: true };
     },
   };
 }

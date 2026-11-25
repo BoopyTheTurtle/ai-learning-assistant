@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import postgres from "postgres";
 import { inject } from "vitest";
-import { createApp, type App } from "../src/server/app.ts";
+import { createApp, type App, type SignUpMode } from "../src/server/app.ts";
 import { createJobs, type Jobs } from "../src/server/jobs.ts";
+import { SIGN_UP_SETTING } from "../src/server/usage.ts";
 import { TEMPLATE_DATABASE } from "./template.ts";
 import type {
   EmailMessage,
@@ -121,11 +122,24 @@ async function openDatabase(): Promise<Database> {
  * server, with the email sender and the clock faked.
  */
 export async function createTestApp(
-  options: { firstAdminEmail?: string } = {},
+  options: {
+    firstAdminEmail?: string;
+    /**
+     * `invite` keeps the real default, sign-up by invitation. Unset, sign-up
+     * is open, as an admin would set it, so that a test's students sign up.
+     */
+    signUp?: SignUpMode;
+  } = {},
 ): Promise<TestApp> {
   database ??= openDatabase();
   const { sql, tables } = await database;
   await sql.unsafe(`truncate table ${tables} restart identity cascade`);
+  if (options.signUp !== "invite") {
+    await sql`
+      insert into setting (key, value, updated_at)
+      values (${SIGN_UP_SETTING}, ${sql.json({ mode: "open" })}, now())
+    `;
+  }
 
   const emails: EmailMessage[] = [];
   const undeliverable = new Set<string>();

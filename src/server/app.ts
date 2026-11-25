@@ -1039,6 +1039,23 @@ export type App = {
     /** No account with that address is waiting. */
     | { ok: false; reason: "not-found" }
   >;
+  /**
+   * Admin only. How new accounts are opened: `invite`, the default for the
+   * closed alpha, puts every new account on the waitlist, the configured
+   * first admin aside; `open` lets them sign up, unless the budget puts
+   * them on it.
+   */
+  signUpMode(
+    sessionToken: string | undefined,
+  ): Promise<{ ok: true; mode: SignUpMode } | AdminRefusal>;
+  /**
+   * Admin only. Sets the mode; `mode` arrives untrusted. Accounts that exist
+   * are left as they are: a waitlisted one stays until it is admitted.
+   */
+  setSignUpMode(
+    sessionToken: string | undefined,
+    mode: unknown,
+  ): Promise<{ ok: true } | AdminRefusal | { ok: false; reason: "invalid-sign-up-mode" }>;
 
   /**
    * Reviewer or admin. The fixed wording the tutor gives a student whose
@@ -1657,6 +1674,9 @@ export type UsageLimits = {
  * - `paused`: the month's spend has reached the ceiling.
  */
 export type TutorSwitch = "on" | "off" | "paused";
+
+/** `invite`: new accounts wait for an admin. `open`: they sign up at once. */
+export type SignUpMode = "invite" | "open";
 
 export type AskTutorResult =
   | {

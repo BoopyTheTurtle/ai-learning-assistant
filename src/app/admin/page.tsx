@@ -3,7 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { Role, SetRoleResult } from "../../server/app.ts";
 import { getApp } from "../../server/runtime.ts";
-import { setReviewSettings, setRole } from "../actions.ts";
+import { setReviewSettings, setRole, setSignUpMode } from "../actions.ts";
 import { readSessionToken } from "../session.ts";
 import { UsagePanel } from "./usage.tsx";
 
@@ -17,7 +17,8 @@ type Refusal =
   | "invalid-grand-oral-cap"
   | "invalid-ceiling"
   | "nothing-to-change"
-  | "not-waiting";
+  | "not-waiting"
+  | "invalid-sign-up-mode";
 
 const errors: Partial<Record<Refusal, string>> = {
   "unknown-account":
@@ -35,6 +36,7 @@ const errors: Partial<Record<Refusal, string>> = {
     "Rien n'a été enregistré : le plafond mensuel doit aller de 0,01 à 100 000 euros, avec deux décimales au plus.",
   "nothing-to-change": "Rien n'a été enregistré : aucune limite n'a été indiquée.",
   "not-waiting": "Ce compte n'est pas sur la liste d'attente.",
+  "invalid-sign-up-mode": "Rien n'a été enregistré : choisissez un mode d'inscription.",
 };
 
 const roleLabels: Record<Role, string> = {
@@ -59,16 +61,18 @@ export default async function Admin({
     usage?: string;
     admitted?: string;
     unsent?: string;
+    signUp?: string;
   }>;
 }) {
   const session = await readSessionToken();
-  const [staff, history, reviews, usage, waitlist, wording] = await Promise.all([
+  const [staff, history, reviews, usage, waitlist, wording, signUp] = await Promise.all([
     getApp().listStaff(session),
     getApp().roleHistory(session),
     getApp().reviewSettings(session),
     getApp().usageSettings(session),
     getApp().waitlist(session),
     getApp().distressWording(session),
+    getApp().signUpMode(session),
   ]);
   if (
     !staff.ok ||
@@ -76,7 +80,8 @@ export default async function Admin({
     !reviews.ok ||
     !usage.ok ||
     !waitlist.ok ||
-    !wording.ok
+    !wording.ok ||
+    !signUp.ok
   ) {
     redirect("/");
   }
@@ -88,6 +93,7 @@ export default async function Admin({
     usage: usageSaved,
     admitted,
     unsent,
+    signUp: signUpSaved,
   } = await searchParams;
   const unsentCount = unsent !== undefined && /^[0-9]{1,6}$/.test(unsent) ? Number(unsent) : 0;
   // A count, never text from the address.
@@ -103,6 +109,13 @@ export default async function Admin({
       {done && <p role="status">Le rôle est enregistré.</p>}
       {windowSaved === "saved" && <p role="status">La fenêtre finale est enregistrée.</p>}
       {usageSaved === "saved" && <p role="status">Les limites du tuteur sont enregistrées.</p>}
+      {signUpSaved === "saved" && (
+        <p role="status">
+          {signUp.mode === "open"
+            ? "Les inscriptions sont ouvertes à tous."
+            : "Les inscriptions se font sur invitation."}
+        </p>
+      )}
       {admittedCount !== null && (
         <p role="status">
           {admittedCount === 0
@@ -190,6 +203,34 @@ export default async function Admin({
           />
         </div>
         <button type="submit">Modifier la fenêtre</button>
+      </form>
+
+      <h2>Inscriptions</h2>
+      <p className="muted">
+        Sur invitation, chaque nouveau compte attend sur la liste d&apos;attente
+        qu&apos;un administrateur l&apos;admette ; l&apos;élève reçoit alors un e-mail.
+        Ouvertes à tous, un nouveau compte s&apos;inscrit tout de suite, sauf quand la
+        dépense du mois atteint 80 % du plafond. Le changement ne touche pas les comptes
+        qui existent déjà.
+      </p>
+      <form action={setSignUpMode}>
+        <fieldset aria-describedby={on("invalid-sign-up-mode")}>
+          <legend>Mode d&apos;inscription</legend>
+          <label className="check">
+            <input
+              type="radio"
+              name="mode"
+              value="invite"
+              defaultChecked={signUp.mode === "invite"}
+            />
+            Sur invitation (alpha fermée)
+          </label>
+          <label className="check">
+            <input type="radio" name="mode" value="open" defaultChecked={signUp.mode === "open"} />
+            Ouvertes à tous
+          </label>
+        </fieldset>
+        <button type="submit">Valider le mode d&apos;inscription</button>
       </form>
 
       <UsagePanel

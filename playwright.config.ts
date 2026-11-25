@@ -8,6 +8,11 @@ export default defineConfig({
   // run them one after the other.
   workers: 1,
   use: { baseURL: `http://localhost:${port}` },
+  projects: [
+    // Opens sign-up, which is by invitation until an admin opens it.
+    { name: "setup", testMatch: /\.setup\.ts$/ },
+    { name: "e2e", testMatch: /\.spec\.ts$/, dependencies: ["setup"] },
+  ],
   webServer: {
     command: "npm run dev",
     url: `http://localhost:${port}`,

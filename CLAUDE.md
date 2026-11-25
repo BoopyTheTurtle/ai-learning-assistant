@@ -199,6 +199,9 @@ Work test-first: one failing test, then the code that passes it.
   word-for-word duplicate of another in its chapter needs `confirmDuplicate: true`.
 - A student has one tutor request in flight at a time: to make two meet, hold the first
   with `t.tutorModel.hold` and advance the clock a minute before sending the second.
+- Sign-up is by invitation until an admin opens it: `createTestApp` opens it unless given
+  `signUp: "invite"`, and the e2e `setup` project (`e2e/open-sign-up.setup.ts`) opens it
+  before any spec runs.
 - `t.jobs.runRetention()` runs the retention job. `t.tutorModel.hold(purpose)` returns a
   release function, for making something happen while the model answers. Sessions last
   30 days: a test that advances the clock further signs in again.
