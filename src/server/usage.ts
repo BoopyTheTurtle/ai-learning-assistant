@@ -29,6 +29,7 @@ type UsageOperations = Pick<
   | "admitWaitlisted"
   | "signUpMode"
   | "setSignUpMode"
+  | "searchIndexing"
 >;
 
 /** The `setting` row that holds the sign-up mode. */
@@ -440,6 +441,10 @@ export function usageOperations({ sql, clock, email, baseUrl }: AppDeps): UsageO
           updated_at = excluded.updated_at
       `;
       return { ok: true };
+    },
+
+    async searchIndexing() {
+      return { indexable: (await signUpModeOf(sql)) === "open" };
     },
   };
 }

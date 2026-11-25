@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import { connection } from "next/server";
 import type { ReactNode } from "react";
 // Bundled with its fonts: no formula asks a third party for anything.
 import "katex/dist/katex.min.css";
@@ -13,7 +14,7 @@ import { getApp } from "../server/runtime.ts";
 import { RouteFocus } from "./focus.tsx";
 import { readSessionToken } from "./session.ts";
 
-export const metadata: Metadata = {
+const siteMetadata: Metadata = {
   // Each page names itself; the site's name follows.
   title: { default: "Assistant Terminale", template: "%s · Assistant Terminale" },
   description: "Révise le programme de Terminale générale.",
@@ -26,6 +27,14 @@ export const metadata: Metadata = {
     apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
   },
 };
+
+// While sign-up is closed, every page asks search engines to keep out.
+// Read per request, never at build: an admin opening sign-up changes it at once.
+export async function generateMetadata(): Promise<Metadata> {
+  await connection();
+  const { indexable } = await getApp().searchIndexing();
+  return indexable ? siteMetadata : { ...siteMetadata, robots: { index: false, follow: false } };
+}
 
 export const viewport: Viewport = {
   width: "device-width",

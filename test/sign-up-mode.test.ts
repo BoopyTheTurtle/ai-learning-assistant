@@ -76,3 +76,21 @@ test("only an admin reads or changes the mode", async () => {
     expect(await t.app.setSignUpMode(session, "open")).toEqual({ ok: false, reason });
   }
 });
+
+test("while sign-up is by invitation, search engines are asked to keep out", async () => {
+  t = await createTestApp({ firstAdminEmail: ADMIN, signUp: "invite" });
+
+  // Anyone may ask, signed in or not: the layout asks on every page.
+  expect(await t.app.searchIndexing()).toEqual({ indexable: false });
+});
+
+test("once an admin opens sign-up, search engines may index the site, until it closes again", async () => {
+  t = await createTestApp({ firstAdminEmail: ADMIN, signUp: "invite" });
+  const admin = await signIn(t, ADMIN);
+
+  await t.app.setSignUpMode(admin, "open");
+  expect(await t.app.searchIndexing()).toEqual({ indexable: true });
+
+  await t.app.setSignUpMode(admin, "invite");
+  expect(await t.app.searchIndexing()).toEqual({ indexable: false });
+});

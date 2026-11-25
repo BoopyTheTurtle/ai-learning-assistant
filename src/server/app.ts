@@ -1057,6 +1057,12 @@ export type App = {
     sessionToken: string | undefined,
     mode: unknown,
   ): Promise<{ ok: true } | AdminRefusal | { ok: false; reason: "invalid-sign-up-mode" }>;
+  /**
+   * Anyone. Whether search engines may index the site: not while sign-up is
+   * by invitation, so that a closed site stays out of search results. The
+   * layout and `/robots.txt` follow it; opening sign-up needs no deploy.
+   */
+  searchIndexing(): Promise<{ indexable: boolean }>;
 
   /**
    * Reviewer or admin. The fixed wording the tutor gives a student whose
