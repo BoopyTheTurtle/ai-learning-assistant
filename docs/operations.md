@@ -21,7 +21,10 @@ logs errors by name and code only.
 ## First deploy on a fresh server
 
 Do the owner's steps of issue 34 first: an x86 Hetzner server with backups on, the DNS
-records, Brevo, and the Mistral key.
+records, Brevo, and the Mistral key. `bash scripts/setup-production.sh` walks through all of
+them and through steps 1 to 7 below, collecting the values in `deploy/.env.production`
+(ignored by git) and uploading them as the server's `.env`; the steps below say what it
+does, for a run by hand.
 
 1. Copy the files and prepare the server:
 
