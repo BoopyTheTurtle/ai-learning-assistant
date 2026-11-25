@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ChangeParentEmailResult } from "../../server/app.ts";
 import { changeParentEmail, signOut } from "../actions.ts";
+import { Notice } from "../focus.tsx";
 import { requireAccount } from "../gate.ts";
 
 export const metadata: Metadata = { title: "En attente de l'accord d'un parent" };
@@ -33,15 +34,26 @@ export default async function Locked({
         Le lien est valable 30 jours. Sans accord d&apos;ici là, ton inscription est
         supprimée, avec tout ce qu&apos;elle contient ; tu pourras la recommencer.
       </p>
-      {sent && <p role="status">Un nouvel e-mail vient de partir.</p>}
+      {sent && (
+        <Notice kind="status" when="sent">
+          Un nouvel e-mail vient de partir.
+        </Notice>
+      )}
       {message && (
-        <p className="error" role="alert">
+        <Notice kind="error" id="parent-email-error" when={error ?? ""}>
           {message}
-        </p>
+        </Notice>
       )}
       <form action={changeParentEmail}>
         <label htmlFor="parentEmail">Mauvaise adresse ? Indique la bonne</label>
-        <input id="parentEmail" name="parentEmail" type="email" required />
+        <input
+          id="parentEmail"
+          name="parentEmail"
+          type="email"
+          aria-describedby={message && "parent-email-error"}
+          aria-invalid={message ? true : undefined}
+          required
+        />
         <button type="submit">Renvoyer l&apos;e-mail</button>
       </form>
       <p>

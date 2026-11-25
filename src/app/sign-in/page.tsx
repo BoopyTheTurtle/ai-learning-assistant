@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { RequestLinkResult, SignInResult } from "../../server/app.ts";
 import { requestLink } from "../actions.ts";
+import { Notice } from "../focus.tsx";
 
 export const metadata: Metadata = { title: "Se connecter" };
 
@@ -29,9 +30,9 @@ export default async function SignIn({
         de passe à retenir.
       </p>
       {message && (
-        <p className="error" role="alert" id="sign-in-error">
+        <Notice kind="error" id="sign-in-error" when={error ?? ""}>
           {message}
-        </p>
+        </Notice>
       )}
       <form action={requestLink}>
         <label htmlFor="email">Adresse e-mail</label>

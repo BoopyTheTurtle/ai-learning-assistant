@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 
 // The colours of the site, read from the one block of globals.css that
@@ -43,9 +43,16 @@ const TEXT: [string, string, string][] = [
   ["accent", "bg", "a link, a secondary button"],
   ["accent", "tint", "a link in a boxed note"],
   ["on-accent", "accent", "a button, a primary link"],
+  ["accent", "note", "a link, or the state À revoir, on a transcribed formula"],
   ["error", "bg", "an error message"],
+  ["error", "tint", "an error message in a boxed note"],
+  ["error", "note", "an error message on a transcribed formula"],
   ["ok", "bg", "the state Solide"],
+  ["ok", "tint", "the state Solide in a boxed note"],
+  ["ok", "note", "the state Solide on a transcribed formula"],
   ["warn", "bg", "the state Fragile"],
+  ["warn", "tint", "the state Fragile in a boxed note"],
+  ["warn", "note", "the state Fragile on a transcribed formula"],
   ["disabled-text", "disabled-bg", "a control that cannot be used yet"],
 ];
 
@@ -58,6 +65,9 @@ const MARKS: [string, string, string][] = [
   ["accent", "tint", "the focus outline in a boxed note"],
   ["accent", "note", "the focus outline on a transcribed formula"],
   ["note-border", "bg", "the outline of a transcribed formula"],
+  ["note-border", "note", "the outline of a transcribed formula, from inside"],
+  ["border", "tint", "the border of a field in a boxed note"],
+  ["border", "note", "the border of a box on a transcribed formula"],
   ["ok", "bg", "the disc of a right answer"],
   ["error", "bg", "the disc of a wrong answer, the rule beside student flags"],
   ["on-accent", "ok", "the tick on its disc"],
@@ -92,12 +102,27 @@ describe("the colours of globals.css", () => {
     expect(contrast(colourOf(foreground), colourOf(background))).toBeGreaterThanOrEqual(3);
   });
 
-  test("the verdict's disc uses the declared colours", () => {
-    const attempt = readFileSync(
-      new URL("../src/app/practice/attempt.tsx", import.meta.url),
-      "utf8",
-    );
-    expect(attempt).toContain(colourOf("ok"));
-    expect(attempt).toContain(colourOf("error"));
+  test("no page or component names a colour of its own", () => {
+    const sources = readdirSync(new URL("../src/app/", import.meta.url), {
+      recursive: true,
+      encoding: "utf8",
+    }).filter((name) => /\.tsx?$/.test(name));
+    expect(sources.length).toBeGreaterThan(50);
+    // The theme colour of the layout and the manifest is the accent, and the
+    // manifest's background the page's: a browser reads them before any CSS.
+    const allowed = [colourOf("accent"), colourOf("bg")];
+    for (const name of sources) {
+      const source = readFileSync(new URL(`../src/app/${name}`, import.meta.url), "utf8");
+      const named = (source.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).filter(
+        (colour) => !allowed.includes(colour.toLowerCase()),
+      );
+      expect(named, name).toEqual([]);
+    }
+  });
+
+  test("the verdict's disc and its mark take the declared colours", () => {
+    expect(css).toMatch(/\.verdict-right\s*\{\s*fill: var\(--ok\);/);
+    expect(css).toMatch(/\.verdict-wrong\s*\{\s*fill: var\(--error\);/);
+    expect(css).toMatch(/\.verdict-mark\s*\{[^}]*stroke: var\(--on-accent\);/);
   });
 });

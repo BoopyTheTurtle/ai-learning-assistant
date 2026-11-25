@@ -93,6 +93,9 @@ export default async function Admin({
   // A count, never text from the address.
   const admittedCount = admitted !== undefined && /^[0-9]{1,6}$/.test(admitted) ? Number(admitted) : null;
   const message = error ? errors[error as Refusal] : undefined;
+  // The refusal is tied to the field it is about.
+  const on = (...reasons: Refusal[]) =>
+    message && reasons.includes(error as Refusal) ? "admin-error" : undefined;
 
   return (
     <>
@@ -118,7 +121,7 @@ export default async function Admin({
         </p>
       )}
       {message && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" id="admin-error">
           {message}
         </p>
       )}
@@ -136,11 +139,24 @@ export default async function Admin({
       <form action={setRole}>
         <div className="field">
           <label htmlFor="email">Adresse e-mail du compte</label>
-          <input id="email" name="email" type="email" required />
+          <input
+            id="email"
+            name="email"
+            type="email"
+            aria-describedby={on("unknown-account", "last-admin")}
+            aria-invalid={on("unknown-account", "last-admin") ? true : undefined}
+            required
+          />
         </div>
         <div className="field">
           <label htmlFor="role">Rôle</label>
-          <select id="role" name="role" defaultValue="reviewer">
+          <select
+            id="role"
+            name="role"
+            defaultValue="reviewer"
+            aria-describedby={on("invalid-role")}
+            aria-invalid={on("invalid-role") ? true : undefined}
+          >
             {Object.entries(roleLabels).map(([role, label]) => (
               <option key={role} value={role}>
                 {label}
@@ -168,6 +184,8 @@ export default async function Admin({
             max={120}
             step={1}
             defaultValue={reviews.finalWindowDays}
+            aria-describedby={on("invalid-window")}
+            aria-invalid={on("invalid-window") ? true : undefined}
             required
           />
         </div>
@@ -178,6 +196,17 @@ export default async function Admin({
         usage={usage}
         waitlist={waitlist}
         wordingApproved={wording.approved !== null}
+        invalid={
+          on("invalid-tutor-cap")
+            ? "tutorMessagesPerDay"
+            : on("invalid-essay-cap")
+              ? "essayFeedbackPerWeek"
+              : on("invalid-grand-oral-cap")
+                ? "grandOralPerWeek"
+                : on("invalid-ceiling")
+                  ? "monthlyCeilingEuros"
+                  : undefined
+        }
       />
 
       <h2>Tableau de bord</h2>

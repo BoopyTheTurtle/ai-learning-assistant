@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { DeleteAccountResult } from "../../server/app.ts";
 import { deleteAccount } from "../actions.ts";
+import { Notice } from "../focus.tsx";
 import { currentAccount } from "../session.ts";
 
 export const metadata: Metadata = { title: "Mes données" };
@@ -36,17 +37,17 @@ export default async function AccountData({
       <h1>Mes données et mon compte</h1>
       <p className="muted">Compte : {account.email}</p>
       {message && (
-        <p className="error" role="alert" id="confirmation-error">
+        <Notice kind="error" id="confirmation-error" when={error ?? ""}>
           {message}
-        </p>
+        </Notice>
       )}
 
       <section aria-labelledby="my-data">
         <h2 id="my-data">Mes données</h2>
         <p>
           Tu peux télécharger tout ce que l&apos;application garde sur toi : ton profil,
-          tes réponses, ton journal d&apos;erreurs, tes bilans de séance, tes tests de la
-          semaine et tes conversations avec le tuteur. Les conversations sont effacées
+          ton réglage d&apos;affichage, tes réponses, ton journal d&apos;erreurs, tes
+          bilans de séance, tes tests de la semaine et tes conversations avec le tuteur. Les conversations sont effacées
           90 jours après avoir été écrites.
         </p>
         <p>

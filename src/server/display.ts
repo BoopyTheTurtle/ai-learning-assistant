@@ -30,8 +30,11 @@ export function displayOperations({ sql, clock }: AppDeps): DisplayOperations {
     async setDisplayPreference(sessionToken, preference) {
       const account = await accountForSession(sql, clock, sessionToken);
       if (!account) return { ok: false, reason: "not-signed-in" };
-      // Before a profile, a parent's consent, or an admission, nothing is
-      // recorded on the account.
+      // Refused until the account is active. Before the profile there is no
+      // consent to record anything; a student under 15 waits for a parent,
+      // and nothing accrues on the account before that parent agrees
+      // (the notice they read names this preference); a waitlisted account
+      // holds nothing but its address.
       if (account.status !== "active") return { ok: false, reason: "not-active" };
       if (!isRecord(preference) || typeof preference.dyslexiaFriendly !== "boolean") {
         return { ok: false, reason: "invalid-preference" };

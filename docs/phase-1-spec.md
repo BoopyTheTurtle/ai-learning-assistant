@@ -237,8 +237,9 @@ Each module hides its storage and rules behind a small interface.
 
 ### Data retention
 
-- Email, birth month and year, session year, spécialités, options, and learning events
-  are kept until deletion.
+- Email, birth month and year, session year, spécialités, options, the display
+  preference (dyslexia-friendly display on or off), and learning events are kept until
+  deletion.
 - For an account opened under 15, the parent's email address and the date of the
   parent's consent are kept until deletion, as the record of that consent.
 - Tutor conversations are removed after 90 days.

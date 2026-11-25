@@ -29,11 +29,10 @@ function Verdict({ correct }: { correct: boolean }) {
       width="28"
       height="28"
     >
-      <circle cx="12" cy="12" r="11" fill={correct ? "#1b6e3c" : "#b00020"} />
+      <circle cx="12" cy="12" r="11" className={correct ? "verdict-right" : "verdict-wrong"} />
       <path
         d={correct ? "M6.5 12.5l3.5 3.5 7.5-8" : "M7.5 7.5l9 9m0-9l-9 9"}
-        fill="none"
-        stroke="#fff"
+        className="verdict-mark"
         strokeWidth="2.5"
         strokeLinecap="round"
         strokeLinejoin="round"

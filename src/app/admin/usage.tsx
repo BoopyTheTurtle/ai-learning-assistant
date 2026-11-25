@@ -32,13 +32,20 @@ export function UsagePanel({
   usage,
   waitlist,
   wordingApproved,
+  invalid,
 }: {
   usage: Usage;
   waitlist: Waitlist;
   /** False until a reviewer has approved the wording for a student in distress. */
   wordingApproved: boolean;
+  /** The field the page's error message, `admin-error`, is about. */
+  invalid?: keyof Usage["limits"];
 }) {
   const { limits, spend } = usage;
+  /** The field's own hint, after the error when the error is about it. */
+  const described = (field: keyof Usage["limits"], hint?: string) =>
+    invalid === field ? ["admin-error", hint].filter(Boolean).join(" ") : hint;
+  const wrong = (field: keyof Usage["limits"]) => (invalid === field ? true : undefined);
   return (
     <>
       <h2>Tuteur : usage et budget</h2>
@@ -86,6 +93,8 @@ export function UsagePanel({
             max={200}
             step={1}
             defaultValue={limits.tutorMessagesPerDay}
+            aria-describedby={described("tutorMessagesPerDay")}
+            aria-invalid={wrong("tutorMessagesPerDay")}
             required
           />
         </div>
@@ -101,7 +110,8 @@ export function UsagePanel({
             max={50}
             step={1}
             defaultValue={limits.essayFeedbackPerWeek}
-            aria-describedby="feedback-hint"
+            aria-describedby={described("essayFeedbackPerWeek", "feedback-hint")}
+            aria-invalid={wrong("essayFeedbackPerWeek")}
             required
           />
         </div>
@@ -122,7 +132,8 @@ export function UsagePanel({
             max={50}
             step={1}
             defaultValue={limits.grandOralPerWeek}
-            aria-describedby="later-hint"
+            aria-describedby={described("grandOralPerWeek", "later-hint")}
+            aria-invalid={wrong("grandOralPerWeek")}
             required
           />
         </div>
@@ -140,7 +151,8 @@ export function UsagePanel({
             max={100000}
             step={0.01}
             defaultValue={limits.monthlyCeilingEuros ?? ""}
-            aria-describedby="ceiling-hint"
+            aria-describedby={described("monthlyCeilingEuros", "ceiling-hint")}
+            aria-invalid={wrong("monthlyCeilingEuros")}
           />
         </div>
         <p className="hint" id="ceiling-hint">

@@ -242,7 +242,7 @@ export function profileOperations({
 
 /** What the app records about a student, as told to a parent. */
 export const PARENT_NOTICE =
-  "Nous enregistrons son adresse e-mail, son mois et son année de naissance, son année de bac, ses spécialités et options, un pseudonyme, puis ses réponses aux exercices, ainsi que votre adresse e-mail pour garder la trace de votre accord. Nous ne demandons ni nom, ni établissement, ni photo, ni localisation. Le service est gratuit, sans publicité ni traceur tiers. Vous pouvez demander la suppression du compte et de ses données à tout moment.";
+  "Nous enregistrons son adresse e-mail, son mois et son année de naissance, son année de bac, ses spécialités et options, un pseudonyme, son réglage d'affichage (police adaptée à la dyslexie), puis ses réponses aux exercices, ainsi que votre adresse e-mail pour garder la trace de votre accord. Nous ne demandons ni nom, ni établissement, ni photo, ni localisation. Le service est gratuit, sans publicité ni traceur tiers. Vous pouvez demander la suppression du compte et de ses données à tout moment.";
 
 function parentMessage(
   to: string,

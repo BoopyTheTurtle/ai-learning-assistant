@@ -71,6 +71,10 @@ export default async function Distress({
   if (!wording.ok || !events.ok) redirect("/");
   const query = await searchParams;
   const message = query.error ? errors[query.error as Refusal] : undefined;
+  // The refusals of an edit are about the text; the others about a version.
+  const aboutText =
+    message !== undefined &&
+    ["invalid-wording", "missing-helpline", "other-number", "unchanged"].includes(query.error!);
   const saved = query.done ? done[query.done] : undefined;
   const { approved, pending } = wording;
 
@@ -85,7 +89,7 @@ export default async function Distress({
       </p>
       {saved && <p role="status">{saved}</p>}
       {message && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" id="wording-error">
           {message}
         </p>
       )}
@@ -129,7 +133,8 @@ export default async function Distress({
             minLength={50}
             maxLength={2000}
             defaultValue={(pending ?? approved)?.content ?? ""}
-            aria-describedby="content-hint"
+            aria-describedby={aboutText ? "wording-error content-hint" : "content-hint"}
+            aria-invalid={aboutText ? true : undefined}
             required
           />
         </div>

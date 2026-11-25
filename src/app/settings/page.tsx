@@ -4,6 +4,7 @@ import type { ChangeStudyChoicesResult } from "../../server/app.ts";
 import { getApp } from "../../server/runtime.ts";
 import { changeStudyChoices, setDisplayPreference } from "../actions.ts";
 import { ChoicesFields, choiceErrors } from "../choices-fields.tsx";
+import { Notice } from "../focus.tsx";
 import { requireAccount } from "../gate.ts";
 import { readSessionToken } from "../session.ts";
 
@@ -26,17 +27,28 @@ export default async function Settings({
   return (
     <>
       <h1>Réglages</h1>
-      {saved && <p role="status">Tes choix sont enregistrés.</p>}
-      {display === "saved" && <p role="status">L&apos;affichage est enregistré.</p>}
+      {saved && (
+        <Notice kind="status" when="saved">
+          Tes choix sont enregistrés.
+        </Notice>
+      )}
+      {display === "saved" && (
+        <Notice kind="status" when="display">
+          L&apos;affichage est enregistré.
+        </Notice>
+      )}
 
-      {/* Staff have no student profile to edit: the display is theirs too. */}
+      {/*
+        Staff have no student profile to edit: the display is theirs too, so
+        that section speaks to no one in particular, neither `tu` nor `vous`.
+      */}
       {account.profile && (
         <section aria-labelledby="choices">
           <h2 id="choices">Mes enseignements</h2>
           {message && (
-            <p className="error" role="alert" id="choices-error">
+            <Notice kind="error" id="choices-error" when={error ?? ""}>
               {message}
-            </p>
+            </Notice>
           )}
           <form action={changeStudyChoices}>
             <ChoicesFields
@@ -63,8 +75,8 @@ export default async function Settings({
           </label>
           <p className="hint" id="dyslexia-hint">
             Une police dessinée pour les lecteurs dyslexiques, et plus d&apos;espace entre
-            les lettres, les mots, les lignes et les paragraphes. Le réglage te suit sur
-            tous tes appareils.
+            les lettres, les mots, les lignes et les paragraphes. Le réglage est enregistré
+            sur le compte : il s&apos;applique sur tous les appareils.
           </p>
           <button type="submit">Valider l&apos;affichage</button>
         </form>

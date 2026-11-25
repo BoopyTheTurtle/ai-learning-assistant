@@ -189,11 +189,14 @@ function Item({
   item,
   filter,
   message,
+  rejectReasonMissing,
   flash,
 }: {
   item: ReviewItem;
   filter: Filter;
   message?: string;
+  /** True when the message says the reason of the rejection is missing. */
+  rejectReasonMissing: boolean;
   flash: Flash | null;
 }) {
   const id = (field: string) => `${field}-${item.id}`;
@@ -211,7 +214,7 @@ function Item({
         <Link href={`/review/items/${item.id}`}>Historique</Link>
       </p>
       {message && (
-        <div className="error" role="alert">
+        <div className="error" role="alert" id={id("error")}>
           <p>{message}</p>
           <Problems flash={flash} />
         </div>
@@ -325,7 +328,15 @@ function Item({
             <input type="hidden" name="version" value={item.latest.version} />
             <div className="field">
               <label htmlFor={id("reason")}>Motif du rejet</label>
-              <input id={id("reason")} name="reason" type="text" maxLength={1000} required />
+              <input
+                id={id("reason")}
+                name="reason"
+                type="text"
+                maxLength={1000}
+                aria-describedby={message && rejectReasonMissing ? id("error") : undefined}
+                aria-invalid={message && rejectReasonMissing ? true : undefined}
+                required
+              />
             </div>
             <button type="submit" name="decision" value="reject" className="secondary">
               Rejeter
@@ -494,7 +505,7 @@ export default async function Items({
       )}
       {query.pool && <p role="status">Le réglage du lot non commercial est enregistré.</p>}
       {message && !onItem && (
-        <div className="error" role="alert">
+        <div className="error" role="alert" id="import-error">
           <p>{message}</p>
           <Problems flash={flash} />
         </div>
@@ -601,6 +612,7 @@ export default async function Items({
               item={item}
               filter={filter}
               message={onItem && item.id === query.item ? message : undefined}
+              rejectReasonMissing={query.error === "reason-required"}
               flash={flash}
             />
           ))}
@@ -624,6 +636,14 @@ export default async function Items({
               name="document"
               type="file"
               accept="application/json,.json"
+              aria-describedby={
+                message && !onItem && query.error === "invalid-document"
+                  ? "import-error"
+                  : undefined
+              }
+              aria-invalid={
+                message && !onItem && query.error === "invalid-document" ? true : undefined
+              }
               required
             />
             <button type="submit">Importer le lot</button>

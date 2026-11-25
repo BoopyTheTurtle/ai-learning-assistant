@@ -50,7 +50,7 @@ export default async function Programmes({
       <h1>Programmes officiels</h1>
       {examsDone === "saved" && <p role="status">Les épreuves sont enregistrées.</p>}
       {message && (
-        <div className="error" role="alert">
+        <div className="error" role="alert" id="document-error">
           <p>{message}</p>
           <Problems flash={flash} />
         </div>
@@ -85,6 +85,10 @@ export default async function Programmes({
               name="document"
               type="file"
               accept="application/json,.json"
+              aria-describedby={
+                message && error !== "invalid-exam-specs" ? "document-error" : undefined
+              }
+              aria-invalid={error === "invalid-document" && message ? true : undefined}
               required
             />
             <button type="submit">Charger en brouillon</button>
@@ -134,6 +138,8 @@ export default async function Programmes({
               name="document"
               type="file"
               accept="application/json,.json"
+              aria-describedby={error === "invalid-exam-specs" ? "document-error" : undefined}
+              aria-invalid={error === "invalid-exam-specs" ? true : undefined}
               required
             />
             <button type="submit">Enregistrer les épreuves</button>

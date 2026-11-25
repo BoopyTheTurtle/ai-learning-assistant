@@ -301,6 +301,20 @@ ul.official {
   vertical-align: middle;
 }
 
+/* A tick on its disc or a cross on its disc: the shape says it, not the colour. */
+.verdict-right {
+  fill: var(--ok);
+}
+
+.verdict-wrong {
+  fill: var(--error);
+}
+
+.verdict-mark {
+  fill: none;
+  stroke: var(--on-accent);
+}
+
 .keypad {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -432,13 +446,6 @@ a.primary {
   text-decoration: none;
 }
 
-/* A heading or a verdict that took the focus after a redirect. */
-h1:focus,
-.feedback:focus {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
-}
-
 /* One part of a worked-example chain, with its steps. */
 .chain-stage {
   overflow-wrap: anywhere;
@@ -478,6 +485,8 @@ ol.ranking li {
 /* A table wider than a phone scrolls inside its own box. */
 .table-scroll {
   overflow-x: auto;
+  /* Text for screen readers, placed out of the flow, scrolls with the table. */
+  position: relative;
 }
 
 table {

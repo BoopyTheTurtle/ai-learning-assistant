@@ -155,7 +155,7 @@ export default async function Evaluation({
       </p>
       {query.done && <p role="status">Le rapport est enregistré.</p>}
       {refused && (
-        <div className="error" role="alert">
+        <div className="error" role="alert" id="report-error">
           <p>Rien n&apos;a été enregistré : ce fichier n&apos;est pas un rapport valide.</p>
           {why.length > 0 && (
             <ul>
@@ -177,7 +177,15 @@ export default async function Evaluation({
       <h2>Déposer un rapport</h2>
       <form action={recordEvaluationRun}>
         <label htmlFor="report">Fichier du rapport (JSON)</label>
-        <input id="report" name="report" type="file" accept="application/json,.json" required />
+        <input
+          id="report"
+          name="report"
+          type="file"
+          accept="application/json,.json"
+          aria-describedby={refused ? "report-error" : undefined}
+          aria-invalid={refused ? true : undefined}
+          required
+        />
         <button type="submit">Enregistrer le rapport</button>
       </form>
       <p>

@@ -97,7 +97,7 @@ export default async function ProgrammePage({
         </p>
       )}
       {message && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" id="sign-off-error">
           {message}
         </p>
       )}
@@ -112,7 +112,12 @@ export default async function ProgrammePage({
             être modifié.
           </p>
           <label className="check">
-            <input type="checkbox" name="checked" required />
+            <input
+              type="checkbox"
+              name="checked"
+              aria-describedby={message && "sign-off-error"}
+              required
+            />
             J&apos;ai comparé l&apos;arbre au texte officiel, nœud par nœud.
           </label>
           <button type="submit">Valider le programme</button>

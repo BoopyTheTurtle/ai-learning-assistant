@@ -4,6 +4,7 @@ import type { CompleteProfileResult } from "../../server/app.ts";
 import { openSessionYears } from "../../server/app.ts";
 import { completeProfile } from "../actions.ts";
 import { ChoicesFields, choiceErrors } from "../choices-fields.tsx";
+import { Notice } from "../focus.tsx";
 import { requireAccount } from "../gate.ts";
 
 export const metadata: Metadata = { title: "Ton profil" };
@@ -65,9 +66,9 @@ export default async function Onboarding({
         la recommencer.
       </p>
       {message && (
-        <p className="error" role="alert" id="profile-error">
+        <Notice kind="error" id="profile-error" when={error ?? ""}>
           {message}
-        </p>
+        </Notice>
       )}
       <form action={completeProfile}>
         <div className="field">

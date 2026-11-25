@@ -58,3 +58,13 @@ export async function expectVisibleFocus(target: Locator): Promise<void> {
   expect(outline.style).toBe("solid");
   expect(outline.width).toBeGreaterThanOrEqual(2);
 }
+
+/**
+ * Opens the address and waits until the page's scripts have taken over (the
+ * layout then marks `<html>`): a key pressed earlier would be handled by the
+ * browser alone, and the focus the page sets after a move would not follow.
+ */
+export async function visit(page: Page, url: string): Promise<void> {
+  await page.goto(url);
+  await page.locator("html[data-ready]").waitFor({ state: "attached" });
+}

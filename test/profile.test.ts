@@ -289,4 +289,6 @@ test("the parent's email says what is recorded", async () => {
   expect(notice).toContain("son mois et son année de naissance");
   expect(notice).toContain("votre adresse e-mail");
   expect(notice).toContain("ni nom, ni établissement, ni photo, ni localisation");
+  // Every preference kept on the account is named too.
+  expect(notice).toContain("son réglage d'affichage (police adaptée à la dyslexie)");
 });

@@ -1,5 +1,11 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { expectAccessible, expectVisibleFocus, linkSentTo, signIn } from "./helpers.ts";
+import {
+  expectAccessible,
+  expectVisibleFocus,
+  linkSentTo,
+  signIn,
+  visit,
+} from "./helpers.ts";
 
 const upload = (name: string, document: unknown) => ({
   name,
@@ -45,11 +51,11 @@ const typography = (target: Locator) =>
   });
 
 // The site runs with the scripted model of development (TUTOR_MODEL=fake).
-test("a student signs in, opens a notion on the map, answers a QCM and a short answer, and writes to the tutor by keyboard alone; the map and the formulas are announced; the dyslexia-friendly display holds", async ({
+test("a student signs up, goes through a Today session and the weekly checkpoint, opens a notion on the map, practises, writes to the tutor, and changes a setting by keyboard alone; the map and the formulas are announced; the dyslexia-friendly display holds and reflows", async ({
   page,
   browser,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(360_000);
   const stamp = Date.now();
   const teacher = `clavier-prof-${stamp}@example.test`;
   const address = `clavier-eleve-${stamp}@example.test`;
@@ -131,6 +137,16 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
           accept: { kind: "text", answers: ["exponentielle", "croissance exponentielle"] },
         },
       },
+      {
+        ref: `clavier-${stamp}-c`,
+        type: "short-answer",
+        ...credits,
+        body: {
+          prompt: "Simplifie $\\frac{4n}{2}$.",
+          answer: "$2n$",
+          accept: { kind: "maths", expected: "2*n" },
+        },
+      },
     ],
   };
 
@@ -171,18 +187,18 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
   await page.goto("/review/items");
   await page.getByLabel("Fichier du lot").setInputFiles(upload("lot.json", batch));
   await page.getByRole("button", { name: "Importer le lot" }).click();
-  await expect(page.getByText("Lot importé : 2 nouveau(x)")).toBeVisible();
+  await expect(page.getByText("Lot importé : 3 nouveau(x)")).toBeVisible();
   await teacherPage.goto("/review/items");
   await teacherPage.getByLabel("Programme").selectOption({ label: `Programme ${key}` });
   await teacherPage.getByRole("button", { name: "Filtrer" }).click();
   const approveItem = teacherPage.getByRole("button", { name: "Approuver" });
-  for (let left = 1; left >= 0; left -= 1) {
+  for (let left = 2; left >= 0; left -= 1) {
     await approveItem.first().click();
     await expect(approveItem).toHaveCount(left);
   }
 
-  // The student's account, created once: the profile is not a keyboard flow
-  // of its own here. Then the student signs out.
+  // The student, on a phone. From the first page to the settings, the
+  // keyboard alone: Tab, Shift+Tab, Enter, Space, and the arrows.
   const student = await (await browser.newContext()).newPage();
   await student.setViewportSize({ width: 375, height: 800 });
   // The browser talks to the site only: fonts and icons included.
@@ -191,23 +207,77 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
     const url = new URL(request.url());
     if (url.hostname !== "localhost" && url.protocol !== "data:") elsewhere.push(request.url());
   });
-  await signIn(student, address);
-  await student.getByLabel("Pseudo").fill("Léa");
-  await student.getByLabel("Mois").selectOption("6");
-  await student
-    .getByLabel("Année", { exact: true })
-    .selectOption(String(new Date().getFullYear() - 17));
-  await student.getByLabel("Première spécialité").selectOption("biologie-ecologie");
-  await student.getByLabel("Deuxième spécialité").selectOption("eppcs");
-  await student.getByLabel(/J'accepte/).check();
-  await student.getByRole("button", { name: "Créer mon profil" }).click();
-  await expect(student.getByRole("heading", { name: "Bonjour Léa" })).toBeVisible();
-  await student.getByRole("button", { name: "Se déconnecter" }).click();
-  await expect(student.getByRole("link", { name: "Se connecter" })).toBeVisible();
-
-  // From here on, the keyboard alone: Tab, Shift+Tab, Enter, Space, arrows.
   const heading = student.getByRole("heading", { level: 1 });
-  await student.goto("/");
+  const verdict = student.locator("#verdict");
+  const validate = student.getByRole("button", { name: "Valider", exact: true });
+  /** Tab to the element, check that the focus shows, and press the key. */
+  const press = async (target: Locator, key: "Enter" | "Space") => {
+    await tabTo(student, target);
+    await expectVisibleFocus(target);
+    await student.keyboard.press(key);
+  };
+  /** Chooses an option of a closed list with the arrow keys. */
+  const choose = async (select: Locator, value: string) => {
+    await tabTo(student, select);
+    for (let presses = 0; presses < 40 && (await select.inputValue()) !== value; presses += 1) {
+      await student.keyboard.press("ArrowDown");
+    }
+    await expect(select).toHaveValue(value);
+  };
+  /** States a confidence: Tab reaches the group, the arrows choose in it. */
+  const confidence = async (label: string) => {
+    const wanted = student.getByRole("radio", { name: label, exact: true });
+    await tabTo(student, student.getByRole("radio", { name: "Je ne sais pas" }));
+    await student.keyboard.press("Space");
+    for (let presses = 0; presses < 3 && !(await wanted.isChecked()); presses += 1) {
+      await student.keyboard.press("ArrowDown");
+    }
+    await expect(wanted).toBeChecked();
+    await press(student.getByRole("button", { name: "Valider ma confiance" }), "Enter");
+    await expect(student.getByText(`Ta confiance : ${label}`)).toBeVisible();
+  };
+  /**
+   * Answers the question shown, whichever of the three it is: the QCM with
+   * Space and the arrows, the maths answer partly with the keypad, the text
+   * typed and sent with Enter.
+   */
+  const answer = async () => {
+    const choices = student.getByRole("group", { name: "Ta réponse" }).getByRole("radio");
+    const keypad = student.getByRole("group", { name: "Clavier de maths" });
+    const field = student.getByLabel("Ta réponse");
+    if ((await choices.count()) > 0) {
+      // The choices come in an order of their own.
+      const right = student.getByRole("radio", { name: "20" });
+      await tabTo(student, choices.first());
+      await expectVisibleFocus(choices.first());
+      await student.keyboard.press("Space");
+      for (let presses = 0; presses < 2 && !(await right.isChecked()); presses += 1) {
+        await student.keyboard.press("ArrowDown");
+      }
+      await expect(right).toBeChecked();
+      await press(validate, "Enter");
+      return "qcm";
+    }
+    if ((await keypad.count()) > 0) {
+      await tabTo(student, field);
+      await student.keyboard.type("2*");
+      // A key of the keypad, reached with Tab, inserts at the caret and
+      // keeps the focus.
+      const key = keypad.getByRole("button", { name: "Insérer n (" });
+      await press(key, "Enter");
+      await expect(field).toHaveValue("2*n");
+      await expect(key).toBeFocused();
+      await press(validate, "Enter");
+      return "maths";
+    }
+    await tabTo(student, field);
+    await expectVisibleFocus(field);
+    await student.keyboard.type("Exponentielle");
+    await student.keyboard.press("Enter");
+    return "text";
+  };
+
+  await visit(student, "/");
   await expect(student.locator("html")).toHaveAttribute("lang", "fr");
   await expect(student).toHaveTitle("Accueil · Assistant Terminale");
 
@@ -223,10 +293,7 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
   await expect(student.getByRole("main")).toHaveCount(1);
 
   // Signing in.
-  const signInLink = student.getByRole("link", { name: "Se connecter" });
-  await tabTo(student, signInLink);
-  await expectVisibleFocus(signInLink);
-  await student.keyboard.press("Enter");
+  await press(student.getByRole("link", { name: "Se connecter" }), "Enter");
   await expect(heading).toHaveText("Se connecter");
   // After the move, the focus is on the new page's heading, and shows.
   await expectVisibleFocus(heading);
@@ -238,17 +305,82 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
   await student.keyboard.press("Enter");
   await expect(heading).toHaveText("Regarde ta boîte mail");
   // The link arrives by email: opening it is the mail application's part.
-  await student.goto(await linkSentTo(address));
-  const proceed = student.getByRole("button", { name: "Continuer" });
-  await tabTo(student, proceed);
-  await expectVisibleFocus(proceed);
-  await student.keyboard.press("Space");
+  await visit(student, await linkSentTo(address));
+  await press(student.getByRole("button", { name: "Continuer" }), "Space");
+
+  // Signing up: the profile, field by field.
+  await expect(heading).toHaveText("Ton profil");
+  await expectVisibleFocus(heading);
+  await tabTo(student, student.getByLabel("Pseudo"));
+  await student.keyboard.type("Léa");
+  await choose(student.getByLabel("Mois"), "6");
+  await choose(
+    student.getByLabel("Année", { exact: true }),
+    String(new Date().getFullYear() - 17),
+  );
+  await choose(student.getByLabel("Première spécialité"), "biologie-ecologie");
+  await choose(student.getByLabel("Deuxième spécialité"), "eppcs");
+  const consent = student.getByLabel(/J'accepte/);
+  await press(consent, "Space");
+  await expect(consent).toBeChecked();
+  await press(student.getByRole("button", { name: "Créer mon profil" }), "Enter");
+  await expect(heading).toHaveText("Bonjour Léa");
+  await expectVisibleFocus(heading);
+
+  // The Today session: three questions, then the reflection.
+  await press(student.getByRole("link", { name: "Ma séance du jour" }), "Enter");
+  await expect(heading).toHaveText("Ma séance du jour");
+  await press(student.getByRole("button", { name: "Commencer ma séance" }), "Enter");
+  await expect(heading).toHaveText(/Question 1 sur 3/);
+  await expectVisibleFocus(heading);
+  // The control that reports a question: opened, filled, and sent.
+  await press(student.getByText("Signaler un problème"), "Enter");
+  const reason = student.getByLabel("Qu'est-ce qui est faux ou peu clair ?");
+  await tabTo(student, reason);
+  await expectVisibleFocus(reason);
+  await student.keyboard.type("L'énoncé me semble ambigu.");
+  await press(student.getByRole("button", { name: "Envoyer le signalement" }), "Enter");
+  await expect(student.getByText("Signalement enregistré.")).toBeVisible();
+  const answered: string[] = [];
+  for (let question = 1; question <= 3; question += 1) {
+    await expect(heading).toHaveText(new RegExp(`Question ${question} sur 3`));
+    await confidence(question === 1 ? "Assez sûr" : "Je ne sais pas");
+    answered.push(await answer());
+    // The verdict is a polite status region; it takes the focus, and shows it.
+    await expect(verdict.getByRole("heading")).toHaveText("Bonne réponse");
+    await expect(verdict).toHaveAttribute("role", "status");
+    await expect(verdict.getByRole("img", { name: "Correct", exact: true })).toBeVisible();
+    await expectVisibleFocus(verdict);
+    await press(student.getByRole("link", { name: "Continuer" }), "Enter");
+  }
+  expect(answered.sort()).toEqual(["maths", "qcm", "text"]);
+  await expect(heading).toHaveText("Bilan de la séance");
+  await expectVisibleFocus(heading);
+  await tabTo(student, student.getByLabel("Qu'est-ce qui a été le plus difficile ?"));
+  await student.keyboard.type("Le calcul avec le clavier.");
+  await press(student.getByRole("button", { name: "Enregistrer et terminer" }), "Enter");
+  await expect(heading).toHaveText("Séance terminée");
+  await expect(student.getByText("Tu as répondu à 3 questions sur 3.")).toBeVisible();
+  await press(student.getByRole("link", { name: "Retour à l'accueil" }), "Enter");
   await expect(heading).toHaveText("Bonjour Léa");
 
+  // The weekly checkpoint: the same three questions, no verdict on the way.
+  await press(student.getByRole("link", { name: "Test de la semaine" }), "Enter");
+  await expect(heading).toHaveText("Test de la semaine");
+  await press(student.getByRole("button", { name: "Commencer le test" }), "Enter");
+  for (let question = 1; question <= 3; question += 1) {
+    await expect(heading).toHaveText(`Test de la semaine · Question ${question} sur 3`);
+    await expectVisibleFocus(heading);
+    await answer();
+  }
+  await expect(heading).toHaveText("Résultat du test de la semaine");
+  await expectVisibleFocus(heading);
+  await expect(student.getByText("Ton score : 3 sur 3 (100 %).")).toBeVisible();
+
   // The map: a chapter opens from the keyboard, and its notion shows.
-  const mapLink = student.getByRole("link", { name: "Mon programme" });
-  await tabTo(student, mapLink);
-  await student.keyboard.press("Enter");
+  await press(student.getByRole("link", { name: "Retour à l'accueil" }), "Enter");
+  await expect(heading).toHaveText("Bonjour Léa");
+  await press(student.getByRole("link", { name: "Mon programme" }), "Enter");
   await expect(heading).toHaveText("Mon programme");
   await expectVisibleFocus(heading);
   await expect(student).toHaveTitle("Mon programme · Assistant Terminale");
@@ -258,9 +390,7 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
   const chapter = subject.locator("summary").filter({ hasText: "Croissance d'une population" });
   const notion = subject.locator("li.node").filter({ hasText: "Modèle exponentiel" }).last();
   await expect(notion).toBeHidden();
-  await tabTo(student, chapter);
-  await expectVisibleFocus(chapter);
-  await student.keyboard.press("Enter");
+  await press(chapter, "Enter");
   await expect(notion).toBeVisible();
   await expectAccessible(student);
 
@@ -285,10 +415,6 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
     });
     expect(spoken).toMatch(/^(Solide|Fragile|Pas encore travaillé|À revoir|Hors épreuve \d{4})$/);
   }
-  await expect(notion.locator(".state")).toHaveText(/Pas encore travaillé/);
-  await expect(
-    subject.locator("li.node").filter({ hasText: "Régulation d'une population" }).last(),
-  ).toContainText("Verrouillé : maîtrise d'abord Croissance d'une population");
 
   // The formula of the notion, in the accessibility tree: MathML, read by a
   // screen reader; the drawn formula is hidden from it.
@@ -298,64 +424,20 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
   expect(tree).toContain("math");
   expect(tree).toContain("Modèle exponentiel");
 
-  // Practice: the QCM.
-  const practise = student.getByRole("link", {
-    name: "S'entraîner : Croissance d'une population",
-  });
-  await tabTo(student, practise);
-  await student.keyboard.press("Enter");
+  // Practice, from the map: everything was answered today, so once more.
+  await press(
+    student.getByRole("link", { name: "S'entraîner : Croissance d'une population" }),
+    "Enter",
+  );
   await expect(heading).toHaveText("Entraînement");
-  await expect(student.getByText("alors")).toBeVisible();
   await expect(student).toHaveTitle("Entraînement · Assistant Terminale");
-  // The confidence: Tab reaches the group, the arrows choose in it.
-  const unsure = student.getByRole("radio", { name: "Je ne sais pas" });
-  await tabTo(student, unsure);
-  await expectVisibleFocus(unsure);
-  await student.keyboard.press("ArrowDown");
-  await student.keyboard.press("ArrowDown");
-  await expect(student.getByRole("radio", { name: "Assez sûr" })).toBeChecked();
-  await tabTo(student, student.getByRole("button", { name: "Valider ma confiance" }));
-  await student.keyboard.press("Enter");
-  await expect(student.getByText("Ta confiance : Assez sûr")).toBeVisible();
-  // The answer: Tab reaches the first choice, Space takes it, and the arrows
-  // move on to the right one. The choices come in an order of their own.
-  const choices = student.getByRole("group", { name: "Ta réponse" }).getByRole("radio");
-  const right = student.getByRole("radio", { name: "20" });
-  await tabTo(student, choices.first());
-  await expectVisibleFocus(choices.first());
-  await student.keyboard.press("Space");
-  await expect(choices.first()).toBeChecked();
-  for (let presses = 0; presses < 2 && !(await right.isChecked()); presses += 1) {
-    await student.keyboard.press("ArrowDown");
-  }
-  await expect(right).toBeChecked();
-  const validate = student.getByRole("button", { name: "Valider", exact: true });
-  await tabTo(student, validate);
-  await expectVisibleFocus(validate);
-  await student.keyboard.press("Enter");
-  // The verdict is a polite status region; it takes the focus, and shows it.
-  const feedback = student.getByRole("status");
-  await expect(feedback.getByRole("heading")).toHaveText("Bonne réponse");
-  await expect(feedback.getByRole("img", { name: "Correct", exact: true })).toBeVisible();
-  await expectVisibleFocus(feedback);
+  await press(student.getByRole("link", { name: "Recommencer" }), "Enter");
+  await expect(student.getByText("Vérifié par un enseignant")).toBeVisible();
+  await confidence("Certain");
+  await answer();
+  await expect(verdict.getByRole("heading")).toHaveText("Bonne réponse");
+  await expectVisibleFocus(verdict);
   await expectAccessible(student);
-
-  // The short answer, typed, and sent with Enter.
-  const onwards = student.getByRole("link", { name: "Question suivante" });
-  await tabTo(student, onwards);
-  await student.keyboard.press("Enter");
-  await expect(student.getByText("Comment appelle-t-on")).toBeVisible();
-  await tabTo(student, unsure);
-  await student.keyboard.press("Space");
-  await expect(unsure).toBeChecked();
-  await tabTo(student, student.getByRole("button", { name: "Valider ma confiance" }));
-  await student.keyboard.press("Space");
-  await expect(student.getByText("Ta confiance : Je ne sais pas")).toBeVisible();
-  const answer = student.getByLabel("Ta réponse");
-  await tabTo(student, answer);
-  await student.keyboard.type("Exponentielle");
-  await student.keyboard.press("Enter");
-  await expect(feedback.getByRole("heading")).toHaveText("Bonne réponse");
 
   // Back to the home page through the navigation, going backwards.
   const home = student
@@ -368,17 +450,13 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
   await expectVisibleFocus(heading);
 
   // The tutor: a message is typed and sent, and the reply arrives.
-  const tutorLink = student.getByRole("link", { name: "Tuteur" });
-  await tabTo(student, tutorLink);
-  await student.keyboard.press("Enter");
+  await press(student.getByRole("link", { name: "Tuteur" }), "Enter");
   await expect(heading).toHaveText("Tuteur");
   const message = student.getByLabel("Ton message");
   await tabTo(student, message);
   await expectVisibleFocus(message);
   await student.keyboard.type("Qu'est-ce que la capacité de charge du milieu ?");
-  const send = student.getByRole("button", { name: "Envoyer", exact: true });
-  await tabTo(student, send);
-  await student.keyboard.press("Enter");
+  await press(student.getByRole("button", { name: "Envoyer", exact: true }), "Enter");
   await expect(
     student.locator('[aria-live="polite"] article.tutor-reply'),
   ).toContainText("Réponse d'essai du tuteur.");
@@ -387,8 +465,11 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
   ).toBeVisible();
   await expectAccessible(student);
 
-  // The keyboard part is over. The dyslexia-friendly display, from settings.
-  await student.goto("/settings");
+  // Settings: the dyslexia-friendly display is turned on with Space.
+  await tabTo(student, home, "Shift+Tab");
+  await student.keyboard.press("Enter");
+  await expect(heading).toHaveText("Bonjour Léa");
+  await press(student.getByRole("link", { name: "Réglages" }), "Enter");
   await expect(heading).toHaveText("Réglages");
   await expectAccessible(student);
   const body = student.locator("body");
@@ -396,11 +477,17 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
   expect(before.family).not.toContain("OpenDyslexic");
   const option = student.getByLabel("Affichage adapté à la dyslexie");
   await expect(option).not.toBeChecked();
-  await option.check();
-  await student.getByRole("button", { name: "Valider l'affichage" }).click();
-  await expect(student.getByText("L'affichage est enregistré.")).toBeVisible();
+  await press(option, "Space");
+  await expect(option).toBeChecked();
+  await press(student.getByRole("button", { name: "Valider l'affichage" }), "Enter");
+  // The page comes back on the same address: the message that says it is
+  // saved takes the focus, so that it is read.
+  const saved = student.getByRole("status").filter({ hasText: "L'affichage est enregistré." });
+  await expectVisibleFocus(saved);
   await expect(option).toBeChecked();
   await expect(body).toHaveClass(/\bdyslexia\b/);
+  // The keyboard part ends here.
+
   const after = await typography(body);
   expect(after.family).toMatch(/^"?OpenDyslexic"?, Verdana, Tahoma, "Trebuchet MS", sans-serif$/);
   expect(after.letterSpacing).toBeGreaterThan(before.letterSpacing);
@@ -429,14 +516,12 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
   // It survives a reload: the page arrives with it, from the server.
   await student.reload();
   await expect(body).toHaveClass(/\bdyslexia\b/);
-  expect((await student.request.get("/settings")).ok()).toBe(true);
   expect(await (await student.request.get("/settings")).text()).toContain(
     '<body class="dyslexia">',
   );
   // On the map, the text follows; a formula keeps KaTeX's own font.
-  await student.goto("/programme");
-  await tabTo(student, chapter);
-  await student.keyboard.press("Enter");
+  await visit(student, "/programme");
+  await chapter.click();
   await expect(notion).toBeVisible();
   expect((await typography(notion)).family).toContain("OpenDyslexic");
   const formula = await typography(notion.locator(".katex").first());
@@ -446,28 +531,87 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
   await expectAccessible(student);
   await noOverflow(student);
 
+  // Back and Forward return to a page as it was left: the focus is not
+  // moved to the heading, and the browser restores the scroll position.
+  await student.getByRole("link", { name: "Retour", exact: true }).click();
+  await expect(heading).toHaveText("Bonjour Léa");
+  await student.goBack();
+  await expect(heading).toHaveText("Mon programme");
+  await expect(heading).not.toBeFocused();
+
   // It follows the student to another device: a new browser, the same account.
   const phone = await (await browser.newContext()).newPage();
   await signIn(phone, address);
   await expect(phone.locator("body")).toHaveClass(/\bdyslexia\b/);
   await phone.close();
   // And another account is not affected.
+  await page.reload();
   await expect(page.locator("body")).not.toHaveClass(/\bdyslexia\b/);
 
   // Reflow, in either display: no sideways scrolling at 320 px wide, nor
   // with the text at 200%.
+  const practice = "/practice/EC.1?again=1";
   for (const display of ["dyslexia", "default"]) {
     if (display === "default") {
-      await student.goto("/settings");
+      await visit(student, "/settings");
       await option.uncheck();
       await student.getByRole("button", { name: "Valider l'affichage" }).click();
-      await expect(student.getByText("L'affichage est enregistré.")).toBeVisible();
+      await expect(saved).toBeVisible();
       await expect(body).not.toHaveClass(/\bdyslexia\b/);
     }
     await student.setViewportSize({ width: 320, height: 640 });
-    for (const path of ["/", "/programme", "/tutor", "/settings", "/account", "/checkpoint"]) {
+    for (const path of [
+      "/",
+      "/programme",
+      "/tutor",
+      "/settings",
+      "/account",
+      "/checkpoint",
+      "/today",
+      practice,
+    ]) {
       await student.goto(path);
       await expect(heading).toBeVisible();
+      if (path === practice) await expect(student.getByText("Vérifié par")).toBeVisible();
+      await noOverflow(student);
+    }
+    if (display === "dyslexia") {
+      // Another session, question by question, the maths keypad included,
+      // in the wider font.
+      await visit(student, "/today");
+      await student.getByRole("button", { name: "Faire une autre séance" }).click();
+      const seen: string[] = [];
+      for (let question = 1; question <= 3; question += 1) {
+        await expect(heading).toHaveText(new RegExp(`Question ${question} sur 3`));
+        await noOverflow(student);
+        await student.getByLabel("Certain", { exact: true }).check();
+        await student.getByRole("button", { name: "Valider ma confiance" }).click();
+        await expect(student.getByText("Ta confiance : Certain")).toBeVisible();
+        const keypad = student.getByRole("group", { name: "Clavier de maths" });
+        if ((await keypad.count()) > 0) {
+          seen.push("maths");
+          // Every key stays within the screen, large enough for a finger.
+          for (const key of await keypad.getByRole("button").all()) {
+            const box = (await key.boundingBox())!;
+            expect(box.x + box.width).toBeLessThanOrEqual(320);
+            expect(box.height).toBeGreaterThanOrEqual(44);
+          }
+          await noOverflow(student);
+          await expectAccessible(student);
+          await student.getByLabel("Ta réponse").fill("2*n");
+        } else if ((await student.getByRole("radio", { name: "20" }).count()) > 0) {
+          await student.getByRole("radio", { name: "20" }).check();
+        } else {
+          await student.getByLabel("Ta réponse").fill("Exponentielle");
+        }
+        await noOverflow(student);
+        await validate.click();
+        await expect(verdict.getByRole("heading")).toHaveText("Bonne réponse");
+        await noOverflow(student);
+        await student.getByRole("link", { name: "Continuer" }).click();
+      }
+      expect(seen).toEqual(["maths"]);
+      await expect(heading).toHaveText("Bilan de la séance");
       await noOverflow(student);
     }
     await student.setViewportSize({ width: 640, height: 800 });
@@ -478,6 +622,19 @@ test("a student signs in, opens a notion on the map, answers a QCM and a short a
       await noOverflow(student);
     }
   }
+
+  // The pages before an account exists, at 320 px.
+  const visitor = await (await browser.newContext()).newPage();
+  await visitor.setViewportSize({ width: 320, height: 640 });
+  await visitor.goto("/sign-in?error=expired");
+  await expect(visitor.getByRole("heading", { name: "Se connecter" })).toBeVisible();
+  // Arriving with a refusal, the page gives it the focus: it is read first.
+  await expect(visitor.locator("#sign-in-error")).toBeFocused();
+  await noOverflow(visitor);
+  await signIn(visitor, `clavier-visiteur-${stamp}@example.test`);
+  await expect(visitor.getByRole("heading", { name: "Ton profil" })).toBeVisible();
+  await noOverflow(visitor);
+  await visitor.close();
 
   // A student who asked the system for less motion gets none.
   await student.emulateMedia({ reducedMotion: "reduce" });
