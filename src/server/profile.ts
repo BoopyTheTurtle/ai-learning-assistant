@@ -8,6 +8,7 @@ import {
   type Speciality,
 } from "./catalogue.ts";
 import type { EmailMessage } from "./ports.ts";
+import { SIGN_UP_DAYS } from "./retention-rules.ts";
 import { allowSend, DAY_MS } from "./send-limit.ts";
 import { canonicalEmail, hashOf, newToken, normaliseEmail } from "./tokens.ts";
 
@@ -94,13 +95,19 @@ function checkProfile(
 }
 
 /**
- * A parent's address must be a valid one other than the student's own,
- * or the student could confirm for themself.
+ * A parent's address must be a valid one other than the student's own, in
+ * any of its forms (a `+tag`, Gmail's dots), or the student could confirm
+ * for themself.
  */
 function parentAddress(input: string, studentEmail: string): string | null {
   const address = normaliseEmail(input);
-  return address && address !== studentEmail ? address : null;
+  return address && canonicalEmail(address) !== canonicalEmail(studentEmail)
+    ? address
+    : null;
 }
+
+/** The instant an unfinished sign-up lapses: 30 days after its profile. */
+const signUpEnd = (consentedAt: Date) => new Date(consentedAt.getTime() + SIGN_UP_DAYS * DAY_MS);
 
 /** Emails to a parent per account while the parent has not answered, in all. */
 const PARENT_EMAILS_IN_ALL = 5;
@@ -136,6 +143,7 @@ export function profileOperations({
     tx: TransactionSql,
     account: { id: string; email: string },
     parentEmail: string,
+    consentedAt: Date,
   ): Promise<EmailMessage> {
     const token = newToken();
     await tx`
@@ -149,6 +157,7 @@ export function profileOperations({
       parentEmail,
       account.email,
       `${baseUrl}/parent/confirm?token=${token}`,
+      signUpEnd(consentedAt),
     );
   }
 
@@ -194,7 +203,7 @@ export function profileOperations({
           returning id
         `;
         if (written.length === 0) return "already-complete" as const;
-        return parentEmail ? newParentLink(tx, account, parentEmail) : null;
+        return parentEmail ? newParentLink(tx, account, parentEmail, now) : null;
       });
 
       if (toParent === "already-complete") {
@@ -206,17 +215,26 @@ export function profileOperations({
     },
 
     async confirmParentalConsent(token) {
-      const confirmed = await sql`
+      const now = clock.now();
+      // A link lapses 30 days after it was sent, and with the sign-up, 30
+      // days after the profile: whichever comes first. Confirmed once, it
+      // stays confirmed.
+      const lapsed = new Date(now.getTime() - SIGN_UP_DAYS * DAY_MS);
+      const [link] = await sql<{ id: string }[]>`
         update account set
-          parent_confirmed_at = coalesce(parent_confirmed_at, ${clock.now()})
+          parent_confirmed_at = coalesce(parent_confirmed_at, ${now})
         from parental_consent_link link
         where link.account_id = account.id
           and link.token_hash = ${hashOf(token)}
+          and (account.parent_confirmed_at is not null
+            or (link.created_at > ${lapsed} and account.consented_at > ${lapsed}))
         returning account.id
       `;
-      return confirmed.length > 0
-        ? { ok: true }
-        : { ok: false, reason: "invalid" };
+      if (link) return { ok: true };
+      const [known] = await sql`
+        select 1 from parental_consent_link where token_hash = ${hashOf(token)}
+      `;
+      return { ok: false, reason: known ? "expired" : "invalid" };
     },
 
     async changeParentEmail(sessionToken, newAddress) {
@@ -234,13 +252,13 @@ export function profileOperations({
       const toParent = await sql.begin(async (tx) => {
         // Refused if the earlier parent confirmed in the meantime, or once
         // the account has had its emails in all.
-        const [changed] = await tx<{ id: string }[]>`
+        const [changed] = await tx<{ id: string; consented_at: Date }[]>`
           update account set
             parent_email = ${parentEmail},
             parent_emails_sent = parent_emails_sent + 1
           where id = ${account.id} and parent_confirmed_at is null
             and (${sendLimits === "off"} or parent_emails_sent < ${PARENT_EMAILS_IN_ALL})
-          returning id
+          returning id, consented_at
         `;
         if (!changed) {
           const [still] = await tx`
@@ -248,7 +266,7 @@ export function profileOperations({
           `;
           return still ? ("too-many-requests" as const) : ("not-awaiting-parent" as const);
         }
-        return newParentLink(tx, account, parentEmail);
+        return newParentLink(tx, account, parentEmail, changed.consented_at);
       });
 
       if (typeof toParent === "string") return { ok: false, reason: toParent };
@@ -281,10 +299,18 @@ export function profileOperations({
 export const PARENT_NOTICE =
   "Nous enregistrons son adresse e-mail, son mois et son année de naissance, son année de bac, ses spécialités et options, un pseudonyme, son réglage d'affichage (police adaptée à la dyslexie), puis ses réponses aux exercices, ainsi que votre adresse e-mail pour garder la trace de votre accord. Nous ne demandons ni nom, ni établissement, ni photo, ni localisation. Le service est gratuit, sans publicité ni traceur tiers. Vous pouvez demander la suppression du compte et de ses données à tout moment.";
 
+const frenchDate = new Intl.DateTimeFormat("fr-FR", {
+  timeZone: "Europe/Paris",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+
 function parentMessage(
   to: string,
   studentEmail: string,
   link: string,
+  lapsesAt: Date,
 ): EmailMessage {
   return {
     to,
@@ -299,7 +325,7 @@ function parentMessage(
       "Pour donner votre accord, ouvrez ce lien :",
       link,
       "",
-      "Ce lien est valable 30 jours. Sans accord de votre part d'ici là, le compte et ce qu'il contient sont supprimés.",
+      `Ce lien est valable jusqu'au ${frenchDate.format(lapsesAt)}, ${SIGN_UP_DAYS} jours après l'inscription. Sans accord de votre part d'ici là, le compte et ce qu'il contient sont supprimés.`,
       "",
       "Si vous n'êtes pas concerné, ignorez ce message : le compte restera bloqué.",
       "",

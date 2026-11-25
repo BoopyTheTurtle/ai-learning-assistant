@@ -2777,9 +2777,10 @@ export type ChangeStudyChoicesResult =
         | "invalid-options";
     };
 
+/** `expired`: the link is older than 30 days, or the sign-up is. */
 export type ParentalConsentResult =
   | { ok: true }
-  | { ok: false; reason: "invalid" };
+  | { ok: false; reason: "invalid" | "expired" };
 
 export type ChangeParentEmailResult =
   | { ok: true }
@@ -2798,6 +2799,12 @@ export type ChangeParentEmailResult =
     };
 
 export { openSessionYears, PARENT_NOTICE } from "./profile.ts";
+export {
+  CONVERSATION_DAYS,
+  IDLE_LIMIT_DAYS,
+  SIGN_UP_DAYS,
+  WARNING_DAYS,
+} from "./retention-rules.ts";
 export { LINK_LIFETIME_MINUTES, SESSION_LIFETIME_MS } from "./sign-in.ts";
 
 export function createApp(deps: AppDeps): App {

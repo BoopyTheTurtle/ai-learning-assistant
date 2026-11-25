@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { CompleteProfileResult } from "../../server/app.ts";
-import { openSessionYears } from "../../server/app.ts";
+import { openSessionYears, SIGN_UP_DAYS } from "../../server/app.ts";
 import { completeProfile } from "../actions.ts";
 import { ChoicesFields, choiceErrors } from "../choices-fields.tsx";
 import { Notice } from "../focus.tsx";
@@ -64,8 +64,8 @@ export default async function Onboarding({
         demandons ni ton nom, ni ton lycée.
       </p>
       <p className="muted">
-        Une inscription laissée inachevée pendant 30 jours est supprimée ; tu pourras
-        la recommencer.
+        Une inscription laissée inachevée pendant {SIGN_UP_DAYS} jours est supprimée ;
+        tu pourras la recommencer.
       </p>
       {message && (
         <Notice kind="error" id="profile-error" when={error ?? ""}>

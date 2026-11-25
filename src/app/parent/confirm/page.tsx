@@ -1,8 +1,15 @@
 import type { Metadata } from "next";
-import { PARENT_NOTICE } from "../../../server/app.ts";
+import { PARENT_NOTICE, SIGN_UP_DAYS, type ParentalConsentResult } from "../../../server/app.ts";
 import { confirmParentalConsent } from "../../actions.ts";
 
 export const metadata: Metadata = { title: "Accord parental" };
+
+type Refusal = Extract<ParentalConsentResult, { ok: false }>["reason"];
+
+const errors: Record<Refusal, string> = {
+  invalid: "Ce lien n'est plus valide. Votre enfant peut en demander un nouveau depuis son compte.",
+  expired: `Ce lien a expiré : il n'est valable que ${SIGN_UP_DAYS} jours après l'inscription. Sans votre accord dans ce délai, l'inscription est supprimée ; votre enfant pourra la recommencer.`,
+};
 
 export default async function ParentConfirm({
   searchParams,
@@ -15,10 +22,7 @@ export default async function ParentConfirm({
     return (
       <>
         <h1>Lien non valide</h1>
-        <p>
-          Ce lien n&apos;est plus valide. Votre enfant peut en demander un
-          nouveau depuis son compte.
-        </p>
+        <p>{errors[error === "expired" ? "expired" : "invalid"]}</p>
       </>
     );
   }

@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import type { DeleteAccountResult } from "../../server/app.ts";
+import {
+  SIGN_UP_DAYS,
+  WARNING_DAYS,
+  type DeleteAccountResult,
+} from "../../server/app.ts";
 import { deleteAccount } from "../actions.ts";
 import { Notice } from "../focus.tsx";
 import { currentAccount } from "../session.ts";
@@ -68,8 +72,8 @@ export default async function AccountData({
         </p>
         <p className="muted">
           Un compte resté 12 mois sans connexion est supprimé automatiquement, après un
-          e-mail d&apos;avertissement envoyé 30 jours avant. Une inscription laissée
-          inachevée pendant 30 jours est supprimée elle aussi.
+          e-mail d&apos;avertissement envoyé {WARNING_DAYS} jours avant. Une inscription
+          laissée inachevée pendant {SIGN_UP_DAYS} jours est supprimée elle aussi.
         </p>
         <form action={deleteAccount}>
           <div className="field">

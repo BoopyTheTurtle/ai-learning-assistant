@@ -72,7 +72,7 @@ export async function confirmParentalConsent(form: FormData): Promise<void> {
   const result = await getApp().confirmParentalConsent(
     String(form.get("token") ?? ""),
   );
-  redirect(result.ok ? "/parent/confirmed" : "/parent/confirm?error=invalid");
+  redirect(result.ok ? "/parent/confirmed" : `/parent/confirm?error=${result.reason}`);
 }
 
 export async function changeStudyChoices(form: FormData): Promise<void> {

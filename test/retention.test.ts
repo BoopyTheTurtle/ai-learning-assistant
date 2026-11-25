@@ -302,7 +302,7 @@ describe("accounts that never finished signing up", () => {
     expect(await accountOf("tom@example.test")).toMatchObject({ status: "active" });
   });
 
-  test("correcting the parent's address gives the new address 30 days", async () => {
+  test("correcting the parent's address does not restart the 30 days, which count from the profile", async () => {
     t = await createTestApp();
     const tom = await newStudent("tom@example.test", {
       birthYear: 2012,
@@ -312,11 +312,44 @@ describe("accounts that never finished signing up", () => {
     t.advance(days(20));
     expect(await t.app.changeParentEmail(tom, "parent@example.test")).toEqual({ ok: true });
 
-    // Day 30 passes; the new link was sent on day 20.
-    t.advance(days(30) - minutes(1));
+    // Day 30 since the profile; the new link was sent on day 20.
+    t.advance(days(10) - minutes(1));
     expect(await run()).toMatchObject({ stuckDeleted: 0 });
     t.advance(minutes(1));
     expect(await run()).toMatchObject({ stuckDeleted: 1 });
+  });
+
+  test("once an unconfirmed student turns 15 the account opens, and the parent's address goes", async () => {
+    t = await createTestApp();
+    // Born in January 2012: 15 this month, and so alone from 1 February.
+    const tom = await newStudent("tom@example.test", {
+      birthYear: 2012,
+      birthMonth: 1,
+      parentEmail: "parent@example.test",
+    });
+    const toParent = t.emails.at(-1)!;
+
+    // 31 January, 08:00 UTC.
+    t.advance(days(13));
+    expect(await run()).toMatchObject({ parentAddressesCleared: 0, stuckDeleted: 0 });
+    const before = await t.app.exportMyData(tom);
+    expect(before.ok && before.data.parent).toMatchObject({ email: "parent@example.test" });
+
+    // 1 February.
+    t.advance(days(1));
+    expect(await run()).toMatchObject({ parentAddressesCleared: 1, stuckDeleted: 0 });
+    expect(await run()).toMatchObject({ parentAddressesCleared: 0 });
+
+    const after = await t.app.exportMyData(tom);
+    expect(after.ok && after.data.parent).toBeNull();
+    expect(await t.app.currentAccount(tom)).toMatchObject({ status: "active" });
+    expect(await t.app.confirmParentalConsent(tokenIn(toParent))).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    // Kept past the 30 days of an unfinished sign-up.
+    t.advance(days(30));
+    expect(await run()).toMatchObject({ stuckDeleted: 0 });
   });
 
   test("an account on the waitlist is kept while it waits, and has 30 days once admitted", async () => {

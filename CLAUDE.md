@@ -109,6 +109,8 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
   device. `node tools/icons/generate.ts` redraws the committed icons in `public/icons/`.
 - `src/server/jobs.ts` (`createJobs(deps)`) holds scheduled jobs behind their own entry
   point. No page, action, or route imports it.
+- `src/server/retention-rules.ts` holds the retention periods; the job, the emails, and
+  the pages (through `app.ts`) read them there, never a number of their own.
 - `src/server/account-data.ts` holds export and deletion. `removeAccount(tx, account)` is
   the one place an account is deleted; call `forgetAddress(sql, email)` after that
   transaction commits, never inside it. A new table with an account reference needs

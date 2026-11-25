@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import type { ChangeParentEmailResult } from "../../server/app.ts";
+import { SIGN_UP_DAYS, type ChangeParentEmailResult } from "../../server/app.ts";
 import { changeParentEmail, signOut } from "../actions.ts";
 import { Notice } from "../focus.tsx";
 import { requireAccount } from "../gate.ts";
@@ -33,7 +33,8 @@ export default async function Locked({
         aura cliqué sur le lien.
       </p>
       <p>
-        Le lien est valable 30 jours. Sans accord d&apos;ici là, ton inscription est
+        Le lien est valable {SIGN_UP_DAYS} jours après ton inscription, même si tu
+        corriges l&apos;adresse. Sans accord d&apos;ici là, ton inscription est
         supprimée, avec tout ce qu&apos;elle contient ; tu pourras la recommencer.
       </p>
       {sent && (

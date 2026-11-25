@@ -263,6 +263,52 @@ test("a student cannot name their own address as the parent's", async () => {
   });
 });
 
+test.each([
+  ["tom@example.test", "tom+maman@example.test"],
+  ["lea.martin@gmail.com", "LeaMartin+parent@googlemail.com"],
+  ["leamartin@googlemail.com", "lea.martin@gmail.com"],
+])("the student %s cannot name %s, another form of the same mailbox", async (student, parent) => {
+  const session = await signIn(t, student);
+
+  expect(await t.app.completeProfile(session, under15({ parentEmail: parent }))).toEqual({
+    ok: false,
+    reason: "invalid-parent-email",
+  });
+});
+
+test("a parent's link lapses 30 days after it was sent", async () => {
+  const tom = await signIn(t, "tom@example.test");
+  await t.app.completeProfile(tom, under15({ parentEmail: "parent-tom@example.test" }));
+  const tomLink = tokenIn(t.emails.at(-1)!);
+  const zoe = await signIn(t, "zoe@example.test");
+  await t.app.completeProfile(zoe, under15({ parentEmail: "parent-zoe@example.test" }));
+  const zoeLink = tokenIn(t.emails.at(-1)!);
+
+  t.advance(days(30) - 1);
+  expect(await t.app.confirmParentalConsent(zoeLink)).toEqual({ ok: true });
+  t.advance(1);
+  expect(await t.app.confirmParentalConsent(tomLink)).toEqual({
+    ok: false,
+    reason: "expired",
+  });
+  expect((await t.app.currentAccount(await signIn(t, "tom@example.test")))?.status).toBe(
+    "awaiting-parent",
+  );
+});
+
+test("a link sent to a corrected address lapses with the sign-up, 30 days after the profile", async () => {
+  const tom = await signIn(t, "tom@example.test");
+  await t.app.completeProfile(tom, under15({ parentEmail: "faux@example.test" }));
+  t.advance(days(20));
+  await t.app.changeParentEmail(tom, "parent@example.test");
+  const link = tokenIn(t.emails.at(-1)!);
+  // 17 February 2027 in Paris: 30 days after the profile, on 18 January.
+  expect(t.emails.at(-1)!.text).toContain("17 février 2027");
+
+  t.advance(days(10));
+  expect(await t.app.confirmParentalConsent(link)).toEqual({ ok: false, reason: "expired" });
+});
+
 test("a locked student who turns 15 no longer needs the parent", async () => {
   const session = await signIn(t, "tom@example.test");
   // Born June 2012: 15 from July 2027.

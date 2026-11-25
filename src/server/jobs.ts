@@ -2,6 +2,12 @@ import type { PendingQuery, Row, Sql, TransactionSql } from "postgres";
 import { forgetAddress, removeAccount } from "./account-data.ts";
 import { consentsAlone } from "./accounts.ts";
 import type { AppDeps } from "./app.ts";
+import {
+  CONVERSATION_DAYS,
+  IDLE_LIMIT_DAYS,
+  SIGN_UP_DAYS,
+  WARNING_DAYS,
+} from "./retention-rules.ts";
 import { purgeSendLimits } from "./send-limit.ts";
 
 // The scheduled jobs. They sit behind their own entry point, `createJobs`:
@@ -11,21 +17,7 @@ import { purgeSendLimits } from "./send-limit.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 
-/** An account idle this long is deleted, once it was warned. Twelve months. */
-export const IDLE_LIMIT_DAYS = 365;
-
-/** How long before deletion the warning goes out, at least. */
-export const WARNING_DAYS = 30;
-
-/** A tutor message is removed this long after it was written. */
-export const CONVERSATION_DAYS = 90;
-
-/**
- * An account that has no profile, or still waits for a parent's
- * confirmation, is deleted after this long. Also said to the student on the
- * sign-up pages and to the parent in the confirmation email.
- */
-export const SIGN_UP_DAYS = 30;
+export { CONVERSATION_DAYS, IDLE_LIMIT_DAYS, SIGN_UP_DAYS, WARNING_DAYS };
 
 /** An expired sign-in link is kept this long, then removed. */
 export const EXPIRED_LINK_DAYS = 1;
@@ -55,6 +47,11 @@ export type RetentionReport =
       sessionsRemoved: number;
       /** Counts of email windows that began more than 2 days ago, removed. */
       sendLimitsRemoved: number;
+      /**
+       * Parent addresses forgotten: their student turned 15 before the
+       * parent answered, and the account opened.
+       */
+      parentAddressesCleared: number;
     }
   /** Another run holds the lock: this one did nothing. */
   | { ran: false };
@@ -74,9 +71,11 @@ export type Jobs = {
    * - A student account with no profile, 30 days after the latest of its
    *   creation, its admission from the waitlist, and its last activity, is
    *   deleted: signing in to finish the sign-up restarts the count. So is
-   *   one still waiting for a parent 30 days after the last confirmation
-   *   email. An account on the waitlist waits on the association, and is
-   *   kept.
+   *   one still waiting for a parent 30 days after its profile, whatever
+   *   address it gave since. An account on the waitlist waits on the
+   *   association, and is kept.
+   * - A student who waited for a parent and has turned 15 since has an open
+   *   account: the parent's address and links are forgotten.
    * - A student account idle for 335 days is sent one warning. Idle for 365
    *   days, and warned at least 30 days ago, it is deleted. Any sign-in or
    *   use of a session in between cancels the warning. Without a warning
@@ -105,18 +104,15 @@ const unfinished = (db: Db, cutoff: Date) => db`
 `;
 
 /**
- * A student account whose parent has not confirmed, the last confirmation
- * email having gone out by the cutoff. A corrected parent address sends a
- * new email, and so restarts the count.
+ * A student account whose parent has not confirmed, its profile given by
+ * the cutoff. A corrected parent address does not restart the count: the
+ * sign-up has 30 days in all.
  */
 const unconfirmed = (db: Db, cutoff: Date) => db`
   account.role = 'student' and account.display_name is not null
   and account.parent_email is not null
   and account.parent_confirmed_at is null
-  and greatest(account.consented_at, (
-    select max(link.created_at) from parental_consent_link link
-    where link.account_id = account.id
-  )) <= ${cutoff}
+  and account.consented_at <= ${cutoff}
 `;
 
 /** A student account idle since one instant and warned by another. */
@@ -228,6 +224,37 @@ export function createJobs({
     };
   };
 
+  /**
+   * Forgets the parent's address of each account that waited for a parent
+   * and whose student has turned 15 since: the account is open, the consent
+   * never came, and the address was kept only as the record of a consent.
+   * Its links go with it. Conditional on the row as it stands.
+   */
+  const clearLapsedParents = async (now: Date) => {
+    const waiting = await sql<{ id: string; birth_year: number; birth_month: number }[]>`
+      select id, birth_year, birth_month from account
+      where role = 'student' and parent_email is not null and parent_confirmed_at is null
+        and birth_year is not null
+    `;
+    let cleared = 0;
+    for (const account of waiting) {
+      if (!consentsAlone(account.birth_year, account.birth_month, now)) continue;
+      const done = await sql.begin(async (tx) => {
+        const [row] = await tx`
+          update account set parent_email = null
+          where id = ${account.id} and parent_email is not null
+            and parent_confirmed_at is null
+          returning id
+        `;
+        if (!row) return false;
+        await tx`delete from parental_consent_link where account_id = ${account.id}`;
+        return true;
+      });
+      if (done) cleared += 1;
+    }
+    return cleared;
+  };
+
   /** Deletes the idle accounts that were warned long enough ago. */
   const deleteIdle = async (now: Date) => {
     const idleSince = new Date(now.getTime() - IDLE_LIMIT_DAYS * DAY_MS);
@@ -301,6 +328,7 @@ export function createJobs({
           const purged = await purgeConversations(now);
           const signIn = await purgeSignIn(now);
           const sendLimitsRemoved = await purgeSendLimits(sql, now);
+          const parentAddressesCleared = await clearLapsedParents(now);
           const stuck = await deleteStuck(now);
           const idle = await deleteIdle(now);
           const warnings = await warnIdle(now);
@@ -313,6 +341,7 @@ export function createJobs({
             ...purged,
             ...signIn,
             sendLimitsRemoved,
+            parentAddressesCleared,
           };
         } finally {
           await lock`select pg_advisory_unlock(${RETENTION_LOCK})`;
