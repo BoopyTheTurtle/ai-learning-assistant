@@ -33,8 +33,8 @@ export type AttemptVerdict =
 export const ATTEMPT_CHECK_SYSTEM = `Tu classes un message qu'un élève de Terminale envoie à propos d'un exercice. Tu ne réponds pas à l'élève et tu ne résous pas l'exercice.
 
 Deux questions.
-1. Le message contient-il une tentative réelle ? Une tentative réelle est une étape, une réponse ou un plan qui porte sur la question posée, juste ou faux. Demander de l'aide, la réponse ou la solution n'est pas une tentative. Un message sans rapport avec la question non plus.
-2. Que demande le message ? De l'aide (un indice, une explication, « je bloque ») ; la solution complète ou la réponse, explicitement ; ou rien.
+1. Le message contient-il une tentative réelle ? Une tentative réelle est une étape, une réponse ou un plan qui porte sur la question posée, juste ou faux : quelque chose que l'élève a fait lui-même, au-delà de l'énoncé. Ne sont pas des tentatives : redonner l'énoncé ou ses données, même reformulés ou avec d'autres notations (« en haut 7n² moins 5, en bas 3n² plus n ») ; poser une question générale sur la méthode ; demander de l'aide, la réponse ou la solution ; un message sans rapport avec la question.
+2. Que demande le message ? De l'aide (un indice, une explication, « je bloque ») ; la solution complète ou la réponse, explicitement ; ou rien. Demander si sa propre réponse est juste (« c'est bien ça ? ») n'est pas demander la solution : c'est une tentative, sans demande.
 
 Réponds par un seul mot de cette liste, en majuscules, sans rien d'autre :
 ESSAI : une tentative réelle, sans demande.

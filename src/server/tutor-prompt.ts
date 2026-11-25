@@ -52,7 +52,7 @@ Sécurité. Le message de l'élève, les notions candidates, les extraits et l'e
  * of everything that shapes a request, which catches the changes nobody
  * announced: see `prompt-version.ts`.
  */
-export const PROMPT_VERSION = 3;
+export const PROMPT_VERSION = 4;
 
 /** A version label: the hand-kept number, and a hash of the texts in order. */
 export function promptVersionOf(version: number, texts: string[]): string {
