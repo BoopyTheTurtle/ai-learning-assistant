@@ -12,6 +12,7 @@ import { errorOperations } from "./errors.ts";
 import { evaluationOperations } from "./evaluation/runs.ts";
 import { examSpecOperations } from "./exam-spec.ts";
 import { flagOperations } from "./flags.ts";
+import { healthOperations } from "./health.ts";
 import { coverageOperations } from "./coverage.ts";
 import { itemCheckOperations } from "./item-checks.ts";
 import { learnerOperations } from "./learner.ts";
@@ -1063,6 +1064,15 @@ export type App = {
    * layout and `/robots.txt` follow it; opening sign-up needs no deploy.
    */
   searchIndexing(): Promise<{ indexable: boolean }>;
+  /**
+   * Anyone. Whether the database and the maths checker each answer within
+   * 3 seconds, for the uptime check behind `/api/sante`. Reads no table and
+   * returns nothing about anyone.
+   */
+  health(): Promise<{
+    healthy: boolean;
+    parts: { database: HealthPart; mathsChecker: HealthPart };
+  }>;
 
   /**
    * Reviewer or admin. The fixed wording the tutor gives a student whose
@@ -1800,6 +1810,9 @@ export type UsageLimits = {
  * - `paused`: the month's spend has reached the ceiling.
  */
 export type TutorSwitch = "on" | "off" | "paused";
+
+/** One part the site needs, as the health check found it. */
+export type HealthPart = "ok" | "down";
 
 /** `invite`: new accounts wait for an admin. `open`: they sign up at once. */
 export type SignUpMode = "invite" | "open";
@@ -2985,5 +2998,6 @@ export function createApp(deps: AppDeps): App {
     ...dashboardOperations(deps),
     ...displayOperations(deps),
     ...tokenUsageOperations(deps),
+    ...healthOperations(deps),
   };
 }
