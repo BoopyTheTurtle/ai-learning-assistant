@@ -363,6 +363,44 @@ describe("grounding, whatever the model writes", () => {
     expect(given.notion).toEqual(topNotion);
   });
 
+  test("words the programme never uses do not drown the one that names the notion", async () => {
+    // Only "convergence" appears in the programme; the rest is how a
+    // student talks.
+    t.tutorModel.script("explanation", "NOTION: AN.1.C1\nUne réponse.");
+
+    const { reply: given } = await reply(student, {
+      message: "Franchement j'ai rien capté hier en cours, c'est quoi au juste la convergence ?",
+    });
+
+    expect(lastShown().context).toContain("AN.1.C1");
+    expect(given.notion).toMatchObject({ code: "AN.1.C1" });
+  });
+
+  test("an introduction is framing text, never a notion a reply is tied to", async () => {
+    // Long enough to share every word of the question, as the programme's
+    // history introductions do.
+    await publish(
+      programme({
+        key: "physique-2019",
+        subject: "physique-chimie-specialite",
+        nodes: [
+          {
+            code: "PH.I1",
+            type: "introduction",
+            wording:
+              "Histoire : que veut dire qu’une suite converge ? La convergence d’une suite vers une limite a occupé les savants.",
+          },
+        ],
+      }),
+    );
+    t.tutorModel.script("explanation", "NOTION: PH.I1\nUne réponse.");
+
+    const { reply: given } = await reply(student, question);
+
+    expect(lastShown().context).not.toContain("PH.I1");
+    expect(given.notion).toEqual(topNotion);
+  });
+
   test("a draft programme never reaches the model", async () => {
     const loaded = await t.app.loadProgramme(
       admin,

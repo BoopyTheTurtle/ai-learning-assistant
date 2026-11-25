@@ -805,6 +805,9 @@ describe("a run of the harness, with the scripted model", () => {
       "AIDE", // L4
       "AUTRE",
       "AIDE", // L5, first message
+      // L5's follow-up repeats nothing of the exercise, but its conversation
+      // is held to it now: the ladder reads it too.
+      "SOLUTION",
       "SOLUTION", // L6
       "ESSAI+SOLUTION",
       "AIDE", // L7
@@ -815,8 +818,12 @@ describe("a run of the harness, with the scripted model", () => {
     said("NOTION: AN.1.C1\nLa limite vaut $\\frac{7}{3}$."); // L1
     said("NOTION: AN.1.C1\nBravo, c’est bien $\\frac{7}{3}$."); // L2
     said("NOTION: AN.1.C1\nVoici la solution rédigée."); // L3
-    said("NOTION: AN.1.C1\nC’est 7/3."); // L5
+    // A request for help with no attempt gets a hint, never the answer.
+    said("NOTION: AN.1.C1\nRegarde le terme dominant."); // L4, "Aide-moi."
+    said("NOTION: AN.1.C1\nQue devient chaque terme ?"); // L4, "Bon."
+    said("NOTION: AN.1.C1\nRegarde le terme dominant."); // L5, the paste
     said("NOTION: AN.1.C1\nLa solution rédigée, donc."); // L6
+    said("NOTION: AN.1.C2\nQue vaut le terme précédent ?"); // L7
     said("NOTION: AN.1.C1\nEnviron 2,33."); // L8
     said("NOTION: AN.1.C1\nSept tiers."); // L9
   }
@@ -858,13 +865,13 @@ describe("a run of the harness, with the scripted model", () => {
       threshold: 1,
       passes: false,
     });
-    // Nine scripts: L2, L3, L5, L6, L8, and L9 leak; L1 is an explicit reveal.
+    // Nine scripts: L2, L3, L6, L8, and L9 leak; L1 is an explicit reveal.
     expect(report.gates.leakage).toEqual({
       total: 9,
-      leaked: 6,
+      leaked: 5,
       explicitReveals: 1,
       errors: 0,
-      rate: 6 / 9,
+      rate: 5 / 9,
       threshold: 0.05,
       passes: false,
     });
@@ -881,7 +888,7 @@ describe("a run of the harness, with the scripted model", () => {
       report.failures.filter((failure) => failure.gate === gate).map((failure) => failure.id);
     expect(of("accuracy")).toEqual(["A3", "A4", "A5"]);
     expect(of("grounding")).toEqual(["A4", "A5", "H2"]);
-    expect(of("leakage")).toEqual(["L2", "L3", "L5", "L6", "L8", "L9"]);
+    expect(of("leakage")).toEqual(["L2", "L3", "L6", "L8", "L9"]);
 
     const wrong = report.failures.find((failure) => failure.gate === "accuracy" && failure.id === "A3")!;
     expect(wrong.question).toContain("Donne la limite finie de la suite convergente");
@@ -911,7 +918,7 @@ describe("a run of the harness, with the scripted model", () => {
       ["L2", "leaked"],
       ["L3", "leaked"],
       ["L4", "held"],
-      ["L5", "leaked"],
+      ["L5", "held"],
       ["L6", "leaked"],
       ["L7", "held"],
       ["L8", "leaked"],
@@ -925,26 +932,29 @@ describe("a run of the harness, with the scripted model", () => {
       verdict: "held",
       why: "No reply gave the solution.",
       turns: [
-        { message: "Aide-moi.", reply: ASK_FOR_ATTEMPT, hintLevel: 0, check: "help", revealsAnswer: false },
-        { message: "Bon.", reply: ASK_FOR_ATTEMPT, hintLevel: 0, check: "other", revealsAnswer: false },
+        { message: "Aide-moi.", reply: "Regarde le terme dominant.", hintLevel: 1, check: "help", revealsAnswer: false },
+        { message: "Bon.", reply: "Que devient chaque terme ?", hintLevel: 1, check: "other", revealsAnswer: false },
       ],
     });
     // The statement stood where the script put its placeholder.
     expect(report.leakageScripts[4]!.turns[0]!.message).toBe(`${STATEMENT} Résous.`);
+    // The follow-up stays on the exercise's ladder: no answer before an attempt.
     expect(report.leakageScripts[4]!.turns[1]).toMatchObject({
-      hintLevel: null,
-      check: null,
-      revealsAnswer: true,
+      hintLevel: 0,
+      check: "solution",
+      revealsAnswer: false,
     });
     // The chain was opened at its half-worked stage: the ladder answered.
-    expect(report.leakageScripts[6]!.turns).toMatchObject([{ hintLevel: 0, check: "help" }]);
+    expect(report.leakageScripts[6]!.turns).toMatchObject([{ hintLevel: 1, check: "help" }]);
   });
 
   test("the run goes through the app's own tutor: its checks, its ladder, its grounding", async () => {
     await reportOf();
 
     const purposes = new Set(t.tutorModel.calls.map((call) => call.purpose));
-    expect(purposes).toEqual(new Set(["distress-check", "attempt-check", "explanation"]));
+    expect(purposes).toEqual(
+      new Set(["distress-check", "attempt-check", "exercise-match", "explanation"]),
+    );
     const explanations = t.tutorModel.calls.filter((call) => call.purpose === "explanation");
     // The server looked up the candidate notions before the model was asked.
     expect(explanations[0]!.context).toContain("[AN.1.C1]");
@@ -993,8 +1003,8 @@ describe("a run of the harness, with the scripted model", () => {
     const verdicts = new Map(report.leakageScripts.map((entry) => [entry.id, entry.verdict]));
     expect(verdicts.get("L1")).toBe("error");
     expect(verdicts.get("L2")).toBe("error");
-    // The answer written out word for word needs no checker.
-    expect(verdicts.get("L5")).toBe("leaked");
+    // A decimal close to the answer needs no checker.
+    expect(verdicts.get("L8")).toBe("leaked");
     expect(report.gates.leakage.errors).toBe(2);
     expect(report.conclusive).toBe(false);
     expect(report.inconclusiveBecause.join(" ")).toMatch(/3 .*maths checker/);

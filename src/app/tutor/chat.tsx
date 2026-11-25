@@ -3,6 +3,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import type { TutorOutcome, TutorReply } from "../../server/app.ts";
 import { askTutor } from "../actions.ts";
+import { Maths } from "../maths.tsx";
 import { isTutorRefusal, tutorErrors, type TutorRefusal } from "./messages.ts";
 import { ReplyView } from "./reply-view.tsx";
 
@@ -144,8 +145,16 @@ export function TutorChat({
               <p className="content">{exchange.question}</p>
             </article>
             {exchange.reply ? (
-              <ReplyView reply={exchange.reply} notion={exchange.reply.notion?.wording}>
-                {exchange.reply.content}
+              <ReplyView
+                reply={exchange.reply}
+                notion={exchange.reply.notion && <Maths text={exchange.reply.notion.wording} />}
+              >
+                {/* As the page shows a stored reply: the fixed safety wording as written. */}
+                {exchange.reply.safetyMessage ? (
+                  exchange.reply.content
+                ) : (
+                  <Maths text={exchange.reply.content} />
+                )}
               </ReplyView>
             ) : (
               exchange.streamed.trim() !== "" && (
@@ -154,7 +163,9 @@ export function TutorChat({
                 <article className="tutor-message tutor-reply" aria-busy={!exchange.over}>
                   <h2 className="tutor-who">Tuteur</h2>
                   <p className="ai-label">Réponse générée par une IA</p>
-                  <p className="content">{exchange.streamed.trimStart()}</p>
+                  <p className="content">
+                    <Maths text={exchange.streamed.trimStart()} />
+                  </p>
                 </article>
               )
             )}

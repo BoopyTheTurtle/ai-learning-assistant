@@ -32,7 +32,14 @@ type Context = {
   underLock: boolean;
   /** The bac session whose exam decides what is examinable. */
   sessionYear: number;
+  /** The notion a tutor reply sent the student to: its chapter opens. */
+  focus: string | null;
 };
+
+/** True when the node is the one sought, or holds it. */
+function holds(node: ProgrammeNode, code: string): boolean {
+  return node.code === code || node.children.some((child) => holds(child, code));
+}
 
 const levelLabels: Record<string, string> = { premiere: "Première" };
 
@@ -161,7 +168,15 @@ function Leaf({ node, context }: { node: ProgrammeNode; context: Context }) {
   const progress = context.progress[node.code];
   const below = { ...context, underLock: context.underLock || !!progress?.locked };
   return (
-    <li className="node">
+    <li
+      className={context.focus === node.code ? "node focused" : "node"}
+      id={`notion-${node.code}`}
+    >
+      {context.focus === node.code && (
+        <p className="focus-mark">
+          <strong>La notion que le tuteur t&apos;a indiquée</strong>
+        </p>
+      )}
       <span className="muted">{typeLabels[node.type]}</span>{" "}
       <State node={node} progress={progress} sessionYear={context.sessionYear} />
       <br />
@@ -185,8 +200,13 @@ function Branch({ node, context }: { node: ProgrammeNode; context: Context }) {
   const progress = context.progress[node.code];
   const below = { ...context, underLock: context.underLock || !!progress?.locked };
   return (
-    <li className="node">
-      <details open={node.type === "theme"}>
+    <li
+      className={context.focus === node.code ? "node focused" : "node"}
+      id={`notion-${node.code}`}
+    >
+      <details
+        open={node.type === "theme" || (context.focus !== null && holds(node, context.focus))}
+      >
         <summary>
           <strong>
             <Maths text={node.wording} />
@@ -301,12 +321,14 @@ function Subject({
   practisable,
   guided,
   sessionYear,
+  focus,
 }: {
   programme: Programme;
   progress: SubjectProgress;
   practisable: Set<string>;
   guided: Set<string>;
   sessionYear: number;
+  focus: string | null;
 }) {
   const requires = new Map<string, Requirement[]>();
   for (const link of programme.prerequisites) {
@@ -325,6 +347,7 @@ function Subject({
     progress: progress.nodes,
     underLock: false,
     sessionYear,
+    focus,
   };
   return (
     <section>
@@ -345,7 +368,14 @@ function Subject({
   );
 }
 
-export default async function ProgrammeMap() {
+export default async function ProgrammeMap({
+  searchParams,
+}: {
+  searchParams: Promise<{ notion?: string | string[] }>;
+}) {
+  // Compared with the codes of the tree only, never shown.
+  const { notion } = await searchParams;
+  const focus = typeof notion === "string" && notion.length <= 40 ? notion : null;
   const session = await readSessionToken();
   const [map, nodes, chains, progress] = await Promise.all([
     getApp().programmeMap(session),
@@ -391,6 +421,7 @@ export default async function ProgrammeMap() {
                   practisable={practisable}
                   guided={guided}
                   sessionYear={progress.sessionYear}
+                  focus={focus}
                 />
               )
             );

@@ -214,8 +214,8 @@ describe("the daily cap on tutor messages", () => {
 
   test("a message that only gets the request for an attempt is not counted, and the server’s checks never count for a message", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
-    k.t.tutorModel.script("attempt-check", "AIDE");
-    const asked = await k.reply(k.student, { message: "Aide-moi.", attemptId });
+    k.t.tutorModel.script("attempt-check", "AUTRE");
+    const asked = await k.reply(k.student, { message: "Bon.", attemptId });
     expect(asked.remaining).toBe(30);
     expect(await k.t.app.tutorAllowance(k.student)).toMatchObject({ remaining: 30 });
 

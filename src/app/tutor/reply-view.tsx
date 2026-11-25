@@ -12,6 +12,15 @@ const levelLabels: Record<number, string> = {
 };
 
 /**
+ * The notion's place on the programme map: its chapter opened, the notion
+ * marked, and the chapter's exercises and worked examples beside it.
+ */
+export function notionHref(code: string): string {
+  const encoded = encodeURIComponent(code);
+  return `/programme?notion=${encoded}#notion-${encoded}`;
+}
+
+/**
  * One reply of the tutor as the student reads it, on the page of a stored
  * conversation and right after it was streamed alike. Who wrote it, the
  * notion it belongs to, and the level of help are all said in words.
@@ -58,6 +67,8 @@ export function ReplyView({
         <p className="notion">
           <strong>Notion du programme :</strong> {notion}{" "}
           <span className="muted">({reply.notion.code})</span>
+          <br />
+          <a href={notionHref(reply.notion.code)}>Revoir cette notion</a>
         </p>
       ) : (
         <p className="notion">

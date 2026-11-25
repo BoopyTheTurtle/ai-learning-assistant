@@ -174,27 +174,26 @@ export async function exerciseOf(
 
 /** How many of the student's open exercises a free message is compared with. */
 const OPEN_EXERCISES = 30;
+/** How many the model's check is shown, the most recent first. */
+export const MATCHED_EXERCISES = 10;
+/** An exercise opened longer ago than this is not shown to the model's check. */
+const MATCH_WINDOW_DAYS = 14;
+
+type OpenRow = { kind: "attempt" | "chain"; id: string; question: string; started_at: Date };
 
 /**
- * The open exercise a message sent outside any exercise is in fact about,
- * if there is one: the first of the student's open attempts and open chain
- * attempts, the most recent first, whose question the message repeats (see
- * `isAboutStatement`). A student who pastes an open exercise into a free
- * conversation is then held to the ladder like anyone else.
+ * The student's open attempts and open chain attempts, the most recent
+ * first, each with its question: the prompt of an item, the statement of
+ * the stage in hand of a chain.
  */
-export async function exercisePasted(
-  deps: { sql: Sql; clock: Clock },
-  student: Student,
-  followed: string[],
-  message: string,
-): Promise<Exercise | null> {
-  const { sql } = deps;
-  const open = await sql<
+async function openExercises(sql: Sql, student: Student): Promise<OpenRow[]> {
+  const rows = await sql<
     {
       kind: "attempt" | "chain";
       id: string;
       body: Record<string, unknown>;
       stage: number | null;
+      started_at: Date;
     }[]
   >`
     select 'attempt' as kind, attempt.id, version.body, null::int as stage,
@@ -211,21 +210,81 @@ export async function exercisePasted(
     order by started_at desc
     limit ${OPEN_EXERCISES}
   `;
-  for (const row of open) {
-    // What is compared is the question alone: the prompt of an item, the
-    // statement of the stage in hand of a chain.
+  return rows.flatMap((row) => {
     const question =
       row.kind === "attempt"
         ? row.body.prompt
         : (row.body as ChainBody).stages[row.stage ?? 0]?.statement;
-    if (typeof question !== "string" || !isAboutStatement(message, question)) continue;
-    const exercise = await exerciseOf(
-      deps,
-      student,
-      followed,
-      row.kind === "attempt" ? { attemptId: row.id } : { chainAttemptId: row.id },
-    );
-    if (exercise?.inProgress) return exercise;
+    return typeof question === "string" && question.trim() !== ""
+      ? [{ kind: row.kind, id: row.id, question, started_at: row.started_at }]
+      : [];
+  });
+}
+
+/** The exercise of an open row, if the gate still serves it and it is in progress. */
+async function inProgress(
+  deps: { sql: Sql; clock: Clock },
+  student: Student,
+  followed: string[],
+  row: { kind: "attempt" | "chain"; id: string },
+): Promise<Exercise | null> {
+  const exercise = await exerciseOf(
+    deps,
+    student,
+    followed,
+    row.kind === "attempt" ? { attemptId: row.id } : { chainAttemptId: row.id },
+  );
+  return exercise?.inProgress ? exercise : null;
+}
+
+/**
+ * The open exercise a message sent outside any exercise is in fact about,
+ * if there is one: the first of the student's open exercises, the most
+ * recent first, whose question one of the texts repeats (see
+ * `isAboutStatement`). The texts are the message, and the message with the
+ * student's messages just before it, for a statement sent in pieces. A
+ * student who pastes an open exercise into a free conversation is then held
+ * to the ladder like anyone else.
+ */
+export async function exercisePasted(
+  deps: { sql: Sql; clock: Clock },
+  student: Student,
+  followed: string[],
+  texts: string[],
+): Promise<Exercise | null> {
+  for (const row of await openExercises(deps.sql, student)) {
+    if (!texts.some((text) => isAboutStatement(text, row.question))) continue;
+    const exercise = await inProgress(deps, student, followed, row);
+    if (exercise) return exercise;
   }
   return null;
+}
+
+/**
+ * The open exercises the model's check may name, numbered from 1 in the
+ * order shown: the most recent first, opened in the last two weeks, still
+ * served and in progress. Empty when there is none: then no check is made.
+ */
+export async function exercisesToMatch(
+  deps: { sql: Sql; clock: Clock },
+  student: Student,
+  followed: string[],
+): Promise<Exercise[]> {
+  const since = deps.clock.now().getTime() - MATCH_WINDOW_DAYS * 24 * 60 * 60_000;
+  const listed: Exercise[] = [];
+  for (const row of await openExercises(deps.sql, student)) {
+    if (listed.length === MATCHED_EXERCISES) break;
+    if (row.started_at.getTime() < since) continue;
+    const exercise = await inProgress(deps, student, followed, row);
+    if (exercise) listed.push(exercise);
+  }
+  return listed;
+}
+
+/** What the model's check is shown of the exercises: their statements, numbered. */
+export function exerciseList(exercises: Exercise[]): string {
+  return [
+    "EXERCICES OUVERTS :",
+    ...exercises.map((exercise, index) => `${index + 1}. ${exercise.statement}`),
+  ].join("\n");
 }

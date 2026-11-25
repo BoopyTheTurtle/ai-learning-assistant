@@ -25,8 +25,9 @@ and gets:
 - a daily session of 15 to 20 minutes built from due reviews, one new notion, and mixed
   practice;
 - practice on items a named teacher has approved, served without a live AI call;
-- a tutor that demands an attempt first, climbs a four-level hint ladder, teaches only
-  the programme, and never writes a finished essay;
+- a tutor that gives hints before solutions, climbs a four-level hint ladder, keeps the
+  solution for after an attempt, teaches only the programme, and never writes a finished
+  essay;
 - exam-format practice with marking grids, and timed Grand oral practice;
 - a weekly unassisted checkpoint that measures learning honestly.
 
@@ -110,7 +111,7 @@ predictable.
 
 56. As a student, I want the tutor to name the programme notion each answer belongs to, so that I can place it on my map.
 57. As a student, I want an out-of-programme question to get a short answer marked hors programme and a pointer back, so that I stay on what is examined.
-58. As a student, I want the tutor to ask for my attempt before helping, so that I do the thinking.
+58. As a student, I want a hint when I say I am stuck and a pointer to the notion to revise, rather than being told to try first, so that missing a lesson does not stop me; and I want the solution kept for after my attempt, so that I do the thinking. (Amended 25 November 2026: the alpha's owner judged "try first" demotivating for a student who missed the lesson.)
 59. As a student, I want help in four levels (nudge, concept pointer, next step, full worked solution), so that I take the least help I need.
 60. As a student, I want a full solution after one real attempt or an explicit request, so that I am never stuck for good.
 61. As a student, I want the tutor to critique my essay plan and offer at most one model paragraph after my own, so that the essay remains my work.
@@ -213,7 +214,7 @@ Each module hides its storage and rules behind a small interface.
   when unassisted mastery passes 0.8.
 - **Tutor.** One server-side entry point takes a student message and returns a streamed
   reply. Before answering, it retrieves the matching programme nodes and approved
-  items. It enforces the six rules: grounded, in programme, attempt first, solutions
+  items. It enforces the six rules: grounded, in programme, hints before solutions, solutions
   logged, no finished essays, and feedback on French. The hint ladder is server-side
   state with four levels. A distress check runs first and replaces the lesson with
   reviewed wording.
@@ -329,8 +330,8 @@ accessibility checks.
 - Learner model and scheduler, observed through the session and the map: recall comes
   first; hinted answers raise mastery less; revealed solutions raise it not at all;
   dependents unlock past 0.8; due dates compress near the exam.
-- Tutor policy with a fake model: no help before an attempt; the ladder climbs one
-  level at a time; every solution reveal is logged; an out-of-programme question is
+- Tutor policy with a fake model: a request for help climbs one level, and without an
+  attempt never past the next step; the ladder climbs one level at a time; every solution reveal is logged; an out-of-programme question is
   marked hors programme; a distress message stops the lesson.
 - Caps and budget: the 31st tutor message of a day is refused; sign-ups waitlist at 80%
   of the ceiling; chat pauses at 100% while practice continues.

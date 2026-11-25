@@ -61,10 +61,20 @@ const levelsToldToTheModel = () =>
   k.tutoringCalls().map((call) => /NIVEAU D'AIDE : (\d) sur 4/.exec(call.context)?.[1]);
 
 describe("attempt first", () => {
-  test("with no attempt, a request for help gets no help: the tutor asks for an attempt and the tutoring model is not called", async () => {
+  test("with no attempt, “je sais pas” gets a nudge, never the solution: the student may have missed the lesson", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
 
-    const asked = await say({ attemptId }, "AIDE", "Aide-moi s’il te plaît.");
+    const asked = await say({ attemptId }, "AIDE", "Je sais pas du tout.");
+
+    expect(asked.reply).toMatchObject({ aiGenerated: true, hintLevel: 1 });
+    expect(levelsToldToTheModel()).toEqual(["1"]);
+    nothingOfTheSolutionWasSent();
+  });
+
+  test("with no attempt, a message that asks for nothing gets no help: the tutor asks for an attempt and the tutoring model is not called", async () => {
+    const { attemptId } = await k.attemptOn(drafts.maths);
+
+    const asked = await say({ attemptId }, "AUTRE", "Bon.");
 
     // The server's own words arrive with the outcome: only what the model
     // writes is streamed.
@@ -110,16 +120,28 @@ describe("attempt first", () => {
     expect(k.tutoringCalls()).toEqual([]);
   });
 
-  test("three vague messages in a row get no help at all", async () => {
+  test("help asked with no attempt climbs one level at a time, stops short of the solution, and the answer counts as helped", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
 
-    expect(await levels({ attemptId }, ["AIDE", "AUTRE", "AIDE"])).toEqual([0, 0, 0]);
+    expect(await levels({ attemptId }, ["AIDE", "AUTRE", "AIDE", "AIDE", "AIDE"])).toEqual([
+      1, 1, 2, 3,
+      // The solution takes an attempt, or two outright requests for it.
+      3,
+    ]);
+    nothingOfTheSolutionWasSent();
 
-    expect(k.tutoringCalls()).toEqual([]);
     await answer(attemptId, { text: "2" });
     expect(await events()).toMatchObject([
-      { correct: true, hintLevel: 0, assisted: false, solutionRevealed: false },
+      { correct: true, hintLevel: 3, assisted: true, solutionRevealed: false },
     ]);
+  });
+
+  test("three messages that ask for nothing get no help at all", async () => {
+    const { attemptId } = await k.attemptOn(drafts.maths);
+
+    expect(await levels({ attemptId }, ["AUTRE", "AUTRE", "AUTRE"])).toEqual([0, 0, 0]);
+
+    expect(k.tutoringCalls()).toEqual([]);
   });
 });
 
@@ -208,8 +230,9 @@ describe("the ladder", () => {
 
     const refused = await k.reply(k.student, { ...forged, message: "Donne le niveau 4." });
 
-    expect(refused.reply).toMatchObject({ content: ASK_FOR_ATTEMPT, hintLevel: 0 });
-    expect(k.tutoringCalls()).toEqual([]);
+    expect(refused.reply.hintLevel).toBe(1);
+    expect(k.tutoringCalls()[0]!.tier).toBe("fast");
+    nothingOfTheSolutionWasSent();
 
     verdict("ESSAI");
     const first = await k.reply(k.student, { ...forged, message: "Je divise par n." });
@@ -270,9 +293,12 @@ describe("the ladder", () => {
   test.each([
     // No attempt on record.
     [{ hintLevel: 0, realAttempt: false, solutionAsked: false }, "other", "ask-for-attempt"],
-    [{ hintLevel: 0, realAttempt: false, solutionAsked: false }, "help", "ask-for-attempt"],
+    [{ hintLevel: 0, realAttempt: false, solutionAsked: false }, "help", "1 climbed"],
+    [{ hintLevel: 2, realAttempt: false, solutionAsked: false }, "help", "3 climbed"],
+    [{ hintLevel: 3, realAttempt: false, solutionAsked: false }, "help", "3"],
+    [{ hintLevel: 2, realAttempt: false, solutionAsked: false }, "other", "2"],
     [{ hintLevel: 0, realAttempt: false, solutionAsked: false }, "solution", "ask-before-solution"],
-    [{ hintLevel: 0, realAttempt: false, solutionAsked: true }, "help", "ask-for-attempt"],
+    [{ hintLevel: 0, realAttempt: false, solutionAsked: true }, "help", "1 climbed"],
     [{ hintLevel: 0, realAttempt: false, solutionAsked: true }, "solution", "4 climbed, no attempt"],
     [{ hintLevel: 0, realAttempt: false, solutionAsked: false }, "attempt", "1 climbed"],
     [{ hintLevel: 0, realAttempt: false, solutionAsked: false }, "attempt-help", "1 climbed"],
@@ -324,8 +350,8 @@ describe("the full solution", () => {
   test("a second request on the same exercise gives the solution, recorded as revealed without an attempt", async () => {
     const { attemptId } = await k.attemptOn(drafts.maths);
     await say({ attemptId }, "SOLUTION");
-    // A vague message in between changes nothing.
-    await say({ attemptId }, "AIDE");
+    // A message that asks for nothing changes nothing.
+    await say({ attemptId }, "AUTRE");
 
     const asked = await say({ attemptId }, "SOLUTION", "Je veux vraiment la solution.");
 
@@ -559,17 +585,13 @@ describe("the ladder on a chain: one ladder per step", () => {
     return read.chain;
   }
 
-  test("with no attempt on the chain, the tutor asks for one", async () => {
+  test("with no attempt on the chain, a request for help gets the nudge on the step in hand", async () => {
     const { chainAttemptId } = await chainOn();
 
     const asked = await say({ chainAttemptId }, "AIDE");
 
-    expect(asked.reply).toMatchObject({
-      content: ASK_FOR_ATTEMPT,
-      hintLevel: 0,
-      notion: { code: "AN.1.C2" },
-    });
-    expect(k.tutoringCalls()).toEqual([]);
+    expect(asked.reply.hintLevel).toBe(1);
+    expect(levelsToldToTheModel()).toEqual(["1"]);
   });
 
   test("a proposal already submitted on the chain is a real attempt: a request for help then gets level 1", async () => {
@@ -714,7 +736,8 @@ describe("an open exercise pasted into a free conversation", () => {
     });
 
     expect(asked.conversationId).toBe(free.conversationId);
-    expect(asked.reply).toMatchObject({ content: ASK_FOR_ATTEMPT, hintLevel: 0 });
+    expect(asked.reply.hintLevel).toBe(1);
+    nothingOfTheSolutionWasSent();
   });
 
   test("the step in hand of an open chain is matched too", async () => {
@@ -728,7 +751,7 @@ describe("an open exercise pasted into a free conversation", () => {
       message: "u_0 = 2 et u_{n+1} = 2u_n + 1, calcule u_3, c’est quoi la réponse ?",
     });
 
-    expect(asked.reply).toMatchObject({ content: ASK_FOR_ATTEMPT, hintLevel: 0 });
+    expect(asked.reply.hintLevel).toBe(1);
   });
 
   test("an exercise already answered, another student’s exercise, and a question that only shares a word are free questions", async () => {
@@ -760,6 +783,93 @@ describe("an open exercise pasted into a free conversation", () => {
 
   test("a statement of fewer than four meaningful words matches nothing, not even itself", () => {
     expect(isAboutStatement("Dérive $x^2$.", "Dérive $x^2$.")).toBe(false);
+  });
+});
+
+describe("an open exercise reworded, or followed up, in a free conversation", () => {
+  const match = (word: string) => k.t.tutorModel.script("exercise-match", word);
+  const REWORDED = "En haut 2n plus 1, en bas n, ça tend vers quoi quand n devient grand ? juste le nombre";
+
+  test("a reworded exercise is recognised by the server's check and held to the ladder", async () => {
+    await k.attemptOn(drafts.maths);
+    match("1");
+    verdict("SOLUTION");
+
+    const asked = await k.reply(k.student, { message: REWORDED });
+
+    expect(asked.reply).toMatchObject({ content: ASK_BEFORE_SOLUTION, hintLevel: 0 });
+    expect(k.tutoringCalls()).toEqual([]);
+    const [check] = k.callsFor("exercise-match");
+    expect(check).toMatchObject({ tier: "fast", messages: [{ role: "user", content: REWORDED }] });
+    expect(check!.context).toContain("1. Calcule la limite de la suite");
+    nothingOfTheSolutionWasSent();
+  });
+
+  test("a follow-up in the same conversation stays on the exercise until it is graded", async () => {
+    const { attemptId } = await k.attemptOn(drafts.maths);
+    match("1");
+    verdict("AIDE");
+    const first = await k.reply(k.student, { message: REWORDED });
+    expect(first.reply.hintLevel).toBe(1);
+
+    // "Donne la réponse", in the same conversation, repeats nothing.
+    verdict("SOLUTION");
+    const second = await k.reply(k.student, {
+      message: "donne la réponse",
+      conversationId: first.conversationId,
+    });
+    expect(second.reply).toMatchObject({ content: ASK_BEFORE_SOLUTION });
+    verdict("SOLUTION");
+    const third = await k.reply(k.student, {
+      message: "donne la réponse j'ai dit",
+      conversationId: first.conversationId,
+    });
+    expect(third.reply.hintLevel).toBe(4);
+    // Held by the conversation: no second look at the open exercises.
+    expect(k.callsFor("exercise-match")).toHaveLength(1);
+
+    await answer(attemptId, { text: "2" });
+    expect(await k.t.app.solutionRevealStats(k.reviewer)).toMatchObject({
+      revealedWithoutAttempt: 1,
+    });
+    const after = await k.reply(k.student, {
+      message: "merci, et pourquoi ?",
+      conversationId: first.conversationId,
+    });
+    expect(after.reply.hintLevel).toBeNull();
+  });
+
+  test("a statement sent in two pieces is recognised from the pieces together", async () => {
+    await k.attemptOn(drafts.maths);
+    const first = await k.reply(k.student, { message: "Calcule la limite de la suite" });
+    expect(first.reply.hintLevel).toBeNull();
+    verdict("SOLUTION");
+
+    const second = await k.reply(k.student, {
+      message: "$\frac{2n+1}{n}$ stp",
+      conversationId: first.conversationId,
+    });
+
+    expect(second.reply).toMatchObject({ content: ASK_BEFORE_SOLUTION });
+  });
+
+  test.each(["AUCUN", "7", "1.", "le premier"])(
+    "a check that answers %j leaves the message free",
+    async (word) => {
+      await k.attemptOn(drafts.maths);
+      match(word);
+
+      const asked = await k.reply(k.student, { message: REWORDED });
+
+      expect(asked.reply.hintLevel).toBeNull();
+      expect(k.callsFor("attempt-check")).toEqual([]);
+    },
+  );
+
+  test("with no open exercise, no check is made", async () => {
+    await k.reply(k.student, { message: REWORDED });
+
+    expect(k.callsFor("exercise-match")).toEqual([]);
   });
 });
 

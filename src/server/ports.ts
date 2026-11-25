@@ -46,7 +46,8 @@ export type ModelPurpose =
   | "explanation"
   | "essay-feedback"
   | "attempt-check"
-  | "distress-check";
+  | "distress-check"
+  | "exercise-match";
 
 export type ModelRequest = {
   tier: ModelTier;
@@ -58,6 +59,14 @@ export type ModelRequest = {
   /** The exchange so far, oldest first; the last message is the student's. */
   messages: { role: "user" | "assistant"; content: string }[];
   maxOutputTokens: number;
+};
+
+/** Euros per million tokens, by kind of token. */
+export type ModelPrice = {
+  input: number;
+  output: number;
+  cachedInput: number;
+  cacheWrite: number;
 };
 
 export type ModelUsage = {
@@ -91,6 +100,11 @@ export type ModelEvent =
  * model gateway calls it. It never throws: a failure is its last event.
  */
 export type TutorModel = {
+  /**
+   * The provider's prices per tier, in euros per million tokens. Without
+   * them the gateway uses its own table.
+   */
+  prices?: Record<ModelTier, ModelPrice>;
   /**
    * `call.signal` cancels the call when the one who asked has gone away:
    * the stream then ends with a failure, like any other call cut short.

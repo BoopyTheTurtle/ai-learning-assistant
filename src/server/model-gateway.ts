@@ -1,6 +1,7 @@
 import type { Sql } from "postgres";
 import type {
   Clock,
+  ModelPrice,
   ModelPurpose,
   ModelRequest,
   ModelTier,
@@ -20,17 +21,18 @@ import type {
  * one, which overstates the cost a little while a euro is worth more than a
  * dollar.
  */
-export const PRICES: Record<
-  ModelTier,
-  { input: number; output: number; cachedInput: number; cacheWrite: number }
-> = {
+export const PRICES: Record<ModelTier, ModelPrice> = {
   fast: { input: 0.1, output: 0.5, cachedInput: 0.01, cacheWrite: 0.125 },
   strong: { input: 2, output: 10, cachedInput: 0.1, cacheWrite: 2.5 },
 };
 
 /** The cost of one call in millionths of a euro, rounded up. */
-export function costMicroEur(tier: ModelTier, usage: ModelUsage): number {
-  const price = PRICES[tier];
+export function costMicroEur(
+  tier: ModelTier,
+  usage: ModelUsage,
+  prices: Record<ModelTier, ModelPrice> = PRICES,
+): number {
+  const price = prices[tier];
   // Prices have at most three decimals: summing in thousandths keeps the
   // arithmetic exact before the rounding up.
   const thousandths =
@@ -51,6 +53,7 @@ export const TIER_FOR: Record<ModelPurpose, ModelTier> = {
   explanation: "fast",
   "attempt-check": "fast",
   "distress-check": "fast",
+  "exercise-match": "fast",
   "essay-feedback": "strong",
 };
 
@@ -134,7 +137,7 @@ export function modelGateway(deps: { sql: Sql; clock: Clock; tutorModel: TutorMo
           duration_ms, outcome, created_at)
         values (${owner}, ${request.purpose}, ${tier}, ${model},
           ${usage.inputTokens}, ${usage.outputTokens}, ${usage.cachedInputTokens},
-          ${usage.cacheWriteTokens}, ${costMicroEur(tier, usage)},
+          ${usage.cacheWriteTokens}, ${costMicroEur(tier, usage, tutorModel.prices)},
           ${Math.min(Math.max(now.getTime() - startedAt.getTime(), 0), 2_147_483_647)},
           ${outcome}, ${now})
         returning id

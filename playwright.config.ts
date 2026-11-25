@@ -38,6 +38,7 @@ export default defineConfig({
       // The specs sign the admin in many times an hour; the server tests
       // cover the limits on emails.
       SEND_LIMITS: "off",
+      MISTRAL_API_KEY: "",
     },
   },
 });

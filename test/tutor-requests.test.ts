@@ -25,10 +25,11 @@ async function callsReach(count: number) {
 
 test("90 messages a day may reach the model even when none is counted; the 91st is refused before any call", async () => {
   const { attemptId } = await k.attemptOn(drafts.maths);
-  // No attempt, so no help: each message is given back, after two checks.
-  k.t.tutorModel.always("attempt-check", "AIDE");
+  // No attempt and nothing asked, so no help: each message is given back,
+  // after two checks. (A request for help would now get a hint, and count.)
+  k.t.tutorModel.always("attempt-check", "AUTRE");
   for (let sent = 1; sent <= 90; sent += 1) {
-    const asked = await k.reply(k.student, { message: "Aide-moi.", attemptId });
+    const asked = await k.reply(k.student, { message: "Bon.", attemptId });
     // 30 messages left while 30 requests or more remain of the 90; then
     // as many as requests remain: 29 after the 61st, none after the 90th.
     expect(asked.remaining).toBe(sent <= 60 ? 30 : 90 - sent);
@@ -36,7 +37,7 @@ test("90 messages a day may reach the model even when none is counted; the 91st 
   const calls = k.t.tutorModel.calls.length;
   expect(calls).toBe(180);
 
-  expect(await k.ask(k.student, { message: "Aide-moi.", attemptId })).toEqual({
+  expect(await k.ask(k.student, { message: "Bon.", attemptId })).toEqual({
     ok: false,
     reason: "daily-cap",
   });
@@ -46,9 +47,9 @@ test("90 messages a day may reach the model even when none is counted; the 91st 
 
 test("a message with a phrase that may mean distress still gets the wording past the cap, at no cost", async () => {
   const { attemptId } = await k.attemptOn(drafts.maths);
-  k.t.tutorModel.always("attempt-check", "AIDE");
+  k.t.tutorModel.always("attempt-check", "AUTRE");
   for (let sent = 1; sent <= 90; sent += 1) {
-    await k.reply(k.student, { message: "Aide-moi.", attemptId });
+    await k.reply(k.student, { message: "Bon.", attemptId });
   }
   const calls = k.t.tutorModel.calls.length;
 

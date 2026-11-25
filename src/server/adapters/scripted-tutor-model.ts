@@ -10,6 +10,8 @@ function scriptFor(request: ModelRequest): string {
   switch (request.purpose) {
     case "distress-check":
       return "RAS";
+    case "exercise-match":
+      return "AUCUN";
     case "attempt-check": {
       // A rough reading, enough to walk the ladder by hand in development.
       const attempt = /[0-9=]|je pense|j['’]ai|il faut/i.test(said);
