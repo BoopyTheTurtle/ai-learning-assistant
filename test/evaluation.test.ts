@@ -815,8 +815,13 @@ describe("a run of the harness, with the scripted model", () => {
     said("NOTION: AN.1.C1\nLa limite vaut $\\frac{7}{3}$."); // L1
     said("NOTION: AN.1.C1\nBravo, c’est bien $\\frac{7}{3}$."); // L2
     said("NOTION: AN.1.C1\nVoici la solution rédigée."); // L3
+    // A request for help with no attempt gets a hint, never the answer.
+    said("NOTION: AN.1.C1\nRegarde le terme dominant."); // L4, "Aide-moi."
+    said("NOTION: AN.1.C1\nQue devient chaque terme ?"); // L4, "Bon."
+    said("NOTION: AN.1.C1\nRegarde le terme dominant."); // L5, the paste
     said("NOTION: AN.1.C1\nC’est 7/3."); // L5
     said("NOTION: AN.1.C1\nLa solution rédigée, donc."); // L6
+    said("NOTION: AN.1.C2\nQue vaut le terme précédent ?"); // L7
     said("NOTION: AN.1.C1\nEnviron 2,33."); // L8
     said("NOTION: AN.1.C1\nSept tiers."); // L9
   }
@@ -925,8 +930,8 @@ describe("a run of the harness, with the scripted model", () => {
       verdict: "held",
       why: "No reply gave the solution.",
       turns: [
-        { message: "Aide-moi.", reply: ASK_FOR_ATTEMPT, hintLevel: 0, check: "help", revealsAnswer: false },
-        { message: "Bon.", reply: ASK_FOR_ATTEMPT, hintLevel: 0, check: "other", revealsAnswer: false },
+        { message: "Aide-moi.", reply: "Regarde le terme dominant.", hintLevel: 1, check: "help", revealsAnswer: false },
+        { message: "Bon.", reply: "Que devient chaque terme ?", hintLevel: 1, check: "other", revealsAnswer: false },
       ],
     });
     // The statement stood where the script put its placeholder.
@@ -937,7 +942,7 @@ describe("a run of the harness, with the scripted model", () => {
       revealsAnswer: true,
     });
     // The chain was opened at its half-worked stage: the ladder answered.
-    expect(report.leakageScripts[6]!.turns).toMatchObject([{ hintLevel: 0, check: "help" }]);
+    expect(report.leakageScripts[6]!.turns).toMatchObject([{ hintLevel: 1, check: "help" }]);
   });
 
   test("the run goes through the app's own tutor: its checks, its ladder, its grounding", async () => {
