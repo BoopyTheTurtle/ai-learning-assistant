@@ -8,6 +8,7 @@ import {
   WARNING_DAYS,
 } from "../../server/app.ts";
 import { PLACEHOLDER_CONTACT } from "../../server/contact.ts";
+import { Purpose } from "../purpose.tsx";
 import { contactEmailFromEnv } from "../../server/runtime.ts";
 
 // The privacy notice, for students. Public: no session is read.
@@ -27,9 +28,12 @@ export default function Privacy() {
       <h1>Tes données et ta vie privée</h1>
       <p>
         Cette page explique ce qu&apos;École Online garde sur toi, pourquoi, et
-        combien de temps. L&apos;application sert à réviser le bac, et à rien d&apos;autre :
-        ni publicité, ni traceur d&apos;une autre entreprise, ni profil en dehors de tes
-        révisions.
+        combien de temps.
+      </p>
+      <Purpose />
+      <p>
+        L&apos;application ne sert à rien d&apos;autre : ni publicité, ni traceur d&apos;une
+        autre entreprise, ni profil en dehors de tes révisions.
       </p>
 
       <h2>Ce que l&apos;application enregistre</h2>

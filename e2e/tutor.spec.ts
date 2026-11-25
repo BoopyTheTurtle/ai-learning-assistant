@@ -168,6 +168,8 @@ test("a student asks the tutor, reads a streamed reply labelled as AI output wit
   }
   const field = studentPage.getByLabel("Ton message");
   const send = studentPage.getByRole("button", { name: "Envoyer", exact: true });
+  // Before the first message, the page says the tutor is an AI (AI Act, Article 50).
+  await expect(studentPage.getByText("Le tuteur est une intelligence artificielle")).toBeVisible();
   await field.fill("Pourquoi les océans sont-ils un enjeu de puissance ?");
   await send.click();
   const replies = studentPage.locator("article.tutor-reply");

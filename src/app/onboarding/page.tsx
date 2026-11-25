@@ -6,6 +6,7 @@ import { completeProfile } from "../actions.ts";
 import { ChoicesFields, choiceErrors } from "../choices-fields.tsx";
 import { Notice } from "../focus.tsx";
 import { requireAccount } from "../gate.ts";
+import { Purpose } from "../purpose.tsx";
 
 export const metadata: Metadata = { title: "Ton profil" };
 
@@ -59,6 +60,7 @@ export default async function Onboarding({
   return (
     <>
       <h1>Ton profil</h1>
+      <Purpose />
       <p>
         Quelques informations pour te proposer le bon programme. Nous ne
         demandons ni ton nom, ni ton lycée.

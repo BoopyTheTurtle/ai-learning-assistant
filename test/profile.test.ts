@@ -333,6 +333,9 @@ test("the parent's email says what is recorded", async () => {
 
   const notice = t.emails.at(-1)!.text;
   expect(notice).toContain("a créé un compte sur École Online");
+  // What the service is for, and what it is not (docs/ai-act/intended-purpose.md).
+  expect(notice).toContain("de sa propre initiative, en dehors du lycée");
+  expect(notice).toContain("ni dans ses notes, ni pour le bac, ni dans son dossier Parcoursup");
   expect(notice).toContain("son mois et son année de naissance");
   expect(notice).toContain("votre adresse e-mail");
   expect(notice).toContain("ni nom, ni établissement, ni photo, ni localisation");

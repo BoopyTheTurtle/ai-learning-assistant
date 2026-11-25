@@ -5,6 +5,7 @@ import { requireAccount } from "./gate.ts";
 import type { CheckpointOverview } from "../server/app.ts";
 import { getApp } from "../server/runtime.ts";
 import { currentAccount, readSessionToken } from "./session.ts";
+import { Purpose } from "./purpose.tsx";
 
 // The layout's template names the pages below it, not the one beside it.
 export const metadata: Metadata = { title: { absolute: "Accueil · École Online" } };
@@ -31,6 +32,7 @@ export default async function Home({
           <p role="status">Ton compte et toutes tes données sont supprimés.</p>
         )}
         <p>Révise le programme de Terminale générale, notion par notion.</p>
+        <Purpose />
         <p>
           <Link href="/sign-in">Se connecter</Link>
         </p>

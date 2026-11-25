@@ -3,6 +3,8 @@ import { expectAccessible, linkSentTo, signIn } from "./helpers.ts";
 
 async function fillProfile(page: Page, age: number) {
   await expect(page.getByRole("heading", { name: "Ton profil" })).toBeVisible();
+  // Before anything is recorded, the student reads what École Online is for.
+  await expect(page.getByText("que tu utilises de ta propre initiative")).toBeVisible();
   await page.getByLabel("Pseudo").fill("Léa");
   await page.getByLabel("Mois").selectOption("6");
   await page
@@ -91,6 +93,7 @@ test("a student under 15 stays locked until a parent confirms", async ({
   // The parent confirms from another browser.
   const parentPage = await (await browser.newContext()).newPage();
   await parentPage.goto(await linkSentTo(parent));
+  await expect(parentPage.getByText("de sa propre initiative, en dehors du lycée")).toBeVisible();
   await parentPage.getByRole("button", { name: "Je donne mon accord" }).click();
   await expect(parentPage.getByRole("heading", { name: "Merci" })).toBeVisible();
 

@@ -110,8 +110,9 @@ export default async function Tutor({ searchParams }: { searchParams: Promise<Qu
     <>
       <h1>Tuteur</h1>
       <p className="muted">
-        Le tuteur est une intelligence artificielle. Chaque réponse est rattachée à une
-        notion de ton programme ; elle peut contenir des erreurs.
+        Le tuteur est une intelligence artificielle, pas un professeur : il peut se
+        tromper. Chaque réponse indique la partie du programme dont elle parle ;
+        compare-la avec ton cours avant de t&apos;y fier.
       </p>
       {statement !== null && (
         <section aria-labelledby="tutor-exercise" className="checked">

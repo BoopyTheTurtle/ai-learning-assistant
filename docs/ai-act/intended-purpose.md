@@ -43,7 +43,7 @@ association run it. Teachers see no student's results.
 
 ## Where these words go
 
-The same description must appear, in French and in plain words for teenagers, at
-sign-up, on `/confidentialite`, in `parentNotice`, and in any message to schools or
-families; none of them carries it yet. A change to this statement reopens the classification memo
+The same description appears, in French and in plain words for teenagers, at sign-up,
+on the home page, and on `/confidentialite` (`src/app/purpose.tsx`), and for parents in
+`parentNotice`. Any message to schools or families must use it too. A change to this statement reopens the classification memo
 (`classification-memo.md`).

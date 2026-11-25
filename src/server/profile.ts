@@ -311,6 +311,7 @@ export function profileOperations({
  */
 export const parentNotice = (contactEmail: string) =>
   [
+    "École Online est un outil gratuit de révision du bac, que votre enfant utilise de sa propre initiative, en dehors du lycée. Ses résultats ne servent qu'à ses révisions : ils ne comptent ni dans ses notes, ni pour le bac, ni dans son dossier Parcoursup, et ni son lycée ni ses enseignants ne les voient.",
     "Nous enregistrons son adresse e-mail, son mois et son année de naissance, son année de bac, ses spécialités et options, un pseudonyme, son réglage d'affichage (police adaptée à la dyslexie), puis ses réponses aux exercices, ainsi que votre adresse e-mail pour garder la trace de votre accord. Nous ne demandons ni nom, ni établissement, ni photo, ni localisation. Le service est gratuit, sans publicité ni traceur tiers.",
     "Les données sont hébergées en Allemagne par Hetzner Online GmbH. Pour envoyer les messages du service, son adresse e-mail et la vôtre sont transmises à Brevo, un prestataire d'envoi d'e-mails établi en France.",
     "Le tuteur est une intelligence artificielle : les messages que votre enfant lui écrit sont envoyés à un fournisseur d'IA externe, sans son nom, son adresse e-mail ni sa date de naissance.",
