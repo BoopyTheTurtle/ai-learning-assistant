@@ -128,6 +128,8 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
 - `src/app/maths.tsx` exports `<Maths text>`, which renders the `$...$` formulas of
   official wording and item text with KaTeX on the server. Use it wherever such text is
   shown. No other file may use `dangerouslySetInnerHTML`.
+- `next.config.ts` sends the Content-Security-Policy and the other security headers on
+  every path: everything loads from the site itself, so no inline script of your own.
 - `src/app/` holds the Next.js pages and `actions.ts`, the server actions. They stay
   thin: read the session cookie, call the server interface, render or redirect.
 - `migrations/` holds plain SQL files, applied in filename order.

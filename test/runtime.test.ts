@@ -1,10 +1,33 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { contactEmailFromEnv } from "../src/server/runtime.ts";
+import { baseUrlFromEnv, contactEmailFromEnv } from "../src/server/runtime.ts";
 
 // What the deployment must provide, read from the environment.
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+describe("the site's address", () => {
+  test("production refuses one that is not https: links and cookies would travel in clear", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("BASE_URL", "http://assistant.example");
+
+    expect(() => baseUrlFromEnv()).toThrow("BASE_URL");
+  });
+
+  test("production takes an https address, without its final slash", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("BASE_URL", "https://assistant.example/");
+
+    expect(baseUrlFromEnv()).toBe("https://assistant.example");
+  });
+
+  test("development may run on http", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("BASE_URL", "http://localhost:3000");
+
+    expect(baseUrlFromEnv()).toBe("http://localhost:3000");
+  });
 });
 
 describe("the contact address", () => {

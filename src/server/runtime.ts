@@ -90,6 +90,18 @@ export function contactEmailFromEnv(): string {
   return PLACEHOLDER_CONTACT;
 }
 
+/**
+ * The site's origin, from `BASE_URL`, without a final slash. In production
+ * it must be https: sign-in links and the session cookie travel over it.
+ */
+export function baseUrlFromEnv(): string {
+  const baseUrl = required("BASE_URL").replace(/\/$/, "");
+  if (process.env.NODE_ENV === "production" && !baseUrl.startsWith("https://")) {
+    throw new Error("BASE_URL must start with https:// in production");
+  }
+  return baseUrl;
+}
+
 // Kept on globalThis so development hot reloads reuse one connection pool.
 const holder = globalThis as typeof globalThis & { __app?: App };
 
@@ -102,7 +114,7 @@ export function getApp(): App {
     // Unset, maths answers are refused as "checker unavailable".
     mathsChecker: httpMathsChecker(process.env.MATHS_CHECKER_URL || undefined),
     tutorModel: tutorModelFromEnv(),
-    baseUrl: required("BASE_URL").replace(/\/$/, ""),
+    baseUrl: baseUrlFromEnv(),
     firstAdminEmail: process.env.FIRST_ADMIN_EMAIL || undefined,
     sendLimits: sendLimitsFromEnv(),
     contactEmail: contactEmailFromEnv(),
