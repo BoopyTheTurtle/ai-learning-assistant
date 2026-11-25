@@ -124,6 +124,20 @@ export function contactEmailFromEnv(): string {
 }
 
 /**
+ * `MATHS_CHECKER_SECRET`, which the maths checker requires of every caller.
+ * Required in production. In development `npm run dev` sets it; left unset,
+ * every check is refused and maths answers are "unavailable".
+ */
+export function mathsCheckerSecretFromEnv(): string | undefined {
+  const secret = process.env.MATHS_CHECKER_SECRET;
+  if (secret) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Set MATHS_CHECKER_SECRET to the maths checker's shared secret");
+  }
+  return undefined;
+}
+
+/**
  * The site's origin, from `BASE_URL`, without a final slash. In production
  * it must be https: sign-in links and the session cookie travel over it.
  */
@@ -145,7 +159,9 @@ export function getApp(): App {
     email: emailFromEnv(),
     clock: { now: () => new Date() },
     // Unset, maths answers are refused as "checker unavailable".
-    mathsChecker: httpMathsChecker(process.env.MATHS_CHECKER_URL || undefined),
+    mathsChecker: httpMathsChecker(process.env.MATHS_CHECKER_URL || undefined, {
+      secret: mathsCheckerSecretFromEnv(),
+    }),
     tutorModel: tutorModelFromEnv(),
     baseUrl: baseUrlFromEnv(),
     firstAdminEmail: process.env.FIRST_ADMIN_EMAIL || undefined,

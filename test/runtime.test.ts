@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { baseUrlFromEnv, contactEmailFromEnv, emailFromEnv } from "../src/server/runtime.ts";
+import {
+  baseUrlFromEnv,
+  contactEmailFromEnv,
+  emailFromEnv,
+  mathsCheckerSecretFromEnv,
+} from "../src/server/runtime.ts";
 
 // What the deployment must provide, read from the environment.
 
@@ -61,6 +66,29 @@ describe("email through Brevo", () => {
     brevo("xkeysib-secret", "no-reply@ecoleonline.fr");
 
     expect(typeof emailFromEnv().send).toBe("function");
+  });
+});
+
+describe("the maths checker's secret", () => {
+  test("production refuses to start without one", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("MATHS_CHECKER_SECRET", "");
+
+    expect(() => mathsCheckerSecretFromEnv()).toThrow("MATHS_CHECKER_SECRET");
+  });
+
+  test("the secret given is used", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("MATHS_CHECKER_SECRET", "a-long-shared-secret");
+
+    expect(mathsCheckerSecretFromEnv()).toBe("a-long-shared-secret");
+  });
+
+  test("development starts without one", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("MATHS_CHECKER_SECRET", "");
+
+    expect(mathsCheckerSecretFromEnv()).toBeUndefined();
   });
 });
 

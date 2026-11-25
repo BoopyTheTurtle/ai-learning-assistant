@@ -8,6 +8,7 @@ import path from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
 import postgres from "postgres";
 import { migrate } from "../src/server/migrate.ts";
+import { localCheckerSecret } from "./local-checker-secret.ts";
 import { stopPostgresOf } from "./local-postgres.ts";
 
 const port = process.env.PORT ?? "3000";
@@ -112,7 +113,10 @@ async function answers(url: string): Promise<boolean> {
   try {
     const response = await fetch(`${url}/check`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${localCheckerSecret}`,
+      },
       body: JSON.stringify({ student: "1", expected: "1" }),
       signal: AbortSignal.timeout(5000),
     });
@@ -163,7 +167,11 @@ if (!mathsCheckerUrl) {
     const service = spawn(
       python,
       ["-m", "uvicorn", "maths_checker.app:app", "--port", checkerPort, "--log-level", "warning"],
-      { cwd: serviceDir, stdio: "inherit" },
+      {
+        cwd: serviceDir,
+        stdio: "inherit",
+        env: { ...process.env, MATHS_CHECKER_SECRET: localCheckerSecret },
+      },
     );
     // Why our own child is no longer running, once it is not.
     const child = { gone: null as string | null };
@@ -237,6 +245,7 @@ next = spawn(
       BASE_URL: process.env.BASE_URL || `http://localhost:${port}`,
       EMAIL_TRANSPORT: process.env.EMAIL_TRANSPORT || "file",
       MATHS_CHECKER_URL: mathsCheckerUrl ?? "",
+      MATHS_CHECKER_SECRET: localCheckerSecret,
     },
   },
 );

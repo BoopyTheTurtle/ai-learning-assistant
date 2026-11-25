@@ -13,14 +13,23 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt     (Windows)
 .venv/bin/python -m pip install -r requirements-dev.txt         (macOS, Linux)
 
+$env:MATHS_CHECKER_SECRET = "a-secret-of-16-characters-or-more"     (Windows)
+export MATHS_CHECKER_SECRET=a-secret-of-16-characters-or-more        (macOS, Linux)
 .venv\Scripts\python -m uvicorn maths_checker.app:app --port 8000
 ```
+
+The service needs `MATHS_CHECKER_SECRET`, 16 characters at least, to start, and answers
+only requests that carry it as `Authorization: Bearer <secret>`; any other gets `401`.
+The app sends its own `MATHS_CHECKER_SECRET`. `npm run dev`, the browser tests,
+`npm run eval`, and `npm run demo:seed` send `MATHS_CHECKER_SECRET` from the environment
+when it is set, and a fixed local one otherwise; set it to use a checker named by
+`MATHS_CHECKER_URL`.
 
 With Docker:
 
 ```
 docker build -t maths-checker .
-docker run --rm -p 8000:8000 maths-checker
+docker run --rm -p 8000:8000 -e MATHS_CHECKER_SECRET=a-secret-of-16-characters-or-more maths-checker
 ```
 
 The image runs as a non-root user and holds only the runtime dependencies.
@@ -29,6 +38,7 @@ Try it:
 
 ```
 curl -X POST http://localhost:8000/check -H "content-type: application/json" \
+  -H "authorization: Bearer a-secret-of-16-characters-or-more" \
   -d '{"student": "6*2^(n-1)", "expected": "3*2^n"}'
 {"outcome":"equivalent"}
 ```
@@ -62,6 +72,8 @@ Both fields are required strings. The response is `200` with one of:
 
 Other statuses:
 
+- `401` with `{"detail": "unauthorized"}`: the secret is missing or wrong. Checked
+  before the body is read.
 - `422`: the body is invalid JSON, a field is missing, or a field is not a string.
 - `503` with `{"detail": "busy"}`: every worker stayed busy for 5 seconds. Retry.
 

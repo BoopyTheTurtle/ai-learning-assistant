@@ -43,7 +43,10 @@ it leaves `.data/e2e-pg` out of date: delete that directory before the next e2e 
 
 `maths-checker/` is a separate Python 3.11 service (FastAPI and SymPy) with one endpoint,
 `POST /check`, that says whether two expressions are equivalent. It has its own
-virtualenv, tests, Dockerfile, and README; run its tests with
+virtualenv, tests, Dockerfile, and README. It answers only a caller that sends
+`MATHS_CHECKER_SECRET` as a bearer token. The development scripts send the one in the
+environment, or a fixed local one (`scripts/local-checker-secret.ts`); a checker named
+by `MATHS_CHECKER_URL` needs the variable set. Run its tests with
 `maths-checker/.venv/Scripts/python -m pytest` from inside that directory. Student
 input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser handles it.
 
@@ -64,7 +67,7 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
   clock, and the maths checker. Tests fake all three; `src/server/runtime.ts` wires the
   real ones from environment variables (`DATABASE_URL`, `BASE_URL`, `EMAIL_TRANSPORT`,
   `BREVO_API_KEY`, `EMAIL_FROM`, `CONTACT_EMAIL`, `FIRST_ADMIN_EMAIL`,
-  `MATHS_CHECKER_URL`). Add a port for every new outside dependency
+  `MATHS_CHECKER_URL`, `MATHS_CHECKER_SECRET`). Add a port for every new outside dependency
   (the AI model), with a fake in `test/harness.ts`. Never read the system clock in
   `src/server`: use `clock.now()`.
 - Every student-facing read of content goes through `servedVersions` in `content.ts`:

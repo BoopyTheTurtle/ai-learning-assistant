@@ -12,6 +12,8 @@ type Options = {
   /** Receives one line each time the service gives no verdict. */
   log?: (line: string) => void;
   timeoutMs?: number;
+  /** Sent as a bearer token: the service refuses any other caller. */
+  secret?: string;
 };
 
 /**
@@ -41,7 +43,10 @@ export function httpMathsChecker(
       try {
         response = await send(url, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            ...(options.secret ? { authorization: `Bearer ${options.secret}` } : {}),
+          },
           body: JSON.stringify({ student, expected }),
           signal: AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS),
         });
@@ -49,6 +54,9 @@ export function httpMathsChecker(
         // The error's message may quote the request: only its kind is kept.
         const timedOut = error instanceof Error && error.name === "TimeoutError";
         return unavailable(timedOut ? "timeout, no reply" : "network error");
+      }
+      if (response.status === 401) {
+        return unavailable("status 401, the service refused MATHS_CHECKER_SECRET");
       }
       if (response.status !== 200) return unavailable(`status ${response.status}`);
       let reply: { outcome?: unknown; field?: unknown };

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { httpMathsChecker } from "../src/server/adapters/http-maths-checker.ts";
 
-type Call = { url: string; body: unknown; method: string | undefined };
+type Call = { url: string; body: unknown; method: string | undefined; authorization: string | null };
 
 /** The adapter over a stub `fetch`: no service, no network. */
 function adapter(reply: (signal: AbortSignal) => Promise<Response> | Response) {
@@ -13,11 +13,13 @@ function adapter(reply: (signal: AbortSignal) => Promise<Response> | Response) {
         url: String(input),
         body: JSON.parse(String(init?.body)),
         method: init?.method,
+        authorization: new Headers(init?.headers).get("authorization"),
       });
       return reply(init!.signal!);
     },
     log: (line) => logged.push(line),
     timeoutMs: 50,
+    secret: "a-secret-only-the-app-holds",
   });
   return { checker, calls, logged };
 }
@@ -39,6 +41,7 @@ describe("the maths checker over HTTP", () => {
         url: "http://checker.test:8100/check",
         method: "POST",
         body: { student: "6*2^(n-1)", expected: "3*2^n" },
+        authorization: "Bearer a-secret-only-the-app-holds",
       },
     ]);
   });
@@ -78,6 +81,15 @@ describe("the maths checker over HTTP", () => {
     expect(await checker.check("x", "x")).toBe("unavailable");
     expect(logged).toHaveLength(1);
     expect(logged[0]).toContain(String(status));
+  });
+
+  test("a 401 is unavailable, and logged as a secret the service refused", async () => {
+    const { checker, logged } = adapter(() => json({ detail: "unauthorized" }, 401));
+
+    expect(await checker.check("x", "x")).toBe("unavailable");
+    expect(logged).toEqual([
+      "Maths checker: unavailable (status 401, the service refused MATHS_CHECKER_SECRET).",
+    ]);
   });
 
   test("a 200 that is no verdict is unavailable, and logged", async () => {

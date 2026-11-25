@@ -13,6 +13,7 @@ import { httpMathsChecker } from "../src/server/adapters/http-maths-checker.ts";
 import { scriptedTutorModel } from "../src/server/adapters/scripted-tutor-model.ts";
 import { createApp } from "../src/server/app.ts";
 import type { EmailMessage } from "../src/server/ports.ts";
+import { localCheckerSecret, logRefusedSecret } from "./local-checker-secret.ts";
 
 const ADMIN = "demo-admin@example.test";
 const REVIEWER = "demo-reviewer@example.test";
@@ -38,7 +39,7 @@ const app = createApp({
   clock: { now: () => new Date() },
   mathsChecker: httpMathsChecker(
     process.env.MATHS_CHECKER_URL || `http://127.0.0.1:${process.env.MATHS_CHECKER_PORT ?? 8100}`,
-    { log: () => {} },
+    { log: logRefusedSecret, secret: localCheckerSecret },
   ),
   // Seeding asks the model nothing.
   tutorModel: scriptedTutorModel(),

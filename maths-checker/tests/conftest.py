@@ -3,10 +3,30 @@ from fastapi.testclient import TestClient
 
 from maths_checker.app import create_app
 
+SECRET = "test-secret-for-the-maths-checker"
+
 
 @pytest.fixture(scope="session")
-def client():
-    with TestClient(create_app()) as test_client:
+def secret():
+    return SECRET
+
+
+@pytest.fixture(scope="session")
+def start():
+    """A client on a fresh service with the given settings, sending the secret."""
+
+    def _start(**settings):
+        return TestClient(
+            create_app(secret=SECRET, **settings),
+            headers={"authorization": f"Bearer {SECRET}"},
+        )
+
+    return _start
+
+
+@pytest.fixture(scope="session")
+def client(start):
+    with start() as test_client:
         yield test_client
 
 

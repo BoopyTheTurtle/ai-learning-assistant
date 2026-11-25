@@ -9,10 +9,6 @@ import multiprocessing
 import threading
 import time
 
-from fastapi.testclient import TestClient
-
-from maths_checker.app import create_app
-
 PATHOLOGICAL = {
     "student": "exp(exp(x^2+20))+(sin(x)+cos(x)+tan(x)+exp(x))^60",
     "expected": "exp(exp(x^2+20))+(sin(x)+cos(x)+tan(x)+exp(x)+1)^60-1",
@@ -20,9 +16,9 @@ PATHOLOGICAL = {
 EASY = {"student": "2x", "expected": "x+x"}
 
 
-def test_a_pathological_expression_times_out_and_the_service_recovers(client):
+def test_a_pathological_expression_times_out_and_the_service_recovers(client, start):
     # `client` holds the session's own workers; count processes on top of them.
-    with TestClient(create_app(timeout_seconds=1.0, workers=1)) as limited:
+    with start(timeout_seconds=1.0, workers=1) as limited:
         processes_before = len(multiprocessing.active_children())
 
         started = time.monotonic()
@@ -43,8 +39,8 @@ def test_a_pathological_expression_times_out_and_the_service_recovers(client):
         assert limited.post("/check", json=EASY).json() == {"outcome": "equivalent"}
 
 
-def test_other_requests_are_answered_while_one_worker_is_stuck():
-    with TestClient(create_app(timeout_seconds=3.0, workers=2)) as limited:
+def test_other_requests_are_answered_while_one_worker_is_stuck(start):
+    with start(timeout_seconds=3.0, workers=2) as limited:
         stuck = threading.Thread(target=limited.post, args=("/check",), kwargs={"json": PATHOLOGICAL})
         stuck.start()
         time.sleep(0.5)
@@ -54,9 +50,8 @@ def test_other_requests_are_answered_while_one_worker_is_stuck():
         stuck.join()
 
 
-def test_a_request_gets_503_when_every_worker_stays_busy():
-    app = create_app(timeout_seconds=3.0, workers=1, queue_seconds=0.2)
-    with TestClient(app) as limited:
+def test_a_request_gets_503_when_every_worker_stays_busy(start):
+    with start(timeout_seconds=3.0, workers=1, queue_seconds=0.2) as limited:
         stuck = threading.Thread(target=limited.post, args=("/check",), kwargs={"json": PATHOLOGICAL})
         stuck.start()
         time.sleep(0.5)

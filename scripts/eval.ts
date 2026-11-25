@@ -28,6 +28,7 @@ import { loadTestSets } from "../src/server/evaluation/test-sets.ts";
 import { migrate } from "../src/server/migrate.ts";
 import type { EmailMessage } from "../src/server/ports.ts";
 import { configuredModelIds, providerKeyName, tutorModelFromEnv } from "../src/server/runtime.ts";
+import { localCheckerSecret, logRefusedSecret } from "./local-checker-secret.ts";
 import { stopPostgresOf } from "./local-postgres.ts";
 
 /**
@@ -103,7 +104,11 @@ async function startMathsChecker(): Promise<string> {
     const service = spawn(
       python,
       ["-m", "uvicorn", "maths_checker.app:app", "--port", port, "--log-level", "warning"],
-      { cwd: serviceDir, stdio: ["ignore", "inherit", "inherit"] },
+      {
+        cwd: serviceDir,
+        stdio: ["ignore", "inherit", "inherit"],
+        env: { ...process.env, MATHS_CHECKER_SECRET: localCheckerSecret },
+      },
     );
     let gone = false;
     service.on("exit", () => {
@@ -130,7 +135,7 @@ async function startMathsChecker(): Promise<string> {
     url = `http://127.0.0.1:${port}`;
   }
   // Quiet: an unreadable expression is reported in the run's own words.
-  const checker = httpMathsChecker(url, { log: () => {} });
+  const checker = httpMathsChecker(url, { log: logRefusedSecret, secret: localCheckerSecret });
   for (const deadline = Date.now() + 60_000; Date.now() < deadline; ) {
     if ((await checker.check("1", "1")) === "equivalent") return url;
     await pause(300);
@@ -231,7 +236,10 @@ async function main(): Promise<number> {
     );
   }
 
-  const mathsChecker = httpMathsChecker(await startMathsChecker(), { log: () => {} });
+  const mathsChecker = httpMathsChecker(await startMathsChecker(), {
+    log: logRefusedSecret,
+    secret: localCheckerSecret,
+  });
   const sql = await startDatabase();
 
   // Emails stay in memory: the sign-in links are followed from there.
