@@ -5,9 +5,10 @@ import {
   DEFAULT_MODELS,
 } from "./adapters/anthropic-tutor-model.ts";
 import { httpMathsChecker } from "./adapters/http-maths-checker.ts";
+import { MISTRAL_MODELS, mistralTutorModel } from "./adapters/mistral-tutor-model.ts";
 import { scriptedTutorModel } from "./adapters/scripted-tutor-model.ts";
 import { createApp, type App } from "./app.ts";
-import type { EmailSender, TutorModel } from "./ports.ts";
+import type { EmailSender, ModelTier, TutorModel } from "./ports.ts";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -41,13 +42,33 @@ export function tutorModelFromEnv(): TutorModel {
     }
     return scriptedTutorModel();
   }
-  return anthropicTutorModel({
-    apiKey: process.env.ANTHROPIC_API_KEY || undefined,
-    models: {
-      fast: process.env.TUTOR_MODEL_FAST || DEFAULT_MODELS.fast,
-      strong: process.env.TUTOR_MODEL_STRONG || DEFAULT_MODELS.strong,
-    },
-  });
+  const models = modelsFromEnv();
+  if (providerFromEnv() === "mistral") {
+    return mistralTutorModel({ apiKey: process.env.MISTRAL_API_KEY || undefined, models });
+  }
+  return anthropicTutorModel({ apiKey: process.env.ANTHROPIC_API_KEY || undefined, models });
+}
+
+/** `TUTOR_PROVIDER`: `anthropic` (the default) or `mistral`. */
+export function providerFromEnv(): "anthropic" | "mistral" {
+  const provider = process.env.TUTOR_PROVIDER || "anthropic";
+  if (provider !== "anthropic" && provider !== "mistral") {
+    throw new Error(`Unknown TUTOR_PROVIDER=${provider}`);
+  }
+  return provider;
+}
+
+/** The environment variable that holds the provider's key. */
+export function providerKeyName(): string {
+  return providerFromEnv() === "mistral" ? "MISTRAL_API_KEY" : "ANTHROPIC_API_KEY";
+}
+
+function modelsFromEnv(): Record<ModelTier, string> {
+  const defaults = providerFromEnv() === "mistral" ? MISTRAL_MODELS : DEFAULT_MODELS;
+  return {
+    fast: process.env.TUTOR_MODEL_FAST || defaults.fast,
+    strong: process.env.TUTOR_MODEL_STRONG || defaults.strong,
+  };
 }
 
 /**
@@ -56,11 +77,10 @@ export function tutorModelFromEnv(): TutorModel {
  */
 export function configuredModelIds(): string[] {
   if (process.env.TUTOR_MODEL === "fake") return [];
-  return [
-    process.env.TUTOR_MODEL_FAST || DEFAULT_MODELS.fast,
-    process.env.TUTOR_MODEL_STRONG || DEFAULT_MODELS.strong,
-  ];
+  const models = modelsFromEnv();
+  return [models.fast, models.strong];
 }
+
 
 // Kept on globalThis so development hot reloads reuse one connection pool.
 const holder = globalThis as typeof globalThis & { __app?: App };

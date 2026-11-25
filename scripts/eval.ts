@@ -3,7 +3,7 @@
 // with the real model, on a throwaway database this script creates and
 // deletes.
 //
-//   npm run eval -- --subject maths --yes       the real run; needs ANTHROPIC_API_KEY
+//   npm run eval -- --subject maths --yes       the real run; needs the provider key (ANTHROPIC_API_KEY or MISTRAL_API_KEY)
 //   npm run eval -- --subject maths --dry-run   the scripted model: tests the plumbing
 //
 // It needs maths-checker/.venv, or MATHS_CHECKER_URL. It never reads
@@ -20,7 +20,6 @@ import os from "node:os";
 import path from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
 import postgres from "postgres";
-import { DEFAULT_MODELS } from "../src/server/adapters/anthropic-tutor-model.ts";
 import { httpMathsChecker } from "../src/server/adapters/http-maths-checker.ts";
 import { scriptedTutorModel } from "../src/server/adapters/scripted-tutor-model.ts";
 import { createApp, openSessionYears } from "../src/server/app.ts";
@@ -28,7 +27,7 @@ import { runEvaluation } from "../src/server/evaluation/harness.ts";
 import { loadTestSets } from "../src/server/evaluation/test-sets.ts";
 import { migrate } from "../src/server/migrate.ts";
 import type { EmailMessage } from "../src/server/ports.ts";
-import { tutorModelFromEnv } from "../src/server/runtime.ts";
+import { configuredModelIds, providerKeyName, tutorModelFromEnv } from "../src/server/runtime.ts";
 import { stopPostgresOf } from "./local-postgres.ts";
 
 /**
@@ -208,8 +207,8 @@ async function main(): Promise<number> {
         "TUTOR_MODEL=fake names the scripted model: the gates would measure nothing. Unset it, or pass --dry-run to test the plumbing.",
       );
     }
-    if (!process.env.ANTHROPIC_API_KEY) {
-      throw new CannotStart("ANTHROPIC_API_KEY is not set: the real model cannot be called.");
+    if (!process.env[providerKeyName()]) {
+      throw new CannotStart(`${providerKeyName()} is not set: the real model cannot be called.`);
     }
     if (!flag("--yes")) {
       throw new CannotStart("This calls the real model and costs money. Pass --yes to proceed.");
@@ -279,10 +278,10 @@ async function main(): Promise<number> {
     sets,
     models: dryRun
       ? { fast: "scripted", strong: "scripted" }
-      : {
-          fast: process.env.TUTOR_MODEL_FAST || DEFAULT_MODELS.fast,
-          strong: process.env.TUTOR_MODEL_STRONG || DEFAULT_MODELS.strong,
-        },
+      : (() => {
+          const [fast, strong] = configuredModelIds();
+          return { fast: fast!, strong: strong! };
+        })(),
     ranAt: now,
     dryRun,
     log: (line) => console.log(line),

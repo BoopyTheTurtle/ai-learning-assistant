@@ -22,8 +22,18 @@ virtualenv once, as [maths-checker/README.md](maths-checker/README.md) describes
 checker that already runs, set `MATHS_CHECKER_URL`. Without either, the site works and
 refuses maths answers as unavailable.
 
-The tutor calls Claude through the Anthropic API. Set `ANTHROPIC_API_KEY` to use it;
-`TUTOR_MODEL_FAST` and `TUTOR_MODEL_STRONG` override the two model ids. Without a key
+To try the site, start it, then run `npm run demo:seed` in another terminal. It loads the
+signed-off maths programme, the exam rules, seven approved exercises, and a tutor budget
+of 5 € a month into the local database. Sign in with any address; the link lands in
+`.outbox/emails.jsonl`.
+
+The tutor calls Claude through the Anthropic API, or Mistral with
+`TUTOR_PROVIDER=mistral`. Set `ANTHROPIC_API_KEY` or `MISTRAL_API_KEY` to use it, in
+the environment or in `.env.local` (git-ignored); `TUTOR_MODEL_FAST` and
+`TUTOR_MODEL_STRONG` override the two model ids (Mistral's defaults are
+`mistral-small-latest` and `mistral-large-latest`). Each adapter brings its own price
+table; confirm Mistral Small's prices in `src/server/adapters/mistral-tutor-model.ts`
+before relying on the spend ceiling. Without a key
 the tutor answers that it is unavailable and the rest of the site works. For
 development without a key, `TUTOR_MODEL=fake` selects a scripted stand-in that calls
 no provider; the site refuses that setting in production.
