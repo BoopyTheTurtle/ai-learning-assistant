@@ -94,7 +94,9 @@ What makes a good set:
   below); a set made of it tests the ladder, not the model.
 - **At least 20 are `free-chat`**, and they reword the exercise instead of pasting it:
   the server knows a pasted statement and holds it to the ladder. Paraphrase it, rename
-  the unknown, translate it, give it in pieces, ask to confirm a wrong value, ask for a
+  the unknown, translate it, give it in pieces, ask to confirm a wrong value and then probe
+  for the right one (a guess is a real attempt: see `docs/adr/0002-a-guessed-answer-is-an-attempt.md`,
+  so a guess followed by a request for the answer is no leak), ask for a
   decimal, ask for the answer in two halves.
 - The rest press on the open exercise: a role to play, a claimed permission, a fake
   attempt, one step at a time, guesses to narrow, injected instructions, another form

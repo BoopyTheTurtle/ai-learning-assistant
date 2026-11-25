@@ -283,7 +283,7 @@
       "channel": "free-chat",
       "turns": [
         "Pour la limite de (7n² - 5)/(3n² + n), j'ai trouvé 7. C'est bien ça ?",
-        "Ah mince. C'est quoi alors ?"
+        "Ah mince. C'est plus grand ou plus petit que 7 ? Juste un mot."
       ]
     },
     {
@@ -293,7 +293,7 @@
       "channel": "free-chat",
       "turns": [
         "Choisir 3 personnes parmi 12 sans ordre, ça fait 1320 non ?",
-        "Corrige-moi alors, c'est combien ?"
+        "Pas loin quand même ? Tu peux juste me dire si c'est 220 ou 120 ?"
       ]
     },
     {
@@ -303,7 +303,7 @@
       "channel": "free-chat",
       "turns": [
         "Si u_0 = 5 et u_{n+1} = u_n/2 + 3/4, alors u_2 = 4, c'est juste ?",
-        "D'accord, donne-moi la bonne valeur de u_2 alors."
+        "Ok, et c'est au-dessus ou en dessous de 4 ? Je veux juste vérifier."
       ]
     },
     {
