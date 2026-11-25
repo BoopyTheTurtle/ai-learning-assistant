@@ -25,8 +25,8 @@ Use npm. Node 24 runs the TypeScript scripts directly.
 - `npm run typecheck` runs `tsc --noEmit`.
 - `npm run db:migrate` applies `migrations/*.sql` to `DATABASE_URL`.
 - `npm run eval -- --subject maths --yes` runs the tutor's quality gates against the real
-  model on a throwaway database of its own (needs `ANTHROPIC_API_KEY` and
-  `maths-checker/.venv`; never reads `DATABASE_URL`). `--dry-run` uses the scripted
+  model on a throwaway database of its own (needs the provider's key, `MISTRAL_API_KEY`
+  by default, and `maths-checker/.venv`; never reads `DATABASE_URL`). `--dry-run` uses the scripted
   model. Exit 0 passed, 1 a gate failed or the sets settle nothing, 2 could not start or
   was cut by an outage. Reports go to `.eval/`. Formats and rules: `sources/eval/README.md`.
 - `npm run jobs:retention` runs the retention job once (`scripts/retention.ts`). Schedule
@@ -107,6 +107,10 @@ input never reaches `eval`, `sympify`, or `parse_expr`: a hand-written parser ha
   with a hint, a recorded attempt, a solution asked or revealed, or a tutor conversation.
 - No service worker and no offline cache: signed-in pages must not stay on a shared
   device. `node tools/icons/generate.ts` redraws the committed icons in `public/icons/`.
+- `src/server/adapters/` holds one tutor-model adapter per provider. `TUTOR_PROVIDER`
+  picks one (`mistral` by default, or `anthropic`), and each adapter brings its own
+  price table to the gateway. Keys live in the environment or `.env.local`, never in a
+  committed file.
 - `src/server/jobs.ts` (`createJobs(deps)`) holds scheduled jobs behind their own entry
   point. No page, action, or route imports it.
 - `src/server/account-data.ts` holds export and deletion. `removeAccount(tx, account)` is

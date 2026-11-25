@@ -49,9 +49,9 @@ export function tutorModelFromEnv(): TutorModel {
   return anthropicTutorModel({ apiKey: process.env.ANTHROPIC_API_KEY || undefined, models });
 }
 
-/** `TUTOR_PROVIDER`: `anthropic` (the default) or `mistral`. */
+/** `TUTOR_PROVIDER`: `mistral` (the default) or `anthropic`. */
 export function providerFromEnv(): "anthropic" | "mistral" {
-  const provider = process.env.TUTOR_PROVIDER || "anthropic";
+  const provider = process.env.TUTOR_PROVIDER || "mistral";
   if (provider !== "anthropic" && provider !== "mistral") {
     throw new Error(`Unknown TUTOR_PROVIDER=${provider}`);
   }

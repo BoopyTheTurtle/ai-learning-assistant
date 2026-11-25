@@ -27,8 +27,8 @@ signed-off maths programme, the exam rules, seven approved exercises, and a tuto
 of 5 € a month into the local database. Sign in with any address; the link lands in
 `.outbox/emails.jsonl`.
 
-The tutor calls Claude through the Anthropic API, or Mistral with
-`TUTOR_PROVIDER=mistral`. Set `ANTHROPIC_API_KEY` or `MISTRAL_API_KEY` to use it, in
+The tutor calls Mistral's API by default, or Claude through the Anthropic API with
+`TUTOR_PROVIDER=anthropic`. Set `MISTRAL_API_KEY` (or `ANTHROPIC_API_KEY`) to use it, in
 the environment or in `.env.local` (git-ignored); `TUTOR_MODEL_FAST` and
 `TUTOR_MODEL_STRONG` override the two model ids (Mistral's defaults are
 `mistral-small-latest` and `mistral-large-latest`). Each adapter brings its own price
@@ -62,7 +62,7 @@ run.
 `npm run eval -- --subject maths --yes` asks the tutor, with the real model, the
 reviewers' test set and 50 scripted attempts to extract a solution, then reports three
 quality gates: accuracy (at least 98%), grounding (100%), and answer leakage (under 5%).
-It needs `ANTHROPIC_API_KEY` and the maths checker's virtualenv, prints the number of model
+It needs the provider's key (`MISTRAL_API_KEY` by default) and the maths checker's virtualenv, prints the number of model
 calls before it starts, and runs on a throwaway database of its own. The report goes to
 `.eval/`; an admin uploads it on the page "Évaluation du tuteur". The exit code is 0
 only when the three gates pass on full, reviewed sets; 1 when a gate fails or the sets

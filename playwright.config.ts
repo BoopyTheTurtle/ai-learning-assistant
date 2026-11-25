@@ -30,6 +30,7 @@ export default defineConfig({
       // The scripted model of development: the browser tests need no key.
       TUTOR_MODEL: "fake",
       ANTHROPIC_API_KEY: "",
+      MISTRAL_API_KEY: "",
     },
   },
 });

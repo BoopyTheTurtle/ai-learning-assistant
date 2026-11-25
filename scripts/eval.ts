@@ -3,7 +3,7 @@
 // with the real model, on a throwaway database this script creates and
 // deletes.
 //
-//   npm run eval -- --subject maths --yes       the real run; needs the provider key (ANTHROPIC_API_KEY or MISTRAL_API_KEY)
+//   npm run eval -- --subject maths --yes       the real run; needs the provider key (MISTRAL_API_KEY, or ANTHROPIC_API_KEY with TUTOR_PROVIDER=anthropic)
 //   npm run eval -- --subject maths --dry-run   the scripted model: tests the plumbing
 //
 // It needs maths-checker/.venv, or MATHS_CHECKER_URL. It never reads
