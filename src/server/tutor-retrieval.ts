@@ -27,7 +27,10 @@ const ITEM_POOL = 12;
  * tie every question that uses the word to the chapter on sequences.
  *
  * - Below a quarter of the question's words, the text is no match and is not
- *   shown to the model at all.
+ *   shown to the model at all. Here only the words some text of the
+ *   student's programmes uses are counted (`known`): "quoi", "capté" or a
+ *   typo cannot match anything, and must not hide the word that names the
+ *   notion.
  * - From half of them, or two words, the match is strong: a reply without a
  *   valid header may be labelled with it. Between the two the text is a
  *   candidate the model may cite, never a label the server picks.
@@ -137,18 +140,32 @@ const sharedWith = (sql: Sql, column: ReturnType<Sql>) => sql`
 type Match = { id: string; shared: number; asked: number };
 
 async function matchingNodes(sql: Sql, versions: string[], message: string) {
-  const rows = await sql<Match[]>`
-    select node.id, cardinality(question.words) as asked,
+  const rows = await sql<(Match & { known: number })[]>`
+    select node.id, cardinality(question.words) as asked, vocabulary.known,
       ${sharedWith(sql, sql`node.search`)} as shared
-    from node, ${asked(sql, message)} question
+    from node, ${asked(sql, message)} question,
+      lateral (
+        select count(*)::int as known from unnest(question.words) word
+        where exists (
+          select 1 from node other
+          where other.programme_version_id in ${sql(versions)}
+            and other.type <> 'introduction'
+            and word = any (tsvector_to_array(other.search))
+        )
+      ) vocabulary
     where node.programme_version_id in ${sql(versions)}
+      -- An introduction frames a chapter in long prose that shares words
+      -- with any question; it is not a notion a reply can be tied to.
+      and node.type <> 'introduction'
       and node.search @@ question.any_word
     -- The most words shared first; at equal count a notion comes before the
     -- chapter or theme that holds it.
     order by shared desc, (node.type in ('theme', 'chapter')), node.code
     limit ${MAX_MATCHED_NODES * 4}
   `;
-  return rows.filter((row) => isMatch(row.shared, row.asked)).slice(0, MAX_MATCHED_NODES);
+  // A candidate by the words the programme knows; strong, below, by all of
+  // the question's words.
+  return rows.filter((row) => isMatch(row.shared, row.known)).slice(0, MAX_MATCHED_NODES);
 }
 
 /**

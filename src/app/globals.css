@@ -644,3 +644,14 @@ body.dyslexia .keypad {
     scroll-behavior: auto !important;
   }
 }
+
+/* The notion a tutor reply links to: outlined, and named in words. */
+li.focused {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  padding: 0.25rem 0.5rem;
+}
+
+.focus-mark {
+  margin: 0 0 0.25rem;
+}

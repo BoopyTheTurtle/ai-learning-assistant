@@ -22,8 +22,13 @@ const TOP = { code: "AN.1.C1", wording: "Convergence d’une suite vers une limi
 const STRONG = "Que veut dire qu’une suite converge ?";
 /** Shares one meaningful word in three: a candidate, not a strong match. */
 const WEAK = "La suite du film est-elle réussie ?";
-/** Shares one meaningful word in five: no match at all. */
-const TOO_WEAK = "Les suites de Fibonacci apparaissent-elles dans les tournesols du jardin ?";
+/** Shares no word the programme uses: no match at all. */
+const TOO_WEAK = "Les tournesols du jardin fleurissent-ils en août ?";
+/**
+ * One programme word among words the programme never uses: those cannot
+ * match anything, so the one that can is enough for a candidate.
+ */
+const CHATTY = "Les suites de Fibonacci apparaissent-elles dans les tournesols du jardin ?";
 
 describe("the header the model must open with", () => {
   test.each([
@@ -108,7 +113,17 @@ describe("labelling a reply whose header is missing or wrong", () => {
     expect(asked.reply).toMatchObject({ notion: TOP, horsProgramme: false });
   });
 
-  test("a node that shares one word in five with the question is no candidate at all", async () => {
+  test("a word the programme uses is a candidate however many other words surround it", async () => {
+    k.t.tutorModel.script("explanation", "Une réponse sans en-tête.");
+
+    const asked = await k.reply(k.student, { message: CHATTY });
+
+    expect(k.tutoringCalls()[0]!.context).toContain("[AN.1.C1]");
+    // A candidate the model may cite, never a label the server picks.
+    expect(asked.reply).toMatchObject({ notion: null, horsProgramme: true });
+  });
+
+  test("a question that shares no word with the programme has no candidate at all", async () => {
     k.t.tutorModel.script("explanation", "NOTION: AN.1.C1\nUne réponse.");
 
     const asked = await k.reply(k.student, { message: TOO_WEAK });
@@ -118,7 +133,7 @@ describe("labelling a reply whose header is missing or wrong", () => {
     expect(asked.reply).toMatchObject({ notion: null, horsProgramme: true });
   });
 
-  test("an approved item that shares one word in five with the question is not shown either", async () => {
+  test("an approved item that shares no word with the question is not shown either", async () => {
     await k.approved(drafts.recall);
 
     await k.reply(k.student, { message: TOO_WEAK });
